@@ -1,0 +1,324 @@
+﻿using Autodesk.Revit.Attributes;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using RevitMCP.UI;
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
+
+// Aliases to avoid conflicts
+using TaskDialog = Autodesk.Revit.UI.TaskDialog;
+
+namespace RevitMCP
+{
+    public class App : IExternalApplication
+    {
+        private static McpServer _internalServer;
+        public static Process PythonServerProcess;
+
+        // Unique GUID for the Dockable Pane
+        public static DockablePaneId PaneId = new DockablePaneId(new Guid("9B0E3540-3C6F-4C43-868F-92F906703022"));
+
+        // Name of the EXE process (without .exe)
+        private const string SERVER_PROCESS_NAME = "RevitAI_Brain";
+
+        public Result OnStartup(UIControlledApplication application)
+        {
+            // 1. Start Internal C# Server (Port 48884)
+            try
+            {
+                RequestHandler handler = new RequestHandler();
+                ExternalEvent exEvent = ExternalEvent.Create(handler);
+                _internalServer = new McpServer(handler, exEvent);
+                Task.Run(() => _internalServer.Start());
+            }
+            catch { /* Log error */ }
+
+            // 2. Register Dockable Pane
+            try
+            {
+                ChatPanel panel = new ChatPanel();
+                application.RegisterDockablePane(PaneId, "Revit AI Assistant", panel);
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Error", "Failed to register dockable pane: " + ex.Message);
+            }
+
+            // 3. Create Ribbon Buttons
+            CreateRibbonInterface(application);
+
+            // 4. OPTIONAL: Auto-Start Python Server on Load
+            // StartServerInternal(); 
+
+            return Result.Succeeded;
+        }
+
+        // 🛑 KILL SWITCH: Ensures the Python server dies when Revit closes
+        public Result OnShutdown(UIControlledApplication application)
+        {
+            if (_internalServer != null) _internalServer.Stop();
+
+            // Aggressive Cleanup: Kill any process named 'RevitAI_Brain'
+            try
+            {
+                // 1. Kill the specific instance we started
+                if (PythonServerProcess != null && !PythonServerProcess.HasExited)
+                {
+                    PythonServerProcess.Kill();
+                }
+
+                // 2. Kill any orphan instances (Robust Kill Switch)
+                Process[] orphans = Process.GetProcessesByName(SERVER_PROCESS_NAME);
+                foreach (Process p in orphans)
+                {
+                    try { p.Kill(); } catch { }
+                }
+            }
+            catch { }
+
+            return Result.Succeeded;
+        }
+
+        // Helper to keep OnStartup clean
+        private void CreateRibbonInterface(UIControlledApplication application)
+        {
+            try
+            {
+                string tabName = "Revit AI";
+                try { application.CreateRibbonTab(tabName); } catch { }
+                RibbonPanel panel = application.CreateRibbonPanel(tabName, "Interface");
+
+                string assemblyPath = Assembly.GetExecutingAssembly().Location;
+
+                // Show Assistant
+                PushButtonData btnData = new PushButtonData("cmdShowAI", "Show\nAssistant", assemblyPath, "RevitMCP.ShowPaneCommand");
+                btnData.ToolTip = "Opens the AI Chat Interface.";
+
+                // Settings
+                PushButtonData btnSettings = new PushButtonData("cmdSettings", "Settings\n& Config", assemblyPath, "RevitMCP.ShowSettingsCommand");
+                btnSettings.ToolTip = "Configure API Key, Library Path, and Database Indexing.";
+
+                // Server Control
+                PushButtonData btnStartServer = new PushButtonData("cmdStartServer", "Start Server", assemblyPath, "RevitMCP.StartServerCommand");
+                btnStartServer.ToolTip = "Start the AI Brain manually";
+
+                PushButtonData btnStopServer = new PushButtonData("cmdStopServer", "Stop Server", assemblyPath, "RevitMCP.StopServerCommand");
+                btnStopServer.ToolTip = "Kill the AI Brain process";
+
+                PushButtonData btnCheckServer = new PushButtonData("cmdCheckServer", "Check Status", assemblyPath, "RevitMCP.CheckServerCommand");
+                btnCheckServer.ToolTip = "Check if Brain is alive";
+
+                SplitButtonData splitData = new SplitButtonData("ServerControl", "Server");
+                SplitButton splitButton = panel.AddItem(splitData) as SplitButton;
+                splitButton.AddPushButton(btnStartServer);
+                splitButton.AddPushButton(btnStopServer);
+                splitButton.AddPushButton(btnCheckServer);
+
+                panel.AddItem(btnData);
+                panel.AddItem(btnSettings);
+            }
+            catch { }
+        }
+    }
+
+    // ---- COMMAND TO START PYTHON SERVER (UPDATED FOR EXE) ----
+    [Transaction(TransactionMode.Manual)]
+    public class StartServerCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            return StartServerInternal();
+        }
+
+        public static Result StartServerInternal()
+        {
+            try
+            {
+                // Check if already running
+                if (App.PythonServerProcess != null && !App.PythonServerProcess.HasExited)
+                {
+                    TaskDialog.Show("Server Status", "AI Brain is already running!");
+                    return Result.Succeeded;
+                }
+
+                // 🛑 CHANGED: Look for EXE, not .py
+                string serverPath = FindServerExe();
+
+                if (string.IsNullOrEmpty(serverPath))
+                {
+                    TaskDialog.Show("Server Missing",
+                        "Could not find 'RevitAI_Brain.exe'.\n\n" +
+                        "Please copy it from your 'dist' folder to:\n" +
+                        Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location));
+                    return Result.Failed;
+                }
+
+                // 🛑 CHANGED: Launch EXE directly (Hidden window preferred for production)
+                ProcessStartInfo startInfo = new ProcessStartInfo
+                {
+                    FileName = serverPath,
+                    UseShellExecute = false, // Must be false to hide window or redirect output
+                    CreateNoWindow = true,   // Set to TRUE to hide the black console window
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+
+                App.PythonServerProcess = Process.Start(startInfo);
+
+                // Optional: Give it a moment to spin up
+                System.Threading.Thread.Sleep(1000);
+
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Error", $"Failed to start AI Brain:\n{ex.Message}");
+                return Result.Failed;
+            }
+        }
+
+        private static string FindServerExe()
+        {
+            string dllPath = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+
+            string[] searchPaths = new string[]
+            {
+                Path.Combine(dllPath, "RevitAI_Brain.exe"),           // Ideal: Next to DLL
+                @"C:\RevitMCP\RevitAI_Brain.exe",                     // Common install path
+                Path.Combine(dllPath, "dist", "RevitAI_Brain.exe"),   // Dev environment
+            };
+
+            foreach (string path in searchPaths)
+            {
+                if (File.Exists(path)) return path;
+            }
+            return null;
+        }
+    }
+
+    // ---- COMMAND TO STOP PYTHON SERVER ----
+    [Transaction(TransactionMode.Manual)]
+    public class StopServerCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                // 🛑 ROBUST KILL: Kills by name, not just by variable
+                var processes = Process.GetProcessesByName("RevitAI_Brain");
+                int count = 0;
+
+                foreach (var p in processes)
+                {
+                    p.Kill();
+                    count++;
+                }
+
+                App.PythonServerProcess = null;
+
+                if (count > 0)
+                    TaskDialog.Show("Server Stopped", $"Terminated {count} instance(s) of AI Brain.");
+                else
+                    TaskDialog.Show("Server Stopped", "No running AI Brain processes found.");
+
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Error", "Failed to stop server: " + ex.Message);
+                return Result.Failed;
+            }
+        }
+    }
+
+    // ---- COMMAND TO CHECK SERVER STATUS (Updated Port) ----
+    [Transaction(TransactionMode.Manual)]
+    public class CheckServerCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                string status = "UNKNOWN";
+
+                // 1. Check Process
+                var processes = Process.GetProcessesByName("RevitAI_Brain");
+                if (processes.Length > 0)
+                    status = $"✅ PROCESS RUNNING (PID: {processes[0].Id})";
+                else
+                    status = "❌ PROCESS NOT FOUND";
+
+                // 2. Check Connection (Port 8001)
+                try
+                {
+                    using (var client = new HttpClient())
+                    {
+                        client.Timeout = TimeSpan.FromSeconds(2);
+                        // Using /log-stream as a ping since it's a GET request
+                        var response = client.GetAsync("http://localhost:8001/log-stream").Result;
+                        if (response.IsSuccessStatusCode)
+                            status += "\n\n✅ CONNECTIVITY OK (Port 8001 responding)";
+                        else
+                            status += $"\n\n⚠️ PORT 8001 ERROR ({response.StatusCode})";
+                    }
+                }
+                catch
+                {
+                    status += "\n\n❌ PORT 8001 UNREACHABLE";
+                }
+
+                TaskDialog.Show("AI Brain Status", status);
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Error", ex.Message);
+                return Result.Failed;
+            }
+        }
+    }
+
+    // ---- COMMAND TO SHOW SETTINGS (Unchanged) ----
+    [Transaction(TransactionMode.Manual)]
+    public class ShowSettingsCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                SettingsWindow settingsWindow = new SettingsWindow();
+                settingsWindow.ShowDialog();
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Settings Error", ex.Message);
+                return Result.Failed;
+            }
+        }
+    }
+
+    // ---- COMMAND TO SHOW THE PANE (Unchanged) ----
+    [Transaction(TransactionMode.Manual)]
+    public class ShowPaneCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                DockablePane pane = commandData.Application.GetDockablePane(App.PaneId);
+                if (pane != null) pane.Show();
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                return Result.Failed;
+            }
+        }
+    }
+}

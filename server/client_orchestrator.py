@@ -1,0 +1,1382 @@
+﻿"""
+Adaptive Orchestrator for Revit MCP
+Automatically selects orchestration strategy based on active LLM provider
+With Vision support for image-to-layout generation
+"""
+
+import json
+import os
+import requests
+import difflib
+import re
+import asyncio
+import sys
+from typing import List, Dict, Any, Optional
+from abc import ABC, abstractmethod
+import templates
+
+try:
+    from floor_plan_tool import generate_floor_plan_walls
+except ImportError:
+    generate_floor_plan_walls = None
+    print("⚠️ floor_plan_tool not found - floor plan generation disabled")
+
+# --- CRITICAL IMPORTS ---
+try:
+    from tools.data_tools import get_kb
+except ImportError:
+    try:
+        from data_tools import get_kb
+    except:
+        get_kb = None
+
+try:
+    from vision_processor import VisionProcessor
+except ImportError:
+    VisionProcessor = None
+
+# --- CONFIGURATION ---
+REVIT_MCP_API_URL = "http://localhost:8001"  # Python server (for /chat endpoint)
+REVIT_DIRECT_API_URL = "http://localhost:48884"  # C# Revit API directly (for discovery & commands)
+LM_STUDIO_API_URL = "http://localhost:1234/v1"
+CONFIG_PATH = os.path.join(
+    os.getenv('APPDATA', os.path.expanduser('~')),
+    'RevitMCP',
+    'llm_config.json'
+)
+
+
+def load_server_config() -> Dict:
+    """Load the server configuration to determine active LLM provider"""
+    try:
+        with open(CONFIG_PATH, 'r') as f:
+            return json.load(f)
+    except Exception:
+        return {"llm_provider": "lmstudio"}
+
+
+# --- LM STUDIO API CLIENT ---
+class LMStudioClient:
+    """Direct LM Studio API client for plan generation"""
+    
+    def __init__(self):
+        self.api_url = LM_STUDIO_API_URL
+        self.model_name = "local-model"
+    
+    async def generate_plan(self, system_prompt: str, user_prompt: str) -> str:
+        """Call LM Studio API to generate plan"""
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ],
+            "temperature": 0.4,
+            "max_tokens": 10000
+        }
+        
+        try:
+            response = requests.post(
+                f"{self.api_url}/chat/completions",
+                json=payload,
+                timeout=300
+            )
+            response.raise_for_status()
+            content = response.json()['choices'][0]['message']['content']
+            # Strip <think> tags
+            content = re.sub(r'<think>.*?</think>', '', content, flags=re.DOTALL).strip()
+            return content
+        except Exception as e:
+            print(f"❌ LM Studio API error: {e}")
+            return ""
+
+
+# --- BASE ORCHESTRATOR ---
+class BaseOrchestrator(ABC):
+    """Abstract base class for orchestrators"""
+    
+    def __init__(self, provider: str):
+        self.provider = provider
+        self.server_url = REVIT_MCP_API_URL
+    
+    @abstractmethod
+    async def execute(self, user_query: str, image_data: str = None) -> Dict[str, Any]:
+        pass
+    
+    def send_to_server(self, message: str, history: List[Dict] = None) -> Dict:
+        """Send request to the MCP server"""
+        if history is None:
+            history = []
+        
+        payload = {"message": message, "history": history}
+        
+        try:
+            response = requests.post(
+                f"{self.server_url}/chat",
+                json=payload,
+                timeout=300
+            )
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            return {"success": False, "error": str(e), "reply": f"Connection error: {e}"}
+
+
+# --- PYTHON PLAN EXECUTOR ---
+class PlanExecutor:
+    """Deterministic Python executor that runs structured plans"""
+    
+    def __init__(self, server_url: str):
+        self.server_url = server_url
+        # Call Revit C# API directly (not through proxy to avoid circular requests)
+        self.api_url = REVIT_DIRECT_API_URL
+        self.variables = {}
+
+        # Initialize Vector Knowledge Base
+        print("   🧠 Loading Knowledge Base...")
+        try:
+            self.kb = get_kb() if get_kb else None
+        except Exception as e:
+            print(f"   ⚠️ Could not load Vector Store: {e}")
+            self.kb = None
+
+        # Initialize Vision Processor
+        print("   👁️ Loading Vision Processor...")
+        try:
+            self.vision = VisionProcessor() if VisionProcessor else None
+        except Exception as e:
+            print(f"   ⚠️ Could not load Vision Processor: {e}")
+            self.vision = None
+    
+    def execute_plan(self, plan: List[Dict], discovery_data: Dict = None) -> Dict:
+        """Execute a structured plan step by step"""
+        
+        if discovery_data:
+            self._populate_variables_from_discovery(discovery_data)
+        
+        print(f"📊 Starting with {len(self.variables)} variables: {list(self.variables.keys())}")
+        
+        results = []
+        
+        for i, step in enumerate(plan):
+            # Normalize step format (handle 'action'/'function' -> 'tool', 'arguments' -> 'args')
+            if isinstance(step, dict):
+                if 'action' in step and 'tool' not in step:
+                    step['tool'] = step['action']
+                if 'function' in step and 'tool' not in step:
+                    step['tool'] = step['function']
+                if 'arguments' in step and 'args' not in step:
+                    step['args'] = step['arguments']
+
+            if not isinstance(step, dict) or 'tool' not in step:
+                print(f"   ❌ MALFORMED STEP [{i}]: {step}")
+                continue
+                
+            tool_name = step['tool']
+            print(f"\n🔧 Step {i+1}/{len(plan)}: {tool_name}")
+            
+            # Resolve variables in args
+            resolved_args = self._resolve_variables(step.get('args', {}))
+            
+            # Execute the tool
+            result = self._execute_tool_direct(tool_name, resolved_args)
+            
+            # Extract any new variables from result
+            self._extract_variables(tool_name, result)
+            
+            # Check for errors
+            result_str = str(result).lower()
+            step_failed = "error" in result_str and "success" not in result_str
+            
+            results.append({
+                "step": i + 1,
+                "tool": tool_name,
+                "result": result,
+                "success": not step_failed
+            })
+            
+            print(f"   {'✅ Complete' if not step_failed else '⚠️ May have issues'}")
+        
+        success_count = sum(1 for r in results if r["success"])
+        return {
+            "success": success_count > 0,
+            "results": results,
+            "variables": self.variables
+        }
+    
+    def _resolve_variables(self, args: Dict) -> Dict:
+        """Resolve ${variable} placeholders in arguments"""
+        def resolve(value):
+            if isinstance(value, str):
+                if value.startswith("${") and value.endswith("}"):
+                    var_name = value[2:-1]
+                    val = self.variables.get(var_name)
+                    if val is not None:
+                        print(f"   🔄 Resolved {value} -> {val}")
+                        return val
+                    return value
+                return value
+            elif isinstance(value, dict):
+                return {k: resolve(v) for k, v in value.items()}
+            elif isinstance(value, list):
+                result = []
+                for item in value:
+                    resolved = resolve(item)
+                    if isinstance(resolved, list):
+                        result.extend(resolved)
+                    else:
+                        result.append(resolved)
+                return result
+            return value
+        
+        return {key: resolve(value) for key, value in args.items()}
+
+    def _execute_tool_direct(self, tool_name: str, args: Dict) -> Any:
+        """Execute a tool by calling the appropriate API endpoint"""
+        
+        # Store current step args for placement tracking
+        self._current_step_args = args
+        
+        # --- VISION: Generate layout from image ---
+        if tool_name == "generate_layout_from_image":
+            if not self.vision:
+                return {"status": "error", "message": "Vision Processor not loaded."}
+            
+            # Get image data from args or variables
+            image_data = args.get("image_base64")
+            if not image_data or image_data == "${uploaded_image}":
+                image_data = self.variables.get("uploaded_image")
+            
+            if not image_data:
+                return {"status": "error", "message": "No image provided"}
+            
+            # Default area if not provided
+            area = float(args.get("target_area", 500))
+            
+            print(f"   🧠 Sending to VisionProcessor (target area: {area} sqft)...")
+            vision_result = self.vision.process_layout(image_data, area)
+            
+            if not vision_result:
+                return {"status": "error", "message": "Vision model returned no results."}
+            
+            # Extract components from vision result
+            if isinstance(vision_result, dict):
+                walls = vision_result.get("walls", [])
+                boundary_points = vision_result.get("boundary_points", [])
+                discovered_level_name = vision_result.get("level_name")
+            else:
+                # Handle legacy format (just walls list)
+                walls = vision_result
+                boundary_points = []
+                discovered_level_name = None
+            
+            if not walls:
+                return {"status": "error", "message": "Vision model returned 0 walls."}
+            
+            print(f"   🔍 Vision returned {len(walls)} walls, {len(boundary_points)} boundary points")
+            if discovered_level_name:
+                print(f"   🏗️ Vision discovered level: {discovered_level_name}")
+            
+            # === SCALE CORRECTION ===
+            # Add 5% to compensate for typical undershoot
+            scale_correction = 1.05  # 5% increase to get closer to target
+            for wall in walls:
+                sp = wall.get("start_point", [0,0,0])
+                ep = wall.get("end_point", [0,0,0])
+                wall["start_point"] = [sp[0] * scale_correction, sp[1] * scale_correction, sp[2]]
+                wall["end_point"] = [ep[0] * scale_correction, ep[1] * scale_correction, ep[2]]
+            
+            # Scale boundary points too
+            scaled_boundary_points = []
+            for point in boundary_points:
+                scaled_point = [point[0] * scale_correction, point[1] * scale_correction, point[2] if len(point) > 2 else 0.0]
+                scaled_boundary_points.append(scaled_point)
+            
+            # Use discovered level name if available, otherwise fallback to discovery variables
+            if discovered_level_name:
+                level_name = discovered_level_name
+                level_id = None  # Let Revit find the level ID by name
+                # Store discovered level in variables for subsequent floor/roof creation
+                self.variables["base_level_name"] = discovered_level_name
+                self.variables["vision_level_name"] = discovered_level_name
+            else:
+                level_id = self.variables.get("level_0_id", "311")
+                level_name = self.variables.get("base_level_name", "Level 0")
+            
+            wall_type = self.variables.get("default_wall_type", "Wall-Partn_12P-70MStd-12P")
+            
+            # Store boundary points for floor/roof creation
+            if scaled_boundary_points:
+                self.variables["boundary_points"] = scaled_boundary_points
+                print(f"   📦 Stored {len(scaled_boundary_points)} boundary points for floor/roof creation")
+            
+            print(f"   📋 Using: level_name='{level_name}', wall_type='{wall_type}'")
+            
+            # Fix each wall - ensure all required fields
+            for i, wall in enumerate(walls):
+                # Ensure 3D points
+                sp = wall.get("start_point", wall.get("start", [0,0,0]))
+                ep = wall.get("end_point", wall.get("end", [0,0,0]))
+                
+                if len(sp) == 2:
+                    sp = [float(sp[0]), float(sp[1]), 0.0]
+                if len(ep) == 2:
+                    ep = [float(ep[0]), float(ep[1]), 0.0]
+                
+                # Rebuild wall with correct keys
+                wall.clear()
+                wall["start_point"] = sp
+                wall["end_point"] = ep
+                wall["height"] = 10.0
+                wall["level_name"] = level_name
+                wall["wall_type"] = wall_type
+                if level_id:
+                    wall["level_id"] = level_id
+                
+                if i == 0:
+                    print(f"   🔍 First wall after fix: {wall}")
+            
+            print(f"   🚀 Sending {len(walls)} walls to Revit...")
+            
+            # Execute wall creation
+            result = self._execute_tool_direct("create_walls_batch", {"walls": walls})
+            
+            print(f"   📤 REVIT RESPONSE: {result}")
+            
+            # === AUTOMATIC FLOOR AND ROOF CREATION ===
+            # After walls are successfully created, automatically create floor and roof
+            if result and result.get("status") == "batch_complete":
+                print(f"   🏠 Walls created successfully, now creating floor and roof...")
+                
+                # Create Floor
+                if scaled_boundary_points:
+                    floor_args = {
+                        "points": scaled_boundary_points,
+                        "level_name": level_name
+                    }
+                    print(f"   🚀 Creating Floor...")
+                    floor_result = self._execute_tool_direct("create_floor", floor_args)
+                    print(f"      📤 Floor Reply: {floor_result}")
+                    
+                    # Create Roof - First create a dedicated roof level, then place roof on it
+                    wall_height = walls[0].get("height", 10.0) if walls else 10.0
+                    
+                    # Create roof level at wall height
+                    roof_level_name = f"Roof Level"
+                    roof_elevation = wall_height  # Place roof level at top of walls
+                    
+                    print(f"   🏗️ Creating roof level '{roof_level_name}' at {roof_elevation}ft...")
+                    level_result = self._execute_tool_direct("create_level", {
+                        "name": roof_level_name,
+                        "elevation": roof_elevation
+                    })
+                    print(f"      📤 Level Reply: {level_result}")
+                    
+                    # Now create roof on the new level (using base points, not elevated)
+                    roof_args = {
+                        "points": scaled_boundary_points,  # Base points (Z=0 relative to roof level)
+                        "level_name": roof_level_name,     # New dedicated roof level
+                        "slope_degrees": 0.0
+                    }
+                    print(f"   🚀 Creating Roof on dedicated level: {roof_level_name}")
+                    roof_result = self._execute_tool_direct("create_roof_footprint", roof_args)
+                    print(f"      📤 Roof Reply: {roof_result}")
+                else:
+                    print(f"   ⚠️ No boundary points available for floor/roof creation")
+            else:
+                print(f"   ⚠️ Wall creation failed, skipping floor/roof creation")
+            
+            return result
+
+        # --- SEARCH: Family library search ---
+        if tool_name in ["search_family_library", "search_families", "search_library", "find_family"]:
+            if not self.kb:
+                return {"status": "error", "message": "Knowledge Base not loaded."}
+            try:
+                results = self.kb.search(args.get("query", ""), limit=5)
+                formatted = []
+                for r in results:
+                    formatted.append(f"- Name: {r['name']} (Path: {r.get('path', '?')})")
+                    if not self.variables.get("found_family_name"):
+                        self.variables["found_family_name"] = r['name']
+                        self.variables["found_family_path"] = r.get('path', '')
+                return "\n".join(formatted) if formatted else "No families found."
+            except Exception as e:
+                return {"status": "error", "message": f"Search failed: {e}"}
+
+        # --- ENDPOINT MAP ---
+        endpoint_map = {
+            "create_wall": "/revit_mcp/create_wall",
+            "create_walls_batch": "/revit_mcp/create_walls_batch",
+            "create_floor": "/revit_mcp/create_floor",
+            "create_roof_footprint": "/revit_mcp/create_roof",
+            "create_room": "/revit_mcp/create_room",
+            "create_rooms_batch": "/revit_mcp/create_rooms_batch",
+            "create_level": "/revit_mcp/create_level",
+            "create_levels_batch": "/revit_mcp/create_levels_batch",
+            "place_family": "/revit_mcp/place_family",
+            "place_door": "/revit_mcp/place_door",
+            "place_window": "/revit_mcp/place_window",
+            "place_hosted_batch": "/revit_mcp/place_hosted_batch",
+            "load_family": "/revit_mcp/load_family",
+            "create_tag": "/revit_mcp/create_tags_batch",
+            "create_tags_batch": "/revit_mcp/create_tags_batch",
+            "tag_elements": "/revit_mcp/create_tags_batch",
+            "create_text_note": "/revit_mcp/create_text_notes_batch",
+            "create_dimension": "/revit_mcp/create_dimension",
+            "create_dimensions_batch": "/revit_mcp/create_dimensions_batch",
+            "list_levels": "/revit_mcp/list_levels",
+            "list_walls": "/revit_mcp/list_walls",
+            "list_wall_types": "/revit_mcp/list_wall_types",
+            "list_door_types": "/revit_mcp/list_door_types",
+            "list_window_types": "/revit_mcp/list_window_types",
+            "list_floor_types": "/revit_mcp/list_floor_types",
+            "list_roof_types": "/revit_mcp/list_roof_types",
+            "list_families": "/revit_mcp/list_families",
+            "list_views": "/revit_mcp/list_views",
+            "list_sheets": "/revit_mcp/list_sheets",
+            "list_elements": "/revit_mcp/list_elements",
+            "list_wall_ids": "/revit_mcp/list_elements",
+            "list_door_ids": "/revit_mcp/list_elements",
+            "list_window_ids": "/revit_mcp/list_elements",
+            "list_dimensions": "/revit_mcp/list_elements",
+            "get_status": "/revit_mcp/status",
+            "get_revit_status": "/revit_mcp/status",
+            "get_revit_model_info": "/revit_mcp/model_info",
+            "get_server_manifest": "/revit_mcp/manifest",
+            "delete_element": "/revit_mcp/delete_elements",
+            "delete_elements": "/revit_mcp/delete_elements",
+            "delete_dimensions": "/revit_mcp/delete_elements",
+            "create_sheets_batch": "/revit_mcp/create_sheets_batch",
+            "create_grids_batch": "/revit_mcp/create_grids_batch",
+            "place_views_batch": "/revit_mcp/place_views_batch",
+            "generate_floor_plan_walls": "/revit_mcp/generate_floor_plan_walls",
+
+        }
+
+        # Fuzzy match tool name if not found
+        if tool_name not in endpoint_map:
+            matches = difflib.get_close_matches(tool_name, endpoint_map.keys(), n=1, cutoff=0.6)
+            if matches:
+                print(f"   🔄 Fuzzy matched '{tool_name}' -> '{matches[0]}'")
+                tool_name = matches[0]
+            else:
+                return {"status": "error", "message": f"Unknown tool '{tool_name}'"}
+
+        endpoint = endpoint_map[tool_name]
+        payload = args.copy()
+
+        # --- PAYLOAD FORMATTING ---
+        
+        # Batch endpoints - C# expects arrays directly
+        if tool_name == "create_levels_batch":
+            levels = args.get("levels", [])
+            payload = []
+            for lvl in levels:
+                payload.append({
+                    "name": lvl.get("name", "Level"),
+                    "elevation": lvl.get("elevation", 0.0)
+                })
+        # --- FLOOR PLAN GENERATION ---
+        elif tool_name == "generate_floor_plan_walls":
+            if not generate_floor_plan_walls:
+                return {"status": "error", "message": "Floor plan tool not loaded."}
+            
+            try:
+                width = float(args.get("width", 40))
+                depth = float(args.get("depth", 30))
+                rooms = args.get("rooms", [])
+                level_name = args.get("level_name", "Level 1")
+                wall_height = float(args.get("wall_height", 10.0))
+                exterior_wall_type = args.get("exterior_wall_type")
+                interior_wall_type = args.get("interior_wall_type")
+                wet_wall_type = args.get("wet_wall_type")
+                
+                print(f"   🏠 Generating floor plan: {width}' x {depth}'")
+                print(f"   📋 Rooms: {len(rooms)}")
+                
+                result = generate_floor_plan_walls(
+                    width=width, depth=depth, rooms=rooms,
+                    level_name=level_name, wall_height=wall_height,
+                    exterior_wall_type=exterior_wall_type,
+                    interior_wall_type=interior_wall_type,
+                    wet_wall_type=wet_wall_type
+                )
+                
+                if not result.get("success"):
+                    return {"status": "error", "message": result.get("error", "Layout generation failed")}
+                
+                print(f"   ✅ Layout generated: {result['summary']['total_walls']} walls")
+                
+                # Store room data for follow-up
+                self.variables["floor_plan_rooms"] = result.get("rooms", {})
+                self.variables["floor_plan_doors"] = result.get("doors", [])
+                
+                # Create walls in Revit
+                walls_batch = result.get("walls_batch", [])
+                if walls_batch:
+                    print(f"   🚀 Creating {len(walls_batch)} walls in Revit...")
+                    wall_creation_result = self._execute_tool_direct("create_walls_batch", {"walls": walls_batch})
+                    return {
+                        "status": "success",
+                        "layout": result["summary"],
+                        "rooms": result.get("rooms"),
+                        "wall_creation": wall_creation_result
+                    }
+                return result
+            except Exception as e:
+                return {"status": "error", "message": f"Floor plan generation failed: {e}"}
+        elif tool_name == "create_walls_batch":
+            walls = args.get("walls", [])
+            payload = []
+            for w in walls:
+                wall_dict = {
+                    "start_point": w.get("start_point") or w.get("start"),
+                    "end_point": w.get("end_point") or w.get("end"),
+                    "level_name": w.get("level_name") or w.get("level"),
+                    "level_id": w.get("level_id"),
+                    "height": w.get("height", 10.0),
+                    "wall_type": w.get("wall_type") or w.get("type"),
+                    "flipped": w.get("flipped", False)
+                }
+                
+                # Auto-flip exterior walls for proper orientation (inside face toward building)
+                wall_type = wall_dict.get("wall_type", "")
+                if wall_type.startswith("Wall-Ext") and not w.get("flipped_set_manually", False):
+                    wall_dict["flipped"] = True
+                    print(f"   🔄 Auto-flipping exterior wall for proper orientation")
+                
+                payload.append(wall_dict)
+        
+        elif tool_name == "place_hosted_batch":
+            elements = args.get("placements", args.get("elements", []))
+            payload = []
+            for e in elements:
+                payload.append({
+                    "host_id": e.get("host_id"),
+                    "point": e.get("point", [0, 0, 0]),
+                    "family_name": e.get("family_name"),
+                    "type_name": e.get("type_name")
+                })
+            print(f"   🔍 Sending {len(payload)} hosted elements to Revit")
+            if payload:
+                print(f"   🔍 First element: {payload[0]}")
+        
+        elif tool_name == "create_sheets_batch":
+            payload = args.get("sheets", [])
+        
+        elif tool_name == "create_grids_batch":
+            payload = args.get("grids", [])
+        
+        elif tool_name == "place_views_batch":
+            payload = args.get("placements", [])
+        
+        elif tool_name == "create_tags_batch":
+            payload = args
+            print(f"   🔍 Tagging payload: {payload}")
+            element_ids = payload.get("element_ids", [])
+            view_id = payload.get("view_id")
+            print(f"   🏷️ Tagging {len(element_ids)} elements in view {view_id}")
+        
+        
+        elif tool_name == "create_text_note":
+            payload = [args]
+        
+        elif tool_name == "list_wall_ids":
+            payload = {"category_name": "Walls", "level_name": args.get("level_name")}
+        
+        elif tool_name == "list_door_ids":
+            payload = {"category_name": "Doors", "level_name": args.get("level_name")}
+        
+        elif tool_name == "list_window_ids":
+            payload = {"category_name": "Windows", "level_name": args.get("level_name")}
+        
+        elif tool_name == "list_dimensions":
+            payload = {"category_name": "Dimensions"}
+        
+        elif tool_name in ["create_floor", "create_roof_footprint"]:
+            raw_points = payload.get("points", [])
+            if raw_points and isinstance(raw_points[0], (int, float)):
+                payload["points"] = [raw_points[i:i+3] for i in range(0, len(raw_points), 3)]
+        
+        elif tool_name in ["delete_element", "delete_elements", "delete_dimensions"]:
+            ids = args.get("element_ids") or args.get("dimension_ids") or [args.get("element_id")]
+            payload = {"element_ids": ids, "force": args.get("force", False)}
+
+        # --- EXECUTE REQUEST ---
+        try:
+            url = f"{self.api_url}{endpoint}"
+            
+            # Debug output for dimension creation
+            if tool_name == "create_dimension":
+                element_ids = payload.get("element_ids", [])
+                print(f"   📏 Creating dimension with {len(element_ids)} elements: {element_ids}")
+                if len(element_ids) < 2:
+                    print(f"   ⚠️ Warning: Dimensions need at least 2 elements")
+            
+            # GET for list_ commands (except list_elements which needs POST)
+            if tool_name.startswith("list_") and "list_elements" not in endpoint:
+                response = requests.get(url, timeout=60)
+            else:
+                # Longer timeout for create/modify operations
+                response = requests.post(url, json=payload, timeout=120)
+            
+            try:
+                result = response.json()
+                
+                # Log results for debugging
+                if tool_name == "place_hosted_batch":
+                    print(f"   📤 Revit response: {result}")
+                    if isinstance(result, dict) and "status" in result:
+                        if result["status"] == "batch_complete":
+                            success_count = sum(1 for r in result.get("results", []) 
+                                              if r.get("result", {}).get("status") == "success")
+                            total_count = len(result.get("results", []))
+                            print(f"   📊 Placed {success_count}/{total_count} hosted elements")
+                        else:
+                            print(f"   ⚠️ Batch status: {result['status']}")
+                
+                return result
+            except:
+                return response.text
+        except requests.exceptions.Timeout:
+            return {"status": "timeout", "message": f"Revit is processing - check Revit window. Tool: {tool_name}"}
+        except Exception as e:
+            return {"status": "error", "message": f"Connection failed: {e}"}
+
+    def _extract_variables(self, tool_name: str, result: Any):
+        """Extract variables from tool results for use in subsequent steps"""
+        
+        # Handle batch wall creation specifically
+        if tool_name == "create_walls_batch" and isinstance(result, dict):
+            if result.get("status") == "batch_complete" and "results" in result:
+                batch_index = len([k for k in self.variables.keys() if k.startswith("wall_batch_")])
+                wall_ids = []
+                
+                for i, item in enumerate(result["results"]):
+                    if isinstance(item, dict) and "result" in item:
+                        wall_result = item["result"]
+                        if wall_result.get("status") == "success" and "id" in wall_result:
+                            wall_id = str(wall_result["id"])
+                            wall_ids.append(wall_id)
+                            # Create template-style variables: ${wall_batch_0_wall_0}, ${wall_batch_0_wall_1}, etc.
+                            self.variables[f"wall_batch_{batch_index}_wall_{i}"] = wall_id
+                
+                # Also store as a list for other uses
+                if wall_ids:
+                    self.variables["created_wall_ids"] = wall_ids
+                    print(f"   📝 Extracted {len(wall_ids)} wall IDs: {', '.join(wall_ids)}")
+                    print(f"   🎯 Template variables: wall_batch_{batch_index}_wall_0 through wall_batch_{batch_index}_wall_{len(wall_ids)-1}")
+
+        # Track door/window placements for dimension calculations
+        elif tool_name == "place_hosted_batch" and isinstance(result, dict):
+            if result.get("status") == "batch_complete" and "results" in result:
+                # Get placements from the original step arguments
+                step_args = getattr(self, '_current_step_args', {})
+                placements = step_args.get("placements", step_args.get("elements", []))
+                placement_data = []
+                
+                for i, (placement, res) in enumerate(zip(placements, result.get("results", []))):
+                    if isinstance(res, dict):
+                        # Handle both nested result format and direct format
+                        element_result = res.get("result", res)
+                        if element_result.get("status") == "success" and "id" in element_result:
+                            element_id = str(element_result["id"])
+                            placement_info = {
+                                "id": element_id,
+                                "host_id": str(placement.get("host_id", "")),
+                                "point": placement.get("point", [0, 0, 0]),
+                                "family_name": placement.get("family_name", ""),
+                                "type_name": placement.get("type_name", "")
+                            }
+                            placement_data.append(placement_info)
+                
+                if placement_data:
+                    # Store placement data for dimension calculations
+                    self.variables.setdefault("placement_data", []).extend(placement_data)
+                    print(f"   📍 Tracked {len(placement_data)} door/window placements for dimensioning")
+        
+        # Extract wall IDs for dimension/tagging operations  
+        if tool_name in ["list_wall_ids", "list_walls"]:
+            if isinstance(result, list):
+                wall_ids = []
+                for item in result:
+                    if isinstance(item, dict) and 'id' in item:
+                        wall_ids.append(str(item['id']))
+                if wall_ids:
+                    self.variables["wall_ids"] = wall_ids
+                    self.variables["all_wall_ids"] = wall_ids  # Template expects this name
+                    print(f"   📝 Found {len(wall_ids)} walls for tagging")
+                    
+                    # For dimension templates, calculate proper architectural dimension groups
+                    try:
+                        # Get the actual wall data with geometry for analysis
+                        wall_data_result = self._execute_tool_direct("list_walls", {})
+                        
+                        if isinstance(wall_data_result, list) and wall_data_result:
+                            # Get door and window data from variables (may be empty)
+                            door_ids = self.variables.get("door_ids", [])
+                            window_ids = self.variables.get("window_ids", [])
+                            
+                            # Analyze wall geometry to create proper dimension groups
+                            dimension_groups = self._calculate_dimension_groups(wall_data_result, door_ids, window_ids)
+                            
+                            # Set all the dimension variables the template expects
+                            for key, value in dimension_groups.items():
+                                self.variables[key] = value
+                                
+                            print(f"   📐 Generated architectural dimension groups with wall geometry analysis")
+                        else:
+                            # Fallback to basic dimension groups if wall data unavailable
+                            self._create_basic_dimension_groups(wall_ids)
+                            print(f"   📐 Using basic dimension groups (no wall geometry data)")
+                            
+                    except Exception as e:
+                        print(f"   ⚠️ Dimension calculation failed: {e}")
+                        self._create_basic_dimension_groups(wall_ids)
+        
+        
+        elif tool_name == "list_door_ids":
+            if isinstance(result, list):
+                door_ids = []
+                for item in result:
+                    if isinstance(item, dict) and 'id' in item:
+                        door_ids.append(str(item['id']))
+                if door_ids:
+                    self.variables["door_ids"] = door_ids
+                    self.variables["all_door_ids"] = door_ids  # Template expects this name
+                    self.variables["door_data"] = result  # Store full data for dimension calculation
+                    print(f"   📝 Found {len(door_ids)} doors for tagging")
+        
+        elif tool_name == "list_window_ids":
+            if isinstance(result, list):
+                window_ids = []
+                for item in result:
+                    if isinstance(item, dict) and 'id' in item:
+                        window_ids.append(str(item['id']))
+                if window_ids:
+                    self.variables["window_ids"] = window_ids
+                    self.variables["all_window_ids"] = window_ids  # Template expects this name
+                    self.variables["window_data"] = result  # Store full data for dimension calculation
+                    print(f"   📝 Found {len(window_ids)} windows for tagging")
+        
+        elif tool_name == "list_dimensions":
+            if isinstance(result, list):
+                dimension_ids = []
+                for item in result:
+                    if isinstance(item, dict) and 'id' in item:
+                        dimension_ids.append(str(item['id']))
+                if dimension_ids:
+                    self.variables["existing_dimension_ids"] = dimension_ids
+                    print(f"   📝 Found {len(dimension_ids)} existing dimensions")
+                else:
+                    self.variables["existing_dimension_ids"] = []
+        
+        # Generic ID extraction for other tools
+        elif "create" in tool_name or "place" in tool_name:
+            result_str = str(result)
+            id_match = re.search(r"['\"]id['\"]:\s*['\"]?(\d+)['\"]?", result_str)
+            if id_match:
+                self.variables[f"last_{tool_name}_id"] = id_match.group(1)
+
+    def _populate_variables_from_discovery(self, discovery_data: Dict):
+        """Populate variables from discovery phase results"""
+        # Default wall types for floor plan generation
+        if "default_exterior_wall_type" not in self.variables:
+            wall_types = discovery_data.get("list_wall_types", [])
+            for wt in wall_types:
+                name = wt.get("name", "")
+                if "curtain" in name.lower():
+                    continue
+                if "exterior" in name.lower() or "-ext" in name.lower() or "ext_" in name.lower():
+                    self.variables["default_exterior_wall_type"] = name
+                    break
+        if "default_interior_wall_type" not in self.variables:
+            wall_types = discovery_data.get("list_wall_types", [])
+            for wt in wall_types:
+                name = wt.get("name", "")
+                if "interior" in name.lower() or "partition" in name.lower() or "partn" in name.lower():
+                    self.variables["default_interior_wall_type"] = name
+                    break
+            if "default_interior_wall_type" not in self.variables:
+                self.variables["default_interior_wall_type"] = self.variables.get("default_wall_type", "")
+        
+        if "default_wet_wall_type" not in self.variables:
+            # Wet walls need thicker partition - try to find 6" or similar
+            self.variables["default_wet_wall_type"] = self.variables.get("default_interior_wall_type", "")
+        # Levels
+        if "list_levels" in discovery_data:
+            levels = discovery_data["list_levels"]
+            if levels:
+                self.variables["base_level_name"] = levels[0].get('name', 'Level 1')
+                self.variables["level_0_id"] = str(levels[0].get('id'))
+                for i, level in enumerate(levels):
+                    self.variables[f"level_{i}_name"] = level.get('name')
+                    self.variables[f"level_{i}_id"] = str(level.get('id'))
+        
+        # Wall types - pick a good default (avoid curtain walls)
+        if "list_wall_types" in discovery_data:
+            types = discovery_data["list_wall_types"]
+            if types:
+                # Prefer exterior walls, then interior partition walls, avoid curtain walls
+                preferred_order = ["Ext_", "Wall-Ext", "Int_", "Partn", "Wall-"]
+                selected = None
+                
+                for prefix in preferred_order:
+                    for t in types:
+                        name = t.get('name', '')
+                        # Skip curtain walls
+                        if 'curtain' in name.lower():
+                            continue
+                        if prefix.lower() in name.lower():
+                            selected = name
+                            break
+                    if selected:
+                        break
+                
+                # If no preferred match, pick first non-curtain wall
+                if not selected:
+                    for t in types:
+                        name = t.get('name', '')
+                        if 'curtain' not in name.lower():
+                            selected = name
+                            break
+                
+                if selected:
+                    self.variables["default_wall_type"] = selected
+                    print(f"    📋 Selected wall type: {selected}")
+                else:
+                    # Last resort - just use first one
+                    self.variables["default_wall_type"] = types[0].get('name')
+        
+        # Door types
+        if "list_door_types" in discovery_data:
+            types = discovery_data["list_door_types"]
+            if types:
+                first_type = types[0]
+                self.variables["default_door_type"] = first_type.get('name')
+                # Extract family name from the type name (e.g., "Doors_ExtDbl_Flush : 1510x2110mm" -> "Doors_ExtDbl_Flush")
+                type_name = first_type.get('name', '')
+                if ':' in type_name:
+                    family_name = type_name.split(':')[0].strip()
+                else:
+                    family_name = first_type.get('family_name', 'Single-Flush')
+                self.variables["default_door_family"] = family_name
+                print(f"    📋 Selected door: family='{family_name}', type='{type_name}'")
+        
+        # Window types
+        if "list_window_types" in discovery_data:
+            types = discovery_data["list_window_types"]
+            if types:
+                first_type = types[0]
+                self.variables["default_window_type"] = first_type.get('name')
+                # Extract family name from the type name (e.g., "Windows_Sgl_Plain : 1360x1210mm" -> "Windows_Sgl_Plain")
+                type_name = first_type.get('name', '')
+                if ':' in type_name:
+                    family_name = type_name.split(':')[0].strip()
+                else:
+                    family_name = first_type.get('family_name', 'Fixed')
+                self.variables["default_window_family"] = family_name
+                print(f"    📋 Selected window: family='{family_name}', type='{type_name}'")
+        
+        # Views - prioritize floor plan views for dimensions/tagging
+        if "list_views" in discovery_data:
+            views = discovery_data["list_views"]
+            floor_plan_view_found = False
+            
+            for i, view in enumerate(views):
+                self.variables[f"view_{i}_id"] = str(view.get('id'))
+                self.variables[f"view_{i}_name"] = view.get('name')
+                
+                # Prioritize floor plan views for dimensions/tagging
+                view_type = view.get('type', '').lower()
+                if 'floorplan' in view_type or 'floor' in view_type:
+                    if not floor_plan_view_found:
+                        # Make the first floor plan view the primary view (view_0)
+                        self.variables["view_0_id"] = str(view.get('id'))
+                        self.variables["view_0_name"] = view.get('name')
+                        self.variables["floor_plan_view_id"] = str(view.get('id'))
+                        floor_plan_view_found = True
+                        print(f"    📋 Selected floor plan view: {view.get('name')} (ID: {view.get('id')})")
+            
+            # If no floor plan view found, use the first view but warn
+            if not floor_plan_view_found and views:
+                print(f"    ⚠️ No floor plan view found, using: {views[0].get('name')} (may not be suitable for dimensions)")
+        
+        # === FALLBACK DEFAULTS ===
+        # If discovery failed, use reasonable defaults so vision can still work
+        if not self.variables.get("base_level_name"):
+            self.variables["base_level_name"] = "Level 0"
+            self.variables["level_0_id"] = "311"
+            print("    ⚠️ Using fallback: base_level_name = 'Level 0', level_0_id = '311'")
+        if not self.variables.get("default_wall_type"):
+            # Use a common interior partition wall type
+            self.variables["default_wall_type"] = "Wall-Partn_12P-70MStd-12P"
+            print("    ⚠️ Using fallback: default_wall_type = 'Wall-Partn_12P-70MStd-12P'")
+        
+        # Add fallback dimension variables if discovery failed completely
+        if not any(key.startswith(('wall_ids', 'door_ids', 'window_ids')) for key in self.variables.keys()):
+            print("    ⚠️ Discovery failed - creating empty dimension variables")
+            # Create empty dimension groups so templates don't break
+            dimension_vars = [
+                "wall_ids", "all_wall_ids", "door_ids", "all_door_ids", "window_ids", "all_window_ids",
+                "horiz_west_detail", "horiz_east_detail", "horiz_dim_walls", "horiz_dim_overall",
+                "vert_south_detail", "vert_north_detail", "vert_dim_walls", "vert_dim_overall",
+                "existing_dimension_ids"
+            ]
+            for var in dimension_vars:
+                self.variables[var] = []
+
+    def _calculate_dimension_groups(self, walls_data, door_ids=None, window_ids=None):
+        """Calculate clean architectural dimension groups from wall geometry (simplified)"""
+        
+        horizontal_walls = []  # South/North walls (dimension east-west)
+        vertical_walls = []    # East/West walls (dimension north-south)
+        
+        # Analyze each wall's orientation
+        for wall in walls_data:
+            wall_id = str(wall.get('id'))
+            start = wall.get('start', {})
+            end = wall.get('end', {})
+            
+            # Parse coordinates from string format "{0.0, 0.0, 0.0}"
+            if isinstance(start, str):
+                start_coords = [float(x.strip()) for x in start.strip('{}').split(',')]
+                end_coords = [float(x.strip()) for x in end.strip('{}').split(',')]
+                start_x, start_y = start_coords[0], start_coords[1]
+                end_x, end_y = end_coords[0], end_coords[1]
+            else:
+                start_x, start_y = start.get('x', 0), start.get('y', 0)
+                end_x, end_y = end.get('x', 0), end.get('y', 0)
+            
+            # Determine wall orientation
+            if abs(start_y - end_y) < 0.1:  # Horizontal wall
+                horizontal_walls.append({
+                    'id': wall_id, 'start_x': start_x, 'end_x': end_x, 'y': start_y
+                })
+            elif abs(start_x - end_x) < 0.1:  # Vertical wall
+                vertical_walls.append({
+                    'id': wall_id, 'start_y': start_y, 'end_y': end_y, 'x': start_x
+                })
+        
+        # Sort walls by position
+        horizontal_walls.sort(key=lambda w: w['y'])  # South to North
+        vertical_walls.sort(key=lambda w: w['x'])    # West to East
+        
+        groups = {}
+        
+        # Create CLEAN, non-overlapping dimension groups
+        if horizontal_walls and vertical_walls:
+            south_wall = horizontal_walls[0] if horizontal_walls else None
+            north_wall = horizontal_walls[-1] if len(horizontal_walls) > 1 else None
+            west_wall = vertical_walls[0] if vertical_walls else None
+            east_wall = vertical_walls[-1] if len(vertical_walls) > 1 else None
+            
+            # SINGLE dimension line for each direction (no duplicates)
+            groups["horiz_south_detail"] = [west_wall['id'], east_wall['id']] if west_wall and east_wall else []
+            groups["horiz_north_detail"] = []  # Skip to avoid duplication
+            
+            groups["vert_west_detail"] = [south_wall['id'], north_wall['id']] if south_wall and north_wall else []
+            groups["vert_east_detail"] = []   # Skip to avoid duplication
+            
+            # Simple wall dimensions (avoid creating too many overlapping lines)
+            groups["horiz_dim_walls"] = []     # Skip to reduce clutter
+            groups["vert_dim_walls"] = []      # Skip to reduce clutter
+            groups["horiz_dim_overall"] = []   # Skip to reduce clutter 
+            groups["vert_dim_overall"] = []    # Skip to reduce clutter
+            
+            # Legacy naming for template compatibility
+            groups["horiz_west_detail"] = groups["horiz_south_detail"]
+            groups["horiz_east_detail"] = groups["horiz_north_detail"]
+            groups["vert_south_detail"] = groups["vert_west_detail"]
+            groups["vert_north_detail"] = groups["vert_east_detail"]
+            
+            print(f"   📐 Created simplified dimension groups: 2 clean dimension lines")
+        
+        return groups
+        """Calculate proper architectural dimension groups based on wall geometry"""
+        
+        # Categorize walls by orientation
+        horizontal_walls = []  # Walls that run east-west (for vertical dimensions)
+        vertical_walls = []    # Walls that run north-south (for horizontal dimensions)
+        
+        for wall in wall_data:
+            start = wall.get('start', {})
+            end = wall.get('end', {})
+            
+            # Parse coordinates (handle both dict and string formats)
+            if isinstance(start, str):
+                # Parse format like "{0.0, 0.0, 0.0}"
+                coords = start.strip('{}').split(',')
+                start_x, start_y = float(coords[0]), float(coords[1])
+            else:
+                start_x, start_y = float(start.get('x', 0)), float(start.get('y', 0))
+                
+            if isinstance(end, str):
+                coords = end.strip('{}').split(',')
+                end_x, end_y = float(coords[0]), float(coords[1])
+            else:
+                end_x, end_y = float(end.get('x', 0)), float(end.get('y', 0))
+            
+            # Determine orientation based on which coordinate changes more
+            dx = abs(end_x - start_x)
+            dy = abs(end_y - start_y)
+            
+            if dx > dy:  # Horizontal wall (runs east-west)
+                horizontal_walls.append({
+                    'id': str(wall.get('id')),
+                    'start_x': start_x, 'start_y': start_y,
+                    'end_x': end_x, 'end_y': end_y,
+                    'y_pos': start_y,  # Y position for sorting
+                    'is_south': start_y < 15,  # Assume south if Y < midpoint
+                })
+            else:  # Vertical wall (runs north-south)
+                vertical_walls.append({
+                    'id': str(wall.get('id')),
+                    'start_x': start_x, 'start_y': start_y,
+                    'end_x': end_x, 'end_y': end_y,
+                    'x_pos': start_x,  # X position for sorting
+                    'is_west': start_x < 20,   # Assume west if X < midpoint
+                })
+        
+        # Sort walls for logical dimensioning
+        horizontal_walls.sort(key=lambda w: w['y_pos'])  # South to north
+        vertical_walls.sort(key=lambda w: w['x_pos'])    # West to east
+        
+        groups = {}
+        
+        # HORIZONTAL DIMENSIONS (measuring east-west, using vertical walls as references)
+        if len(vertical_walls) >= 2:
+            west_wall = vertical_walls[0]   # Westernmost wall
+            east_wall = vertical_walls[-1]  # Easternmost wall
+            
+            # Detail dimensions for both south and north walls
+            # South wall dimension: West wall → Door/Window centers → East wall
+            groups["horiz_south_detail"] = [west_wall['id']] + door_ids + window_ids + [east_wall['id']]
+            # North wall dimension: West wall → Door/Window centers → East wall  
+            groups["horiz_north_detail"] = [west_wall['id']] + door_ids + window_ids + [east_wall['id']]
+            
+            # Keep the old naming for template compatibility
+            groups["horiz_west_detail"] = groups["horiz_south_detail"]
+            groups["horiz_east_detail"] = []  # Not needed - covered by south/north
+            
+            # All walls dimension (wall centerlines only)
+            groups["horiz_dim_walls"] = [w['id'] for w in vertical_walls] 
+            
+            # Overall dimension (outer walls only)
+            groups["horiz_dim_overall"] = [west_wall['id'], east_wall['id']]
+        else:
+            # Not enough vertical walls
+            groups.update({
+                "horiz_west_detail": [],
+                "horiz_east_detail": [], 
+                "horiz_dim_walls": [],
+                "horiz_dim_overall": []
+            })
+        
+        # VERTICAL DIMENSIONS (measuring north-south, using horizontal walls as references)
+        if len(horizontal_walls) >= 2:
+            south_wall = horizontal_walls[0]   # Southernmost wall
+            north_wall = horizontal_walls[-1]  # Northernmost wall
+            
+            # Detail dimensions for both west and east walls
+            # West wall dimension: South wall → Door/Window centers → North wall
+            groups["vert_west_detail"] = [south_wall['id']] + door_ids + window_ids + [north_wall['id']]
+            # East wall dimension: South wall → Door/Window centers → North wall
+            groups["vert_east_detail"] = [south_wall['id']] + door_ids + window_ids + [north_wall['id']]
+            
+            # Keep the old naming for template compatibility
+            groups["vert_south_detail"] = groups["vert_west_detail"]
+            groups["vert_north_detail"] = groups["vert_east_detail"]
+            
+            # All walls dimension (wall centerlines only)  
+            groups["vert_dim_walls"] = [w['id'] for w in horizontal_walls]
+            
+            # Overall dimension (outer walls only)
+            groups["vert_dim_overall"] = [south_wall['id'], north_wall['id']]
+        else:
+            # Not enough horizontal walls
+            groups.update({
+                "vert_south_detail": [],
+                "vert_north_detail": [],
+                "vert_dim_walls": [], 
+                "vert_dim_overall": []
+            })
+        
+        return groups
+
+    def _create_basic_dimension_groups(self, wall_ids: list):
+        """Fallback basic dimension grouping"""
+        if len(wall_ids) >= 2:
+            self.variables["horiz_west_detail"] = wall_ids[:2]
+            self.variables["horiz_east_detail"] = wall_ids[-2:]
+            self.variables["horiz_dim_walls"] = wall_ids
+            self.variables["horiz_dim_overall"] = [wall_ids[0], wall_ids[-1]]
+            self.variables["vert_south_detail"] = wall_ids[:2]
+            self.variables["vert_north_detail"] = wall_ids[-2:]
+            self.variables["vert_dim_walls"] = wall_ids
+            self.variables["vert_dim_overall"] = [wall_ids[0], wall_ids[-1]]
+        else:
+            empty_groups = ["horiz_west_detail", "horiz_east_detail", "horiz_dim_walls", "horiz_dim_overall",
+                          "vert_south_detail", "vert_north_detail", "vert_dim_walls", "vert_dim_overall"]
+            for group in empty_groups:
+                self.variables[group] = []
+
+
+# --- LOCAL ORCHESTRATOR ---
+class LocalOrchestrator(BaseOrchestrator):
+    """Orchestrator for local LLMs (LM Studio) using planner-executor pattern"""
+    
+    PLANNER_SYSTEM_PROMPT = """You are an expert Revit planning agent.
+Create a JSON execution plan. Respond ONLY with valid JSON array.
+
+CRITICAL RULES:
+1. IF the user provides an image or asks to "sketch/draw/layout from image", YOU MUST USE 'generate_layout_from_image'.
+   - Pass "${uploaded_image}" as the 'image_base64' argument.
+2. Use ${variable_name} for discovered IDs (e.g., ${level_0_id}, ${default_wall_type}).
+3. FOR WALLS: Include "wall_type": "${default_wall_type}".
+4. Output ONLY the JSON array, no explanation.
+
+Example for image:
+[{"tool": "generate_layout_from_image", "args": {"image_base64": "${uploaded_image}", "target_area": 500}}]
+
+Example for walls:
+[{"tool": "create_walls_batch", "args": {"walls": [{"level_name": "Level 0", "start_point": [0,0,0], "end_point": [20,0,0], "height": 10, "wall_type": "${default_wall_type}"}]}}]
+"""
+    
+    def __init__(self, provider: str):
+        super().__init__(provider)
+        self.variables = {}
+        self.executor = PlanExecutor(REVIT_MCP_API_URL)
+        self.lm_client = LMStudioClient()
+
+    def _detect_direct_command(self, user_query: str) -> Optional[List[Dict]]:
+        """Detect simple single-tool commands that don't need LLM planning"""
+        query_lower = user_query.lower().strip()
+        
+        direct_commands = {
+            "status": {"tool": "get_revit_status", "args": {}},
+            "revit status": {"tool": "get_revit_status", "args": {}},
+            "model info": {"tool": "get_revit_model_info", "args": {}},
+            "manifest": {"tool": "get_server_manifest", "args": {}},
+            "list walls": {"tool": "list_walls", "args": {}},
+            "list levels": {"tool": "list_levels", "args": {}},
+            "list views": {"tool": "list_views", "args": {}},
+            "list sheets": {"tool": "list_sheets", "args": {}},
+            "list wall types": {"tool": "list_wall_types", "args": {}},
+            "list door types": {"tool": "list_door_types", "args": {}},
+            "list window types": {"tool": "list_window_types", "args": {}},
+            "list floor types": {"tool": "list_floor_types", "args": {}},
+            "list roof types": {"tool": "list_roof_types", "args": {}},
+            "list families": {"tool": "list_families", "args": {}},
+            "get selection": {"tool": "get_selected_elements", "args": {}},
+            "what is selected": {"tool": "get_selected_elements", "args": {}},
+        }
+        
+        for trigger, tool_call in direct_commands.items():
+            if trigger in query_lower:
+                return [tool_call]
+        
+        return None
+
+    async def execute(self, user_query: str, image_data: str = None) -> Dict[str, Any]:
+        print(f"\n🖥️ Using LOCAL orchestration ({self.provider.upper()})")
+        print("=" * 60)
+        
+        # Reset variables
+        self.variables = {}
+        self.executor.variables = {}
+
+        # Store image if provided
+        if image_data:
+            self.variables["uploaded_image"] = image_data
+            self.executor.variables["uploaded_image"] = image_data
+            print("   📸 Image stored in memory for processing")
+
+        # STEP 1: Check for direct command
+        direct_plan = self._detect_direct_command(user_query)
+        if direct_plan:
+            print(f"   ⚡ Direct Command Detected")
+            result = self.executor.execute_plan(direct_plan)
+            return {"success": True, "strategy": "direct", "execution_results": result}
+
+        # STEP 2: Quick discovery
+        print("\n📊 PHASE 1: Discovery")
+        discovery_data = await self._quick_discovery()
+
+        # STEP 3: Check for template match
+        template = self._detect_template(user_query)
+        
+        if template:
+            print(f"\n⚡ FAST PATH: Using template '{template['name']}'")
+            self.executor._populate_variables_from_discovery(discovery_data)
+            result = self.executor.execute_plan(template["plan"], discovery_data)
+            return {
+                "success": True,
+                "strategy": "template",
+                "template_name": template["name"],
+                "execution_results": result
+            }
+
+        # STEP 4: LLM planning
+        print("\n🧠 PHASE 2: LLM Plan Creation")
+        plan = await self._try_get_structured_plan(user_query, discovery_data)
+        
+        if plan:
+            print("\n🚀 PHASE 3: Execution")
+            result = self.executor.execute_plan(plan, discovery_data)
+            return {
+                "success": True,
+                "strategy": "llm_plan",
+                "execution_results": result
+            }
+
+        # STEP 5: Fallback
+        print("\n🔄 Fallback to LLM-guided execution")
+        return await self._llm_guided_execution(user_query, discovery_data)
+
+    async def _try_get_structured_plan(self, user_query: str, discovery_data: Dict) -> Optional[List[Dict]]:
+        """Try to get structured plan from LLM"""
+        
+        self.executor._populate_variables_from_discovery(discovery_data)
+        
+        # Build context string
+        variables_str = "\n".join([
+            f"- ${{ {k} }}: {v}" 
+            for k, v in self.executor.variables.items() 
+            if "id" in k or "type" in k or "name" in k
+        ])
+        
+        planning_prompt = f"""
+User Request: {user_query}
+
+Available Variables (USE THESE EXACTLY):
+{variables_str}
+
+Create a JSON plan. Use variables like ${{level_0_id}} for IDs.
+Your JSON plan (ONLY the JSON array):
+"""
+        
+        reply = await self.lm_client.generate_plan(self.PLANNER_SYSTEM_PROMPT, planning_prompt)
+        
+        # Extract JSON
+        try:
+            json_match = re.search(r'\[[\s\S]*\]', reply)
+            if json_match:
+                plan = json.loads(json_match.group())
+                if isinstance(plan, list) and len(plan) > 0:
+                    if all(isinstance(s, dict) and "tool" in s for s in plan):
+                        print(f"   ✅ Got structured plan with {len(plan)} steps")
+                        return plan
+        except json.JSONDecodeError as e:
+            print(f"   ⚠️ JSON parse error: {e}")
+        
+        print("   ⚠️ Could not parse structured plan")
+        return None
+
+    async def _llm_guided_execution(self, user_query: str, discovery_data: Dict) -> Dict:
+        """Fallback execution"""
+        result = self.send_to_server(user_query, [])
+        return {
+            "success": True,
+            "strategy": "llm_guided",
+            "final_response": result.get("reply", "")
+        }
+
+    async def _quick_discovery(self) -> Dict:
+        """Fast discovery of essential info"""
+        discovery_data = {}
+        endpoints = {
+            "list_levels": "/revit_mcp/list_levels",
+            "list_wall_types": "/revit_mcp/list_wall_types",
+            "list_door_types": "/revit_mcp/list_door_types",
+            "list_window_types": "/revit_mcp/list_window_types",
+            "list_views": "/revit_mcp/list_views"
+        }
+        
+        for name, endpoint in endpoints.items():
+            try:
+                # Increased timeout for busy Revit sessions
+                response = requests.get(f"{self.executor.api_url}{endpoint}", timeout=30)
+                if response.status_code == 200:
+                    data = response.json()
+                    discovery_data[name] = data
+                    print(f"    ✅ {name}: Found {len(data)} items")
+                else:
+                    print(f"    ⚠️ {name}: HTTP {response.status_code}")
+                    discovery_data[name] = []
+            except requests.exceptions.Timeout:
+                print(f"    ⏳ {name}: Timeout - Revit may be busy")
+                discovery_data[name] = []
+            except Exception as e:
+                print(f"    ⚠️ {name}: Error - {str(e)[:50]}...")
+                discovery_data[name] = []
+        
+        return discovery_data
+
+    def _detect_template(self, user_query: str) -> Optional[Dict]:
+        """Detect template using external templates module"""
+        
+        
+        
+        # Try the main detect_template function first
+        try:
+            return templates.detect_template(user_query, self.executor.variables)
+        except AttributeError:
+            pass
+        
+        # Fallback to detect_house_template if that's what's available
+        try:
+            return templates.detect_house_template(user_query.lower(), self.executor.variables)
+        except AttributeError:
+            pass
+        
+        return None
+
+
+# --- FACTORY FUNCTION ---
+def create_orchestrator() -> BaseOrchestrator:
+    """Factory to create the correct orchestrator based on config"""
+    config = load_server_config()
+    provider = config.get("provider", "lmstudio").lower()
+    return LocalOrchestrator(provider)
+
+
+async def execute_query(user_query: str, image_data: str = None) -> Dict[str, Any]:
+    """Execute a query through the orchestrator"""
+    orchestrator = create_orchestrator()
+    return await orchestrator.execute(user_query, image_data)
+
+
+# --- CLI ---
+if __name__ == "__main__":
+    print("\n" + "=" * 60)
+    print("ADAPTIVE REVIT ORCHESTRATOR")
+    print("=" * 60)
+    
+    if len(sys.argv) > 1:
+        query = " ".join(sys.argv[1:])
+    else:
+        print("\nEnter command (or Enter for example):")
+        query = input("> ").strip()
+        if not query:
+            query = "get status"
+            print(f"Using: {query}")
+    
+    print(f"\n📝 Query: {query}\n")
+    
+    result = asyncio.run(execute_query(query))
+    
+    print("\n" + "=" * 60)
+    print("RESULT")
+    print("=" * 60)
+    
+    if result.get("strategy") == "direct" and result.get("response"):
+        print(f"\n📋 {result.get('tool')} response:\n")
+        response_data = result["response"]
+        if isinstance(response_data, (dict, list)):
+            print(json.dumps(response_data, indent=2, default=str))
+        else:
+            print(response_data)
+    else:
+        print(json.dumps(result, indent=2, default=str))

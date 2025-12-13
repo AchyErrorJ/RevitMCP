@@ -1,0 +1,1976 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+    <title>Channel Extractor + AI Enhancer</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            padding: 20px;
+        }
+
+        h1 {
+            margin-bottom: 20px;
+            color: #fff;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 5px;
+            margin-bottom: 20px;
+        }
+
+        .tab {
+            padding: 10px 20px;
+            background: #252540;
+            border: none;
+            color: #888;
+            cursor: pointer;
+            border-radius: 8px 8px 0 0;
+            font-size: 14px;
+        }
+
+            .tab.active {
+                background: #3a3a5a;
+                color: #fff;
+            }
+
+        .tab-content {
+            display: none;
+        }
+
+            .tab-content.active {
+                display: block;
+            }
+
+        .container {
+            display: flex;
+            gap: 20px;
+        }
+
+        .controls {
+            width: 300px;
+            flex-shrink: 0;
+        }
+
+        .results {
+            flex: 1;
+        }
+
+        .panel {
+            background: #252540;
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 15px;
+        }
+
+            .panel h3 {
+                margin-bottom: 10px;
+                color: #88f;
+                font-size: 14px;
+                text-transform: uppercase;
+            }
+
+        label {
+            display: block;
+            margin: 10px 0 5px;
+            font-size: 13px;
+            color: #aaa;
+        }
+
+        input[type="text"], select, textarea {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #444;
+            border-radius: 4px;
+            background: #1a1a2e;
+            color: #fff;
+            font-family: inherit;
+        }
+
+        textarea {
+            resize: vertical;
+            min-height: 60px;
+        }
+
+        /* === REVIT-STYLE SLIDERS === */
+        input[type="range"] {
+            width: 100%;
+            height: 6px;
+            -webkit-appearance: none;
+            appearance: none;
+            background: #1a1a2e;
+            border-radius: 3px;
+            outline: none;
+            margin: 8px 0;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            background: #4a7fff;
+            border-radius: 50%;
+            cursor: pointer;
+            border: 2px solid #6a9fff;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+            transition: all 0.15s ease;
+        }
+
+        input[type="range"]::-webkit-slider-thumb:hover {
+            background: #6a9fff;
+            transform: scale(1.1);
+        }
+
+        input[type="range"]::-moz-range-thumb {
+            width: 16px;
+            height: 16px;
+            background: #4a7fff;
+            border-radius: 50%;
+            cursor: pointer;
+            border: 2px solid #6a9fff;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+
+        input[type="range"]:focus::-webkit-slider-thumb {
+            box-shadow: 0 0 0 3px rgba(74, 127, 255, 0.3);
+        }
+
+        .range-value {
+            float: right;
+            color: #4a7fff;
+            font-weight: 600;
+            font-size: 12px;
+            min-width: 40px;
+            text-align: right;
+        }
+
+        /* Slider row layout */
+        .slider-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 8px 0;
+        }
+
+        .slider-row label {
+            flex: 0 0 100px;
+            margin: 0;
+            font-size: 12px;
+        }
+
+        .slider-row input[type="range"] {
+            flex: 1;
+            margin: 0;
+        }
+
+        .slider-row .range-value {
+            flex: 0 0 45px;
+            float: none;
+        }
+
+        /* 8-channel grid for AI preview */
+        .channel-grid-8 {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+        }
+
+        .channel-grid-8 > div {
+            background: #1a1a2e;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        .channel-grid-8 label {
+            display: block;
+            padding: 4px 6px;
+            font-size: 10px;
+            color: #888;
+            text-transform: uppercase;
+            margin: 0;
+        }
+
+        .channel-grid-8 img {
+            width: 100%;
+            height: auto;
+            display: block;
+            min-height: 50px;
+            background: #000;
+        }
+
+        /* === COLLAPSIBLE SECTIONS === */
+        details {
+            background: #1e1e35;
+            border-radius: 6px;
+            padding: 10px;
+            margin: 8px 0;
+        }
+
+        details[open] {
+            background: #1e1e35;
+        }
+
+        details summary {
+            list-style: none;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 600;
+            color: #4a7fff;
+            padding: 4px 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        details summary::-webkit-details-marker {
+            display: none;
+        }
+
+        details summary::before {
+            content: '▶';
+            font-size: 10px;
+            transition: transform 0.2s;
+        }
+
+        details[open] summary::before {
+            transform: rotate(90deg);
+        }
+
+        details summary:hover {
+            color: #6a9fff;
+        }
+
+        input[type="file"] {
+            display: none;
+        }
+
+        .file-label {
+            display: block;
+            padding: 10px;
+            background: #3a3a5a;
+            border: 2px dashed #555;
+            border-radius: 8px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+            .file-label:hover {
+                border-color: #88f;
+                background: #454570;
+            }
+
+            .file-label.dragover {
+                border-color: #4f4;
+                background: #2a4a2a;
+            }
+
+        .checkbox-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 5px;
+        }
+
+            .checkbox-grid label {
+                display: flex;
+                align-items: center;
+                gap: 5px;
+                cursor: pointer;
+            }
+
+            .checkbox-grid input {
+                margin: 0;
+            }
+
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .btn-primary {
+            background: #4a4aff;
+            color: #fff;
+            width: 100%;
+            margin-top: 10px;
+        }
+
+            .btn-primary:hover {
+                background: #5a5aff;
+            }
+
+            .btn-primary:disabled {
+                background: #333;
+                cursor: wait;
+            }
+
+        .btn-secondary {
+            background: #444;
+            color: #fff;
+        }
+
+            .btn-secondary:hover {
+                background: #555;
+            }
+
+        .btn-success {
+            background: #2a6a2a;
+            color: #fff;
+            width: 100%;
+            margin-top: 10px;
+        }
+
+            .btn-success:hover {
+                background: #3a7a3a;
+            }
+
+        .btn-warning {
+            background: #6a5a2a;
+            color: #fff;
+            width: 100%;
+            margin-top: 10px;
+        }
+
+            .btn-warning:hover {
+                background: #7a6a3a;
+            }
+
+        .btn-row {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+
+            .btn-row button {
+                flex: 1;
+            }
+
+        .status {
+            padding: 10px;
+            border-radius: 4px;
+            margin-top: 10px;
+            font-size: 13px;
+        }
+
+            .status.success {
+                background: #1a4a1a;
+                color: #4f4;
+            }
+
+            .status.error {
+                background: #4a1a1a;
+                color: #f44;
+            }
+
+            .status.loading {
+                background: #3a3a1a;
+                color: #ff4;
+            }
+
+        .channel-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+        }
+
+        .channel-card {
+            background: #252540;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+            .channel-card.large {
+                grid-column: span 1;
+                grid-row: span 2;
+            }
+
+            .channel-card h4 {
+                padding: 8px;
+                font-size: 12px;
+                text-transform: uppercase;
+                color: #888;
+            }
+
+            .channel-card img {
+                width: 100%;
+                height: auto;
+                display: block;
+                background: #000;
+                min-height: 80px;
+            }
+
+            .channel-card.large img {
+                min-height: 200px;
+            }
+
+        .presets {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+
+            .presets button {
+                padding: 5px 10px;
+                font-size: 12px;
+            }
+
+        /* === NEW LAYOUT: Result Center, Sidebar Right, Channels Bottom === */
+        .enhance-layout {
+            display: grid;
+            grid-template-columns: 1fr 320px;
+            grid-template-rows: 1fr auto;
+            gap: 15px;
+            height: calc(100vh - 140px);
+        }
+
+        .result-center {
+            grid-column: 1;
+            grid-row: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: #1a1a2e;
+            border-radius: 8px;
+            padding: 20px;
+            overflow: hidden;
+        }
+
+        .result-center img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            border-radius: 4px;
+            background: #000;
+        }
+
+        .result-center h3 {
+            color: #4a7fff;
+            margin-bottom: 15px;
+            font-size: 14px;
+            text-transform: uppercase;
+        }
+
+        .sidebar-right {
+            grid-column: 2;
+            grid-row: 1 / 3;
+            background: #252540;
+            border-radius: 8px;
+            padding: 15px;
+            overflow-y: auto;
+            max-height: calc(100vh - 140px);
+        }
+
+        .sidebar-right h3 {
+            color: #4a7fff;
+            font-size: 13px;
+            text-transform: uppercase;
+            margin-bottom: 10px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #3a3a5a;
+        }
+
+        .channels-bottom {
+            grid-column: 1;
+            grid-row: 2;
+            background: #252540;
+            border-radius: 8px;
+            padding: 10px;
+        }
+
+        .channels-bottom h3 {
+            color: #888;
+            font-size: 11px;
+            text-transform: uppercase;
+            margin-bottom: 8px;
+        }
+
+        .channels-scroll {
+            display: flex;
+            gap: 10px;
+            overflow-x: auto;
+            padding-bottom: 8px;
+        }
+
+        .channels-scroll::-webkit-scrollbar {
+            height: 6px;
+        }
+
+        .channels-scroll::-webkit-scrollbar-track {
+            background: #1a1a2e;
+            border-radius: 3px;
+        }
+
+        .channels-scroll::-webkit-scrollbar-thumb {
+            background: #4a7fff;
+            border-radius: 3px;
+        }
+
+        .channel-thumb {
+            flex-shrink: 0;
+            width: 120px;
+            background: #1a1a2e;
+            border-radius: 6px;
+            overflow: hidden;
+            border: 2px solid transparent;
+            transition: border-color 0.2s;
+            cursor: pointer;
+        }
+
+        .channel-thumb:hover {
+            border-color: #4a7fff;
+        }
+
+        .channel-thumb.active {
+            border-color: #4a7fff;
+        }
+
+        .channel-thumb label {
+            display: block;
+            padding: 4px 8px;
+            font-size: 9px;
+            color: #888;
+            text-transform: uppercase;
+            margin: 0;
+            background: #2a2a45;
+        }
+
+        .channel-thumb img {
+            width: 120px;
+            height: 80px;
+            object-fit: contain;
+            background: #000;
+            display: block;
+        }
+
+        /* Legacy support */
+        .ai-container {
+            display: flex;
+            gap: 20px;
+        }
+
+        .ai-controls {
+            width: 350px;
+            flex-shrink: 0;
+        }
+
+        .ai-results {
+            flex: 1;
+            display: flex;
+            gap: 20px;
+        }
+
+        .ai-input-panel {
+            flex: 1;
+        }
+
+        .ai-output-panel {
+            flex: 1;
+        }
+
+        .ai-preview {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+            .ai-preview img {
+                width: 100%;
+                border-radius: 4px;
+                background: #000;
+            }
+
+        .ai-base {
+            margin-bottom: 10px;
+        }
+
+            .ai-base img {
+                width: 100%;
+                border-radius: 8px;
+                background: #000;
+                min-height: 200px;
+            }
+
+        .ai-output {
+            background: #252540;
+            border-radius: 8px;
+            padding: 15px;
+            height: 100%;
+        }
+
+            .ai-output img {
+                width: 100%;
+                border-radius: 8px;
+                background: #000;
+                min-height: 300px;
+            }
+
+        .preset-buttons {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-top: 10px;
+        }
+
+            .preset-buttons button {
+                padding: 5px 10px;
+                font-size: 11px;
+            }
+
+        .upload-zone {
+            border: 2px dashed #444;
+            border-radius: 8px;
+            padding: 20px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            margin-bottom: 10px;
+        }
+
+            .upload-zone:hover {
+                border-color: #88f;
+            }
+
+            .upload-zone.dragover {
+                border-color: #4f4;
+                background: #1a3a1a;
+            }
+
+            .upload-zone p {
+                color: #888;
+                margin: 0;
+            }
+    </style>
+</head>
+<body>
+    <h1>📐 Revit Channel Extractor + AI</h1>
+
+    <div class="tabs">
+        <button class="tab active" onclick="showTab('extract')">🔧 Extract Channels</button>
+        <button class="tab" onclick="showTab('enhance')">🎨 AI Enhance</button>
+    </div>
+
+    <!-- EXTRACT TAB -->
+    <div id="tab-extract" class="tab-content active">
+        <div class="container">
+            <div class="controls">
+                <div class="panel">
+                    <h3>Mesh</h3>
+                    <label for="meshFile" class="file-label" id="meshDropZone">
+                        📁 Drop OBJ file here or click to browse
+                    </label>
+                    <input type="file" id="meshFile" accept=".obj" onchange="handleMeshUpload(this.files[0])">
+                    <div id="meshStatus" class="status" style="display:none"></div>
+                </div>
+
+                <div class="panel">
+                    <h3>Resolution</h3>
+                    <select id="resolution">
+                        <option value="960,540">960×540 (Fast)</option>
+                        <option value="1920,1080">1920×1080 (HD)</option>
+                        <option value="3840,2160">3840×2160 (4K)</option>
+                    </select>
+                </div>
+
+                <div class="panel">
+                    <h3>Channels</h3>
+                    <div class="checkbox-grid">
+                       
+                        <label><input type="checkbox" value="depth" checked> Depth</label>
+                        <label><input type="checkbox" value="normals" checked> Normals</label>
+                        <label><input type="checkbox" value="edges" checked> Edges</label>
+                        <label><input type="checkbox" value="shadow" checked> Shadow</label>
+                        <label><input type="checkbox" value="ao"> AO</label>
+                        <label><input type="checkbox" value="curvature"> Curvature</label>
+                        <label><input type="checkbox" value="material_id"> Material ID</label>
+                        <label><input type="checkbox" value="object_id"> Object ID</label>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <h3>Camera</h3>
+                    <div class="presets">
+                        <button class="btn-secondary" onclick="setPreset(45,25,1.5)">Corner</button>
+                        <button class="btn-secondary" onclick="setPreset(0,15,1.5)">Front</button>
+                        <button class="btn-secondary" onclick="setPreset(180,15,1.5)">Back</button>
+                        <button class="btn-secondary" onclick="setPreset(270,15,1.5)">Left</button>
+                        <button class="btn-secondary" onclick="setPreset(90,15,1.5)">Right</button>
+                        <button class="btn-secondary" onclick="setPreset(0,89,2)">Top</button>
+                    </div>
+
+                    <div style="display:flex; gap:5px; margin-top:10px;">
+                        <button class="btn-secondary" style="flex:1;" onclick="loadRevitCamera()">📷 Camera</button>
+                        <button class="btn-primary" style="flex:1;" onclick="fullSyncRevit()">🔄 Full Sync</button>
+                    </div>
+                    <div style="margin-top:10px; padding:10px; background:#1a1a2e; border-radius:6px;">
+                        <label style="display:flex; align-items:center; gap:10px; cursor:pointer; margin:0;">
+                            <input type="checkbox" id="liveSyncToggle" onchange="toggleLiveSync()">
+                            <span style="font-weight:600;">Live Sync</span>
+                            <span id="liveSyncStatus" style="font-size:11px; color:#888;">Off</span>
+                        </label>
+                        <p style="font-size:10px; color:#666; margin:5px 0 0 0;">Enscape-style: view updates automatically as you orbit in Revit</p>
+                    </div>
+                    <div id="cameraStatus" class="status" style="display:none"></div>
+                    
+                    <label style="display:flex; align-items:center; gap:5px; margin-top:10px;">
+                        <input type="checkbox" id="useRevitCamera"> Use exact Revit camera
+                    </label>
+                    <label>Azimuth <span class="range-value" id="azVal">45°</span></label>
+                    <input type="range" id="azimuth" min="0" max="360" value="45" oninput="updateSlider('az', this.value)">
+
+                    <label>Elevation <span class="range-value" id="elVal">25°</span></label>
+                    <input type="range" id="elevation" min="-10" max="90" value="25" oninput="updateSlider('el', this.value)">
+
+                    <label>Distance <span class="range-value" id="distVal">1.5×</span></label>
+                    <input type="range" id="distance" min="0.5" max="3" step="0.1" value="1.5" oninput="updateSlider('dist', this.value)">
+                </div>
+
+                <button class="btn-primary" id="extractBtn" onclick="extract()">🔧 Extract Channels</button>
+                <button class="btn-success" onclick="transferToAI()">➡️ Transfer to AI Tab</button>
+                <div id="extractStatus" class="status" style="display:none"></div>
+            </div>
+
+            <div class="results">
+                <div class="channel-grid">
+                    <div class="channel-card"><h4>Depth</h4><img id="img-depth" src=""></div>
+                    <div class="channel-card"><h4>Normals</h4><img id="img-normals" src=""></div>
+                    <div class="channel-card"><h4>Edges</h4><img id="img-edges" src=""></div>
+                    <div class="channel-card"><h4>Shadow</h4><img id="img-shadow" src=""></div>
+                    <div class="channel-card"><h4>AO</h4><img id="img-ao" src=""></div>
+                    <div class="channel-card"><h4>Curvature</h4><img id="img-curvature" src=""></div>
+                    <div class="channel-card"><h4>Material ID</h4><img id="img-material_id" src=""></div>
+                    <div class="channel-card"><h4>Object ID</h4><img id="img-object_id" src=""></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- AI ENHANCE TAB - New Layout -->
+    <div id="tab-enhance" class="tab-content">
+        <div class="enhance-layout">
+            <!-- CENTER: Large Result Display -->
+            <div class="result-center">
+                <img id="ai-result" src="" alt="Enhanced result will appear here">
+                <div id="enhanceStatus" class="status" style="display:none; margin-top:15px;"></div>
+            </div>
+
+            <!-- RIGHT SIDEBAR: All Controls -->
+            <div class="sidebar-right">
+                <h3>AI Enhancement</h3>
+
+                <!-- Base Upload -->
+                <label for="baseFile" class="file-label" id="baseDropZone" style="margin-bottom:10px;">
+                    📷 Drop Revit render or click
+                </label>
+                <input type="file" id="baseFile" accept="image/*" onchange="handleBaseUpload(this.files[0])">
+
+                <!-- Presets Row -->
+                <details open>
+                    <summary>Style & Material</summary>
+                    <select id="materialPreset" onchange="applyMaterialPreset()" style="margin-bottom:8px;">
+                        <option value="none">-- Material --</option>
+                        <option value="brick">🧱 Brick</option>
+                        <option value="stucco">🏠 Stucco</option>
+                        <option value="wood">🪵 Wood</option>
+                        <option value="stone">🪨 Stone</option>
+                        <option value="metal">🔩 Metal</option>
+                        <option value="concrete">🏗️ Concrete</option>
+                        <option value="glass">🪟 Glass</option>
+                    </select>
+                    <div class="preset-buttons" style="margin-bottom:8px;">
+                        <button class="btn-secondary" onclick="setAIPreset('sunny')">☀️</button>
+                        <button class="btn-secondary" onclick="setAIPreset('golden')">🌅</button>
+                        <button class="btn-secondary" onclick="setAIPreset('overcast')">☁️</button>
+                        <button class="btn-secondary" onclick="setAIPreset('dusk')">🌆</button>
+                        <button class="btn-secondary" onclick="setAIPreset('dramatic')">⚡</button>
+                    </div>
+                </details>
+
+                <!-- Mode Toggle -->
+                <details>
+                    <summary>Enhancement Mode</summary>
+                    <select id="enhanceMode" onchange="toggleEnhanceMode()" style="margin:8px 0;">
+                        <option value="inpaint">Generate Environment (Recommended)</option>
+                        <option value="standard">Standard (uniform enhancement)</option>
+                        <option value="selective">Selective - Exterior (old method)</option>
+                        <option value="interior">Interior/Section (creative everywhere)</option>
+                    </select>
+                    <p id="modeHint" style="font-size:10px; color:#888; margin:5px 0;">Generate Environment keeps building 100% untouched</p>
+                </details>
+
+                <!-- Inpainting Controls -->
+                <div id="inpaintControls">
+                    <details open>
+                        <summary>Environment Settings</summary>
+                        <div class="slider-row">
+                            <label>Environment Prompt</label>
+                        </div>
+                        <textarea id="inpaintPrompt" rows="2" style="width:100%; font-size:11px;">beautiful blue sky with clouds, green grass lawn, trees, professional architectural photography</textarea>
+
+                        <div class="slider-row" style="margin-top:8px;">
+                            <label>Model</label>
+                            <select id="inpaintModel" style="flex:1;">
+                                <option value="sd15">SD 1.5 (Faster, ~1-2 min)</option>
+                                <option value="sdxl">SDXL (Higher quality, ~3-5 min)</option>
+                            </select>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Building Threshold</label>
+                            <input type="range" id="inpaintThreshold" min="0.1" max="0.6" step="0.05" value="0.3" oninput="document.getElementById('inpaintThresholdVal').textContent = this.value">
+                            <span class="range-value" id="inpaintThresholdVal">0.3</span>
+                        </div>
+                        <p style="font-size:9px; color:#666; margin:2px 0 8px 0;">Lower = more protected as building, Higher = more generated</p>
+
+                        <div class="slider-row">
+                            <label>Edge Protection</label>
+                            <input type="range" id="inpaintExpand" min="0" max="30" step="5" value="10" oninput="document.getElementById('inpaintExpandVal').textContent = this.value + 'px'">
+                            <span class="range-value" id="inpaintExpandVal">10px</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Blend Feather</label>
+                            <input type="range" id="inpaintFeather" min="5" max="30" step="5" value="15" oninput="document.getElementById('inpaintFeatherVal').textContent = this.value + 'px'">
+                            <span class="range-value" id="inpaintFeatherVal">15px</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Steps</label>
+                            <input type="range" id="inpaintSteps" min="20" max="50" step="5" value="30" oninput="document.getElementById('inpaintStepsVal').textContent = this.value">
+                            <span class="range-value" id="inpaintStepsVal">30</span>
+                        </div>
+                    </details>
+                </div>
+
+                <!-- Standard Mode -->
+                <div id="standardControls">
+                    <details open>
+                        <summary>ControlNet</summary>
+                        <div class="checkbox-grid" style="margin:8px 0;">
+                            <label><input type="checkbox" id="useDepth" checked> Depth</label>
+                            <label><input type="checkbox" id="useNormals"> Normals</label>
+                            <label><input type="checkbox" id="useEdges"> Edges</label>
+                            <label><input type="checkbox" id="useSegmentation"> Segment</label>
+                        </div>
+                        <div class="slider-row">
+                            <label>Change</label>
+                            <input type="range" id="aiStrength" min="0.15" max="0.6" step="0.025" value="0.35" oninput="document.getElementById('strengthVal').textContent = this.value">
+                            <span class="range-value" id="strengthVal">0.35</span>
+                        </div>
+                    </details>
+
+                    <details>
+                        <summary>Prompt</summary>
+                        <textarea id="aiPrompt" style="font-size:11px; min-height:50px;">architectural photography, professional, high quality, detailed textures, realistic lighting</textarea>
+                        <textarea id="aiNegative" style="font-size:11px; min-height:40px; margin-top:5px;">blurry, distorted, ugly, deformed, low quality, cartoon</textarea>
+                        <div class="slider-row">
+                            <label>Guidance</label>
+                            <input type="range" id="aiGuidance" min="1" max="15" step="0.5" value="7.5" oninput="document.getElementById('guidanceVal').textContent = this.value">
+                            <span class="range-value" id="guidanceVal">7.5</span>
+                        </div>
+                    </details>
+                </div>
+
+                <!-- Selective Mode -->
+                <div id="selectiveControls" style="display:none;">
+                    <details open>
+                        <summary>Building (Strict)</summary>
+                        <textarea id="promptBuilding" style="font-size:11px; min-height:40px;">photorealistic building, detailed materials, sharp textures</textarea>
+                        <div class="slider-row">
+                            <label>Change</label>
+                            <input type="range" id="buildingStrength" min="0.1" max="0.5" step="0.05" value="0.25" oninput="document.getElementById('buildingStrengthVal').textContent = this.value">
+                            <span class="range-value" id="buildingStrengthVal">0.25</span>
+                        </div>
+                    </details>
+                    <details open>
+                        <summary>Environment (Creative)</summary>
+                        <textarea id="promptEnvironment" style="font-size:11px; min-height:40px;">beautiful sky, lush landscaping, professional photography</textarea>
+                        <div class="slider-row">
+                            <label>Change</label>
+                            <input type="range" id="envStrength" min="0.3" max="0.8" step="0.05" value="0.6" oninput="document.getElementById('envStrengthVal').textContent = this.value">
+                            <span class="range-value" id="envStrengthVal">0.6</span>
+                        </div>
+                    </details>
+                    <details>
+                        <summary>Mask</summary>
+                        <div class="slider-row">
+                            <label>Threshold</label>
+                            <input type="range" id="depthThreshold" min="0.3" max="0.95" step="0.05" value="0.7" oninput="document.getElementById('depthThresholdVal').textContent = this.value">
+                            <span class="range-value" id="depthThresholdVal">0.7</span>
+                        </div>
+                        <textarea id="aiNegativeSelective" style="font-size:11px; min-height:30px;">blurry, distorted, ugly, cartoon</textarea>
+                        <div class="slider-row">
+                            <label>Guidance</label>
+                            <input type="range" id="aiGuidanceSelective" min="1" max="15" step="0.5" value="7.5" oninput="document.getElementById('guidanceSelectiveVal').textContent = this.value">
+                            <span class="range-value" id="guidanceSelectiveVal">7.5</span>
+                        </div>
+                    </details>
+                </div>
+
+                <button class="btn-primary" id="enhanceBtn" onclick="enhance()" style="margin:10px 0;">🎨 Enhance</button>
+
+                <!-- Post-Processing -->
+                <h3 style="margin-top:15px;">Post-Processing</h3>
+                <select id="ppPreset" onchange="loadPPPreset()" style="margin-bottom:8px;">
+                    <option value="none">None</option>
+                    <option value="subtle">Subtle</option>
+                    <option value="vivid">Vivid</option>
+                    <option value="warm">Warm</option>
+                    <option value="cool">Cool</option>
+                    <option value="dramatic">Dramatic</option>
+                    <option value="film">Film</option>
+                    <option value="hdr">HDR</option>
+                    <option value="architectural">Architectural</option>
+                    <option value="golden_hour">Golden Hour</option>
+                </select>
+
+                <details>
+                    <summary>Color Grading</summary>
+                    <div class="slider-row"><label>Exposure</label><input type="range" id="ppExposure" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppExposureVal').textContent = this.value"><span class="range-value" id="ppExposureVal">0</span></div>
+                    <div class="slider-row"><label>Contrast</label><input type="range" id="ppContrast" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppContrastVal').textContent = this.value"><span class="range-value" id="ppContrastVal">0</span></div>
+                    <div class="slider-row"><label>Saturation</label><input type="range" id="ppSaturation" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppSaturationVal').textContent = this.value"><span class="range-value" id="ppSaturationVal">0</span></div>
+                    <div class="slider-row"><label>Temperature</label><input type="range" id="ppTemperature" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppTemperatureVal').textContent = this.value"><span class="range-value" id="ppTemperatureVal">0</span></div>
+                    <div class="slider-row"><label>Vibrance</label><input type="range" id="ppVibrance" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppVibranceVal').textContent = this.value"><span class="range-value" id="ppVibranceVal">0</span></div>
+                </details>
+
+                <details>
+                    <summary>Effects</summary>
+                    <div class="slider-row"><label>Bloom</label><input type="range" id="ppBloom" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppBloomVal').textContent = this.value"><span class="range-value" id="ppBloomVal">0</span></div>
+                    <div class="slider-row"><label>Vignette</label><input type="range" id="ppVignette" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppVignetteVal').textContent = this.value"><span class="range-value" id="ppVignetteVal">0</span></div>
+                    <div class="slider-row"><label>Grain</label><input type="range" id="ppGrain" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppGrainVal').textContent = this.value"><span class="range-value" id="ppGrainVal">0</span></div>
+                    <div class="slider-row"><label>Sharpness</label><input type="range" id="ppSharpness" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppSharpnessVal').textContent = this.value"><span class="range-value" id="ppSharpnessVal">0</span></div>
+                </details>
+
+                <details>
+                    <summary>Channel Effects</summary>
+                    <div class="slider-row"><label>AO</label><input type="range" id="ppAO" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppAOVal').textContent = this.value"><span class="range-value" id="ppAOVal">0</span></div>
+                    <div class="slider-row"><label>Edge</label><input type="range" id="ppEdge" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppEdgeVal').textContent = this.value"><span class="range-value" id="ppEdgeVal">0</span></div>
+                    <div class="slider-row"><label>Shadow</label><input type="range" id="ppShadow" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppShadowVal').textContent = this.value"><span class="range-value" id="ppShadowVal">0</span></div>
+                    <div class="slider-row"><label>Fog</label><input type="range" id="ppFog" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppFogVal').textContent = this.value"><span class="range-value" id="ppFogVal">0</span></div>
+                </details>
+
+                <details>
+                    <summary>Depth of Field</summary>
+                    <div class="slider-row"><label>Amount</label><input type="range" id="ppDOF" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppDOFVal').textContent = this.value"><span class="range-value" id="ppDOFVal">0</span></div>
+                    <div class="slider-row"><label>Focus</label><input type="range" id="ppFocus" min="0" max="1" step="0.05" value="0.5" oninput="document.getElementById('ppFocusVal').textContent = this.value"><span class="range-value" id="ppFocusVal">0.5</span></div>
+                </details>
+
+                <div style="display:flex; gap:8px; margin-top:10px;">
+                    <button class="btn-secondary" style="flex:1;" onclick="resetPostProcessing()">↺</button>
+                    <button class="btn-primary" style="flex:2;" onclick="applyPostProcessing()">Apply</button>
+                </div>
+
+                <!-- Upscaler Options -->
+                <h3 style="margin-top:15px;">Upscale</h3>
+                <select id="upscalerType" style="margin-bottom:8px;">
+                    <option value="realesrgan">Real-ESRGAN (Fast, ~10s)</option>
+                    <option value="ultra">Ultra Quality (Slow, 5-40min)</option>
+                    <option value="sd">SD Creative (Medium, ~2min)</option>
+                    <option value="simple">Simple Lanczos (Instant)</option>
+                </select>
+                <div id="ultraOptions" style="display:none; margin-bottom:8px;">
+                    <div class="slider-row"><label>Passes</label><input type="range" id="ultraPasses" min="1" max="3" step="1" value="2" oninput="document.getElementById('ultraPassesVal').textContent = this.value"><span class="range-value" id="ultraPassesVal">2</span></div>
+                    <div class="slider-row"><label>Strength</label><input type="range" id="ultraStrength" min="0.15" max="0.35" step="0.05" value="0.25" oninput="document.getElementById('ultraStrengthVal').textContent = this.value"><span class="range-value" id="ultraStrengthVal">0.25</span></div>
+                </div>
+                <button class="btn-warning" id="upscaleBtn" onclick="upscale()" style="margin-top:5px;">⬆️ 4x Upscale</button>
+
+                <!-- Re-extract Channels -->
+                <h3 style="margin-top:15px;">Channels</h3>
+                <button class="btn-primary" id="extractFromImageBtn" onclick="extractFromImage()" style="width:100%;">🖼️ Extract from Image (AI)</button>
+                <p style="font-size:10px; color:#666; margin-top:5px;">Use AI to estimate depth/normals from uploaded image - no OBJ needed!</p>
+                <button class="btn-secondary" id="reextractBtn" onclick="reextractChannels()" style="width:100%; margin-top:8px;">🔄 Re-extract from Mesh</button>
+                <p style="font-size:10px; color:#666; margin-top:5px;">Re-render from 3D mesh with current camera</p>
+            </div>
+
+            <!-- BOTTOM: Channels in horizontal scroll -->
+            <div class="channels-bottom">
+                <h3>Input Channels (scroll →)</h3>
+                <div class="channels-scroll">
+                    <div class="channel-thumb" onclick="previewChannel('base')"><label>Base</label><img id="ai-base" src=""></div>
+                    <div class="channel-thumb" onclick="previewChannel('depth')"><label>Depth</label><img id="ai-depth" src=""></div>
+                    <div class="channel-thumb" onclick="previewChannel('normals')"><label>Normals</label><img id="ai-normals" src=""></div>
+                    <div class="channel-thumb" onclick="previewChannel('edges')"><label>Edges</label><img id="ai-edges" src=""></div>
+                    <div class="channel-thumb" onclick="previewChannel('shadow')"><label>Shadow</label><img id="ai-shadow" src=""></div>
+                    <div class="channel-thumb" onclick="previewChannel('ao')"><label>AO</label><img id="ai-ao" src=""></div>
+                    <div class="channel-thumb" onclick="previewChannel('curvature')"><label>Curvature</label><img id="ai-curvature" src=""></div>
+                    <div class="channel-thumb" onclick="previewChannel('material_id')"><label>Material</label><img id="ai-material_id" src=""></div>
+                    <div class="channel-thumb" onclick="previewChannel('object_id')"><label>Object</label><img id="ai-object_id" src=""></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Tab switching
+        function showTab(name) {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+            document.querySelector(`[onclick="showTab('${name}')"]`).classList.add('active');
+            document.getElementById('tab-' + name).classList.add('active');
+        }
+
+        // Preview channel in center (click thumbnail to view full size)
+        let currentPreview = 'result'; // Track what's shown in center
+        function previewChannel(channelName) {
+            const resultImg = document.getElementById('ai-result');
+            const sourceImg = document.getElementById('ai-' + channelName);
+
+            // Highlight active thumbnail
+            document.querySelectorAll('.channel-thumb').forEach(t => t.classList.remove('active'));
+            event.currentTarget.classList.add('active');
+
+            if (sourceImg && sourceImg.src) {
+                resultImg.src = sourceImg.src;
+                currentPreview = channelName;
+            }
+        }
+
+        // Return to result view
+        function showResult() {
+            currentPreview = 'result';
+            document.querySelectorAll('.channel-thumb').forEach(t => t.classList.remove('active'));
+            // Result will be restored when enhance completes
+        }
+
+        // Slider updates
+        function updateSlider(type, val) {
+            if (type === 'az') document.getElementById('azVal').textContent = val + '°';
+            if (type === 'el') document.getElementById('elVal').textContent = val + '°';
+            if (type === 'dist') document.getElementById('distVal').textContent = val + '×';
+        }
+
+        function setPreset(az, el, dist) {
+            document.getElementById('azimuth').value = az;
+            document.getElementById('elevation').value = el;
+            document.getElementById('distance').value = dist;
+            updateSlider('az', az);
+            updateSlider('el', el);
+            updateSlider('dist', dist);
+        }
+
+        // Post-processing presets (mirrors server)
+        const PP_PRESETS = {
+            none: {},
+            subtle: { contrast: 0.1, saturation: 0.1, sharpness: 0.2, vignette: 0.1 },
+            vivid: { exposure: 0.1, contrast: 0.2, saturation: 0.3, vibrance: 0.2, sharpness: 0.3 },
+            warm: { temperature: 0.3, exposure: 0.05, contrast: 0.1, saturation: 0.15, vignette: 0.15 },
+            cool: { temperature: -0.2, contrast: 0.15, saturation: -0.1, sharpness: 0.2 },
+            dramatic: { exposure: -0.1, contrast: 0.3, saturation: 0.1, vignette: 0.25, sharpness: 0.3 },
+            film: { contrast: 0.15, saturation: -0.1, temperature: 0.1, vignette: 0.2, grain: 0.15 },
+            hdr: { exposure: 0.1, contrast: -0.1, saturation: 0.2, vibrance: 0.3, sharpness: 0.4, ao_strength: 0.3 },
+            architectural: { contrast: 0.15, sharpness: 0.3, edge_darkening: 0.2, ao_strength: 0.25, vignette: 0.1 },
+            foggy: { contrast: -0.1, saturation: -0.2, depth_fog: 0.3 },
+            golden_hour: { temperature: 0.4, exposure: 0.1, contrast: 0.2, saturation: 0.2, bloom_intensity: 0.2, vignette: 0.15 }
+        };
+        function loadPPPreset() {
+            const preset = document.getElementById('ppPreset').value;
+            const settings = PP_PRESETS[preset] || {};
+
+            // Reset all sliders first
+            const defaults = {
+                ppExposure: 0, ppContrast: 0, ppSaturation: 0, ppTemperature: 0, ppVibrance: 0,
+                ppBloom: 0, ppVignette: 0, ppGrain: 0, ppSharpness: 0,
+                ppAO: 0, ppEdge: 0, ppShadow: 0, ppFog: 0, ppDOF: 0, ppFocus: 0.5
+            };
+
+            // Map preset keys to slider IDs
+            const keyMap = {
+                exposure: 'ppExposure', contrast: 'ppContrast', saturation: 'ppSaturation',
+                temperature: 'ppTemperature', vibrance: 'ppVibrance', bloom_intensity: 'ppBloom',
+                vignette: 'ppVignette', grain: 'ppGrain', sharpness: 'ppSharpness',
+                ao_strength: 'ppAO', edge_darkening: 'ppEdge', shadow_boost: 'ppShadow',
+                depth_fog: 'ppFog', dof_amount: 'ppDOF', dof_focus: 'ppFocus'
+            };
+
+            // Apply defaults then preset
+            for (const [id, val] of Object.entries(defaults)) {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.value = val;
+                    const valEl = document.getElementById(id + 'Val');
+                    if (valEl) valEl.textContent = val;
+                }
+            }
+
+            for (const [key, val] of Object.entries(settings)) {
+                const id = keyMap[key];
+                if (id) {
+                    const el = document.getElementById(id);
+                    if (el) {
+                        el.value = val;
+                        const valEl = document.getElementById(id + 'Val');
+                        if (valEl) valEl.textContent = val;
+                    }
+                }
+            }
+        }
+
+        function resetPostProcessing() {
+            document.getElementById('ppPreset').value = 'none';
+            loadPPPreset();
+        }
+
+        async function applyPostProcessing() {
+            const status = document.getElementById('enhanceStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Applying post-processing...';
+
+            try {
+                const resp = await fetch('/api/postprocess', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        preset: document.getElementById('ppPreset').value,
+                        exposure: parseFloat(document.getElementById('ppExposure').value),
+                        contrast: parseFloat(document.getElementById('ppContrast').value),
+                        saturation: parseFloat(document.getElementById('ppSaturation').value),
+                        temperature: parseFloat(document.getElementById('ppTemperature').value),
+                        vibrance: parseFloat(document.getElementById('ppVibrance').value),
+                        bloom_intensity: parseFloat(document.getElementById('ppBloom').value),
+                        vignette: parseFloat(document.getElementById('ppVignette').value),
+                        grain: parseFloat(document.getElementById('ppGrain').value),
+                        sharpness: parseFloat(document.getElementById('ppSharpness').value),
+                        ao_strength: parseFloat(document.getElementById('ppAO').value),
+                        edge_darkening: parseFloat(document.getElementById('ppEdge').value),
+                        shadow_boost: parseFloat(document.getElementById('ppShadow').value),
+                        depth_fog: parseFloat(document.getElementById('ppFog').value),
+                        dof_amount: parseFloat(document.getElementById('ppDOF').value),
+                        dof_focus: parseFloat(document.getElementById('ppFocus').value)
+                    })
+                });
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                } else {
+                    status.className = 'status success';
+                    status.textContent = `✅ Post-processed in ${data.time.toFixed(2)}s`;
+                    if (data.image) document.getElementById('ai-result').src = 'data:image/png;base64,' + data.image;
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+
+        // Material presets
+        const MATERIAL_PRESETS = {
+            brick: {
+                prompt: 'red brick exterior, traditional brick walls, mortar joints visible, classic brick architecture',
+                materials: 'brick, red brick, clay brick'
+            },
+            stucco: {
+                prompt: 'smooth stucco exterior, plastered walls, southwestern style, clean stucco finish',
+                materials: 'stucco, plaster, smooth render'
+            },
+            wood: {
+                prompt: 'wood siding exterior, horizontal wood planks, natural wood grain, craftsman style',
+                materials: 'wood siding, cedar shingles, wooden clapboard'
+            },
+            stone: {
+                prompt: 'natural stone exterior, stacked stone walls, rustic stone facade, fieldstone',
+                materials: 'stone, limestone, fieldstone, stacked stone'
+            },
+            metal: {
+                prompt: 'metal panel exterior, corrugated metal siding, industrial modern, steel cladding',
+                materials: 'metal panels, steel, corrugated metal, zinc'
+            },
+            concrete: {
+                prompt: 'exposed concrete exterior, brutalist architecture, board-formed concrete, modern minimalist',
+                materials: 'concrete, exposed concrete, board-formed concrete'
+            },
+            glass: {
+                prompt: 'glass curtain wall, floor to ceiling windows, modern glass facade, reflective glazing',
+                materials: 'glass, glazing, curtain wall, aluminum frames'
+            },
+            tudor: {
+                prompt: 'tudor style exterior, half-timbered walls, dark wood beams on white stucco, steep roof',
+                materials: 'timber frame, stucco, dark wood beams'
+            },
+            mediterranean: {
+                prompt: 'mediterranean villa, terracotta roof tiles, cream stucco walls, arched windows, wrought iron',
+                materials: 'terracotta, stucco, clay tiles'
+            },
+            craftsman: {
+                prompt: 'craftsman bungalow, tapered columns, exposed rafters, natural wood trim, stone accents',
+                materials: 'wood shingles, stone, natural wood trim'
+            }
+        };
+
+        function applyMaterialPreset() {
+            const preset = document.getElementById('materialPreset').value;
+            if (preset === 'none') return;
+
+            const mat = MATERIAL_PRESETS[preset];
+            if (!mat) return;
+
+            // Get current prompt and add material
+            let currentPrompt = document.getElementById('aiPrompt').value;
+
+            // Remove any previous material additions
+            currentPrompt = currentPrompt.replace(/,\s*[^,]*exterior[^,]*/gi, '');
+            currentPrompt = currentPrompt.replace(/,\s*[^,]*walls[^,]*/gi, '');
+
+            // Add new material
+            document.getElementById('aiPrompt').value = mat.prompt + ', ' + currentPrompt;
+        }
+
+        // Style presets (updated)
+        const AI_PRESETS = {
+            enhance: {
+                prompt: 'architectural photography, professional quality, sharp details, realistic textures, high resolution',
+                negative: 'blurry, distorted, low quality, cartoon',
+                strength: 0.85, guidance: 7
+            },
+            sunny: {
+                prompt: 'architectural photography, bright sunny day, blue sky, green landscaping, sharp shadows, professional',
+                negative: 'overcast, dark, gloomy, blurry, distorted',
+                strength: 0.75, guidance: 7.5
+            },
+            golden: {
+                prompt: 'architectural photography, golden hour, warm sunlight, long shadows, dramatic sky, professional',
+                negative: 'midday, harsh light, blurry, distorted',
+                strength: 0.7, guidance: 8
+            },
+            overcast: {
+                prompt: 'architectural photography, overcast sky, soft diffused light, no harsh shadows, professional',
+                negative: 'sunny, harsh shadows, blurry, distorted',
+                strength: 0.8, guidance: 7
+            },
+            dusk: {
+                prompt: 'architectural photography, dusk, twilight, warm interior lights glowing, purple blue sky, professional',
+                negative: 'daylight, bright sun, blurry, distorted',
+                strength: 0.65, guidance: 8.5
+            },
+            dramatic: {
+                prompt: 'architectural photography, dramatic lighting, moody atmosphere, cinematic, professional, award winning',
+                negative: 'flat lighting, boring, blurry, distorted',
+                strength: 0.6, guidance: 9
+            }
+        };
+
+        function setAIPreset(name) {
+            const p = AI_PRESETS[name];
+            if (!p) return;
+
+            // Preserve material if selected
+            const matPreset = document.getElementById('materialPreset').value;
+            let prompt = p.prompt;
+            if (matPreset !== 'none' && MATERIAL_PRESETS[matPreset]) {
+                prompt = MATERIAL_PRESETS[matPreset].prompt + ', ' + prompt;
+            }
+
+            document.getElementById('aiPrompt').value = prompt;
+            document.getElementById('aiNegative').value = p.negative;
+            document.getElementById('aiStrength').value = p.strength;
+            document.getElementById('aiGuidance').value = p.guidance;
+            document.getElementById('strengthVal').textContent = p.strength;
+            document.getElementById('guidanceVal').textContent = p.guidance;
+        }
+
+        // Transfer all channels to AI tab
+        function transferToAI() {
+            ['depth', 'normals', 'edges', 'shadow', 'ao', 'curvature', 'material_id', 'object_id'].forEach(ch => {
+                const src = document.getElementById('img-' + ch);
+                const dst = document.getElementById('ai-' + ch);
+                if (src && dst && src.src) dst.src = src.src;
+            });
+            showTab('enhance');
+        }
+
+        // Drag & drop for mesh
+        const meshDrop = document.getElementById('meshDropZone');
+        meshDrop.addEventListener('dragover', e => { e.preventDefault(); meshDrop.classList.add('dragover'); });
+        meshDrop.addEventListener('dragleave', () => meshDrop.classList.remove('dragover'));
+        meshDrop.addEventListener('drop', e => {
+            e.preventDefault();
+            meshDrop.classList.remove('dragover');
+            if (e.dataTransfer.files.length) handleMeshUpload(e.dataTransfer.files[0]);
+        });
+
+        // Base image upload - fix click handler
+        document.getElementById('baseDropZone').addEventListener('click', () => {
+            document.getElementById('baseFile').click();
+        });
+
+        document.getElementById('baseFile').addEventListener('change', (e) => {
+            if (e.target.files.length) handleBaseUpload(e.target.files[0]);
+        });
+
+        // Drag & drop for base image
+        const baseDrop = document.getElementById('baseDropZone');
+        baseDrop.addEventListener('dragover', e => { e.preventDefault(); baseDrop.classList.add('dragover'); });
+        baseDrop.addEventListener('dragleave', () => baseDrop.classList.remove('dragover'));
+        baseDrop.addEventListener('drop', e => {
+            e.preventDefault();
+            baseDrop.classList.remove('dragover');
+            if (e.dataTransfer.files.length) handleBaseUpload(e.dataTransfer.files[0]);
+        });
+
+        // Handle base image upload
+        async function handleBaseUpload(file) {
+            if (!file) return;
+
+            console.log('Uploading base image:', file.name);
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const resp = await fetch('/api/upload_base', { method: 'POST', body: formData });
+                const data = await resp.json();
+
+                console.log('Upload response:', data);
+
+                if (data.error) {
+                    alert('Upload failed: ' + data.error);
+                } else if (data.image) {
+                    document.getElementById('ai-base').src = 'data:image/png;base64,' + data.image;
+                    document.getElementById('baseDropZone').innerHTML = '<p>✅ ' + file.name + ' (' + data.size[0] + '×' + data.size[1] + ')</p>';
+                }
+            } catch (e) {
+                console.error('Upload error:', e);
+                alert('Upload error: ' + e.message);
+            }
+        }
+
+        // Handle mesh file upload
+        async function handleMeshUpload(file) {
+            if (!file) return;
+
+            const status = document.getElementById('meshStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Uploading and loading mesh...';
+
+            document.getElementById('meshDropZone').textContent = '📁 ' + file.name;
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const resp = await fetch('/api/load', { method: 'POST', body: formData });
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = data.error;
+                } else {
+                    status.className = 'status success';
+                    status.textContent = `✅ ${data.name} (${data.triangles.toLocaleString()} tris) - ${data.time.toFixed(2)}s`;
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        // Handle base image upload
+        async function handleBaseUpload(file) {
+            if (!file) return;
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const resp = await fetch('/api/upload_base', { method: 'POST', body: formData });
+                const data = await resp.json();
+
+                if (data.image) {
+                    document.getElementById('ai-base').src = 'data:image/png;base64,' + data.image;
+                    document.getElementById('baseDropZone').innerHTML = '<p>✅ ' + file.name + '</p>';
+                }
+            } catch (e) {
+                console.error(e);
+            }
+        }
+        // Update extract function
+        async function extract() {
+            const btn = document.getElementById('extractBtn');
+            const status = document.getElementById('extractStatus');
+
+            btn.disabled = true;
+            btn.textContent = '⏳ Extracting...';
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Processing...';
+
+            const channels = [...document.querySelectorAll('.checkbox-grid input:checked')].map(c => c.value);
+            const res = document.getElementById('resolution').value.split(',').map(Number);
+            const useRevitCamera = document.getElementById('useRevitCamera').checked;
+
+            try {
+                const resp = await fetch('/api/extract', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        channels,
+                        resolution: res,
+                        azimuth: parseFloat(document.getElementById('azimuth').value),
+                        elevation: parseFloat(document.getElementById('elevation').value),
+                        distance: parseFloat(document.getElementById('distance').value),
+                        useRevitCamera: useRevitCamera
+                    })
+                });
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = data.error;
+                } else {
+                    status.className = 'status success';
+                    status.textContent = `✅ ${channels.length} channels in ${data.time.toFixed(2)}s`;
+
+                    for (const [ch, b64] of Object.entries(data.channels)) {
+                        const img = document.getElementById('img-' + ch);
+                        if (img) img.src = 'data:image/png;base64,' + b64;
+                    }
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+
+            btn.disabled = false;
+            btn.textContent = '🔧 Extract Channels';
+        }
+        // Load camera from Revit
+        async function loadRevitCamera() {
+            const status = document.getElementById('cameraStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Syncing from Revit...';
+
+            try {
+                const resp = await fetch('/api/camera');
+                const data = await resp.json();
+
+                if (data.status === 'ok') {
+                    setPreset(Math.round(data.azimuth), Math.round(data.elevation), data.distance);
+                    status.className = 'status success';
+                    status.textContent = `✅ ${data.viewName} ${data.timestamp || ''}`;
+
+                    // Auto-enable direct Revit camera
+                    if (data.useRevitDirect) {
+                        document.getElementById('useRevitCamera').checked = true;
+                    }
+
+                } else {
+                    status.className = 'status error';
+                    status.textContent = data.error || 'Failed';
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+
+
+        }
+
+        // Live Sync toggle and polling
+        let liveSyncInterval = null;
+
+        async function toggleLiveSync() {
+            const checkbox = document.getElementById('liveSyncToggle');
+            const statusEl = document.getElementById('liveSyncStatus');
+            const action = checkbox.checked ? 'start' : 'stop';
+
+            try {
+                const resp = await fetch('/api/live_sync/toggle', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action })
+                });
+                const data = await resp.json();
+
+                if (data.status === 'ok') {
+                    if (checkbox.checked) {
+                        statusEl.textContent = 'Active';
+                        statusEl.style.color = '#4f4';
+                        startLiveSyncPolling();
+                    } else {
+                        statusEl.textContent = 'Off';
+                        statusEl.style.color = '#888';
+                        stopLiveSyncPolling();
+                    }
+                } else {
+                    checkbox.checked = false;
+                    statusEl.textContent = 'Error: ' + (data.message || 'Failed');
+                    statusEl.style.color = '#f44';
+                }
+            } catch (e) {
+                checkbox.checked = false;
+                statusEl.textContent = 'Error: ' + e.message;
+                statusEl.style.color = '#f44';
+            }
+        }
+
+        function startLiveSyncPolling() {
+            if (liveSyncInterval) return;
+
+            // Poll every 200ms for smooth updates
+            liveSyncInterval = setInterval(async () => {
+                try {
+                    const resp = await fetch('/api/live_sync/latest');
+                    const result = await resp.json();
+
+                    if (result.data && result.age_ms < 500) {
+                        // Update status to show we're receiving
+                        const statusEl = document.getElementById('liveSyncStatus');
+                        statusEl.textContent = `Active - ${result.data.viewName || 'View'}`;
+
+                        // Auto-enable Revit camera checkbox
+                        document.getElementById('useRevitCamera').checked = true;
+
+                        // Update camera status display
+                        const camStatus = document.getElementById('cameraStatus');
+                        camStatus.style.display = 'block';
+                        camStatus.className = 'status success';
+                        camStatus.textContent = `🔴 LIVE: ${result.data.viewName || 'Synced'} (${Math.round(result.age_ms)}ms ago)`;
+                    }
+                } catch (e) {
+                    // Ignore polling errors
+                }
+            }, 200);
+        }
+
+        function stopLiveSyncPolling() {
+            if (liveSyncInterval) {
+                clearInterval(liveSyncInterval);
+                liveSyncInterval = null;
+            }
+        }
+
+        // Full Revit sync: camera + section box + sun + auto-extract channels
+        async function fullSyncRevit() {
+            const status = document.getElementById('cameraStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Full sync from Revit...';
+
+            try {
+                const resp = await fetch('/api/sync_revit', { method: 'POST' });
+                const data = await resp.json();
+
+                let messages = [];
+                if (data.camera === 'ok') messages.push('📷 Camera');
+                if (data.section_box === 'synced') messages.push('📦 Section Box');
+                if (data.sun === 'synced') messages.push('☀️ Sun');
+                if (data.channels_extracted === true) messages.push('🎨 Channels');
+
+                if (messages.length > 0) {
+                    status.className = 'status success';
+                    status.textContent = '✅ ' + messages.join(' | ');
+
+                    // Reload channel images
+                    ['depth', 'normals', 'edges', 'shadow', 'ao'].forEach(ch => {
+                        const img = document.getElementById('img-' + ch);
+                        if (img) img.src = '/channel/' + ch + '?t=' + Date.now();
+                    });
+
+                    // Auto-enable Revit camera
+                    document.getElementById('useRevitCamera').checked = true;
+                } else {
+                    status.className = 'status error';
+                    status.textContent = 'Sync failed - check Revit connection';
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        // Extract channels
+        async function extract() {
+            const btn = document.getElementById('extractBtn');
+            const status = document.getElementById('extractStatus');
+
+            btn.disabled = true;
+            btn.textContent = '⏳ Extracting...';
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Processing...';
+
+            const channels = [...document.querySelectorAll('.checkbox-grid input:checked')].map(c => c.value);
+            const res = document.getElementById('resolution').value.split(',').map(Number);
+
+            try {
+                const resp = await fetch('/api/extract', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        channels, resolution: res,
+                        azimuth: parseFloat(document.getElementById('azimuth').value),
+                        elevation: parseFloat(document.getElementById('elevation').value),
+                        distance: parseFloat(document.getElementById('distance').value)
+                    })
+                });
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = data.error;
+                } else {
+                    status.className = 'status success';
+                    status.textContent = `✅ ${channels.length} channels in ${data.time.toFixed(2)}s`;
+
+                    for (const [ch, b64] of Object.entries(data.channels)) {
+                        const img = document.getElementById('img-' + ch);
+                        if (img) img.src = 'data:image/png;base64,' + b64;
+                    }
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+
+            btn.disabled = false;
+            btn.textContent = '🔧 Extract Channels';
+        }
+
+        // Toggle enhancement mode UI
+        function toggleEnhanceMode() {
+            const mode = document.getElementById('enhanceMode').value;
+            const hint = document.getElementById('modeHint');
+            const btn = document.getElementById('enhanceBtn');
+
+            // Show/hide appropriate controls
+            document.getElementById('inpaintControls').style.display = mode === 'inpaint' ? 'block' : 'none';
+            document.getElementById('standardControls').style.display = mode === 'standard' || mode === 'interior' ? 'block' : 'none';
+            document.getElementById('selectiveControls').style.display = mode === 'selective' ? 'block' : 'none';
+
+            if (mode === 'inpaint') {
+                hint.textContent = 'Building stays 100% untouched - only generates environment';
+                btn.textContent = '🌳 Generate Environment';
+            } else if (mode === 'standard') {
+                hint.textContent = 'Standard mode works for all views';
+                btn.textContent = '🎨 Enhance';
+            } else if (mode === 'selective') {
+                hint.textContent = 'Best for exterior views with sky - uses depth mask';
+                btn.textContent = '🎨 Enhance Selective';
+            } else if (mode === 'interior') {
+                hint.textContent = 'Higher creative freedom for sections/interiors';
+                btn.textContent = '🎨 Enhance Interior';
+            }
+        }
+
+        // Legacy support
+        function toggleSelectiveMode() {
+            const isSelective = document.getElementById('selectiveMode')?.checked;
+            if (isSelective !== undefined) {
+                document.getElementById('enhanceMode').value = isSelective ? 'selective' : 'standard';
+                toggleEnhanceMode();
+            }
+        }
+
+        // AI Enhancement
+        async function enhance() {
+            const btn = document.getElementById('enhanceBtn');
+            const status = document.getElementById('enhanceStatus');
+            const mode = document.getElementById('enhanceMode').value;
+
+            btn.disabled = true;
+            status.style.display = 'block';
+            status.className = 'status loading';
+
+            try {
+                let resp;
+
+                if (mode === 'inpaint') {
+                    // Inpainting mode: generate environment, keep building untouched
+                    const model = document.getElementById('inpaintModel').value;
+                    btn.textContent = model === 'sdxl' ? '⏳ Loading SDXL (first time downloads ~6GB)...' : '⏳ Generating environment...';
+                    status.textContent = 'Loading inpainting model...';
+
+                    resp = await fetch('/api/inpaint_environment', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            prompt: document.getElementById('inpaintPrompt').value,
+                            model: model,
+                            threshold: parseFloat(document.getElementById('inpaintThreshold').value),
+                            expand_pixels: parseInt(document.getElementById('inpaintExpand').value),
+                            feather: parseInt(document.getElementById('inpaintFeather').value),
+                            steps: parseInt(document.getElementById('inpaintSteps').value),
+                            guidance: 7.5
+                        })
+                    });
+                } else if (mode === 'selective') {
+                    // Selective mode: building strict, environment creative
+                    btn.textContent = '⏳ Pass 1: Building...';
+                    status.textContent = 'Processing building (strict)...';
+
+                    resp = await fetch('/api/enhance_selective', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            prompt_building: document.getElementById('promptBuilding').value,
+                            prompt_environment: document.getElementById('promptEnvironment').value,
+                            negative: document.getElementById('aiNegativeSelective').value,
+                            building_strength: parseFloat(document.getElementById('buildingStrength').value),
+                            environment_strength: parseFloat(document.getElementById('envStrength').value),
+                            depth_threshold: parseFloat(document.getElementById('depthThreshold').value),
+                            guidance: parseFloat(document.getElementById('aiGuidanceSelective').value)
+                        })
+                    });
+                } else if (mode === 'interior') {
+                    // Interior mode: higher creative freedom, lower controlnet
+                    btn.textContent = '⏳ Enhancing interior...';
+                    status.textContent = 'Interior/section mode (creative)...';
+
+                    // Use higher strength and lower controlnet for more creative freedom
+                    const baseStrength = parseFloat(document.getElementById('aiStrength').value);
+                    resp = await fetch('/api/enhance', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            prompt: document.getElementById('aiPrompt').value + ', detailed interior, cozy atmosphere, natural lighting',
+                            negative: document.getElementById('aiNegative').value,
+                            strength: Math.min(baseStrength + 0.15, 0.7),  // More creative
+                            controlnet_strength: 0.7,  // Less structure constraint
+                            guidance: parseFloat(document.getElementById('aiGuidance').value),
+                            use_depth: document.getElementById('useDepth').checked,
+                            use_normals: document.getElementById('useNormals').checked,
+                            use_edges: document.getElementById('useEdges').checked,
+                            use_segmentation: document.getElementById('useSegmentation').checked
+                        })
+                    });
+                } else {
+                    // Standard mode
+                    btn.textContent = '⏳ Enhancing...';
+                    status.textContent = 'Loading AI model...';
+
+                    resp = await fetch('/api/enhance', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            prompt: document.getElementById('aiPrompt').value,
+                            negative: document.getElementById('aiNegative').value,
+                            strength: parseFloat(document.getElementById('aiStrength').value),
+                            controlnet_strength: 1.0,
+                            guidance: parseFloat(document.getElementById('aiGuidance').value),
+                            use_depth: document.getElementById('useDepth').checked,
+                            use_normals: document.getElementById('useNormals').checked,
+                            use_edges: document.getElementById('useEdges').checked,
+                            use_segmentation: document.getElementById('useSegmentation').checked
+                        })
+                    });
+                }
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                } else {
+                    status.className = 'status success';
+                    const timeStr = data.time > 60 ? `${(data.time/60).toFixed(1)}min` : `${data.time.toFixed(1)}s`;
+                    status.textContent = `✅ ${mode === 'inpaint' ? 'Environment generated' : 'Enhanced'} in ${timeStr}`;
+
+                    // Load result from URL (faster) or base64
+                    if (data.url) {
+                        document.getElementById('ai-result').src = data.url + '?t=' + Date.now();
+                    } else if (data.image) {
+                        document.getElementById('ai-result').src = 'data:image/png;base64,' + data.image;
+                    }
+
+                    // Show file path if available
+                    if (data.path) {
+                        status.textContent += ` - ${data.path}`;
+                    }
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+
+            btn.disabled = false;
+            toggleEnhanceMode();  // Reset button text
+        }
+
+        // Upscaler type change handler
+        document.getElementById('upscalerType').addEventListener('change', function() {
+            const ultraOpts = document.getElementById('ultraOptions');
+            ultraOpts.style.display = this.value === 'ultra' ? 'block' : 'none';
+        });
+
+        // Upscale
+        async function upscale() {
+            const btn = document.getElementById('upscaleBtn');
+            const status = document.getElementById('enhanceStatus');
+            const upscalerType = document.getElementById('upscalerType').value;
+
+            btn.disabled = true;
+            status.style.display = 'block';
+            status.className = 'status loading';
+
+            if (upscalerType === 'ultra') {
+                btn.textContent = '⏳ Ultra upscaling (may take 5-40 min)...';
+                status.textContent = 'Stage 1: Real-ESRGAN base upscale...';
+            } else if (upscalerType === 'sd') {
+                btn.textContent = '⏳ SD upscaling...';
+                status.textContent = 'Loading SD upscaler...';
+            } else {
+                btn.textContent = '⏳ Upscaling...';
+                status.textContent = 'Loading upscaler...';
+            }
+
+            try {
+                const body = {
+                    upscaler: upscalerType,
+                    prompt: document.getElementById('aiPrompt').value,
+                    return_path: true  // Use URL instead of base64 for faster response
+                };
+
+                // Add ultra-specific options
+                if (upscalerType === 'ultra') {
+                    body.num_passes = parseInt(document.getElementById('ultraPasses').value);
+                    body.refinement_strength = parseFloat(document.getElementById('ultraStrength').value);
+                }
+
+                const resp = await fetch('/api/upscale', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                } else {
+                    status.className = 'status success';
+                    const timeStr = data.time > 60 ? `${(data.time/60).toFixed(1)}min` : `${data.time.toFixed(1)}s`;
+                    status.textContent = `✅ Upscaled with ${data.upscaler || upscalerType} in ${timeStr}`;
+
+                    // Load from URL (faster than base64 for large images)
+                    if (data.url) {
+                        document.getElementById('ai-result').src = data.url + '?t=' + Date.now();
+                    } else if (data.image) {
+                        document.getElementById('ai-result').src = 'data:image/png;base64,' + data.image;
+                    }
+
+                    // Show path for user to find file
+                    if (data.path) {
+                        status.textContent += ` - Saved to: ${data.path}`;
+                    }
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            } finally {
+                // Always re-enable button
+                btn.disabled = false;
+                btn.textContent = '⬆️ 4x Upscale';
+            }
+        }
+
+        // Extract channels from image using AI (no mesh needed)
+        async function extractFromImage() {
+            const btn = document.getElementById('extractFromImageBtn');
+            const status = document.getElementById('enhanceStatus');
+
+            // Check if we have a base image
+            const baseImg = document.getElementById('ai-base');
+            if (!baseImg.src || baseImg.src === '' || baseImg.src === window.location.href) {
+                status.style.display = 'block';
+                status.className = 'status error';
+                status.textContent = 'Upload an image first (drop zone above)';
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = '⏳ Estimating depth...';
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Loading AI depth model (first time may download ~100MB)...';
+
+            try {
+                const resp = await fetch('/api/extract_from_image', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        channels: ['depth', 'normals', 'edges', 'ao', 'shadow']
+                    })
+                });
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                } else {
+                    status.className = 'status success';
+                    status.textContent = `✅ Extracted ${data.channels.length} channels in ${data.time.toFixed(2)}s (AI depth estimation)`;
+
+                    // Update channel thumbnails
+                    if (data.images) {
+                        for (const [ch, b64] of Object.entries(data.images)) {
+                            const img = document.getElementById('ai-' + ch);
+                            if (img) img.src = 'data:image/png;base64,' + b64;
+                        }
+                    }
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+
+            btn.disabled = false;
+            btn.textContent = '🖼️ Extract from Image (AI)';
+        }
+
+        // Re-extract channels with current camera
+        async function reextractChannels() {
+            const btn = document.getElementById('reextractBtn');
+            const status = document.getElementById('enhanceStatus');
+
+            btn.disabled = true;
+            btn.textContent = '⏳ Re-extracting...';
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Re-extracting channels with current camera...';
+
+            try {
+                const resp = await fetch('/api/reextract', { method: 'POST' });
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                } else {
+                    status.className = 'status success';
+                    status.textContent = `✅ Re-extracted ${data.channels.length} channels in ${data.time.toFixed(2)}s`;
+
+                    // Reload channel thumbnails
+                    const t = Date.now();
+                    ['depth', 'normals', 'edges', 'shadow', 'ao'].forEach(ch => {
+                        const img = document.getElementById('ai-' + ch);
+                        if (img) img.src = '/channel/' + ch + '?t=' + t;
+                    });
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+
+            btn.disabled = false;
+            btn.textContent = '🔄 Re-extract Channels';
+        }
+    </script>
+</body>
+</html>

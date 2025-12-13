@@ -1,0 +1,51 @@
+# Build outputs
+bin/
+obj/
+build/
+dist/
+Output/
+
+# Python virtual environments
+.venv/
+.venv-sd/
+venv/
+__pycache__/
+*.pyc
+
+# IDE/Editor
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Claude
+.claude/
+
+# Database files
+*.db
+*.db-shm
+*.db-wal
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Secrets/Config (keep in AppData)
+llm_config.json
+settings.json
+
+# Large binaries
+*.exe
+
+# Inno Setup output
+*.iss
+unins000.*
+
+# Test/temp files
+sketch.jpg
+render/
+qdrant_data/

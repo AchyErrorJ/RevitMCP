@@ -1,0 +1,376 @@
+﻿<Window x:Class="RevitMCP.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Revit MCP Settings" Height="650" Width="520"
+        WindowStartupLocation="CenterScreen"
+        Background="#F5F5F5"
+        ResizeMode="CanResize">
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,20">
+            <TextBlock Text="Revit MCP Server Settings" 
+                       FontSize="22" 
+                       FontWeight="Bold"
+                       Foreground="#2C3E50"/>
+            <TextBlock Text="Configure your AI assistant for Revit automation" 
+                       FontSize="13" 
+                       Foreground="#7F8C8D"
+                       Margin="0,5,0,0"/>
+        </StackPanel>
+
+        <!-- Main Settings -->
+        <ScrollViewer Grid.Row="1" 
+                      VerticalScrollBarVisibility="Auto"
+                      Padding="0,0,5,0">
+            <StackPanel>
+
+                <!-- LLM Provider Selection -->
+                <Border Background="White" 
+                        CornerRadius="8" 
+                        Padding="18"
+                        Margin="0,0,0,15"
+                        BorderBrush="#E0E0E0"
+                        BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock Text="🤖 AI Provider" 
+                                   FontWeight="SemiBold" 
+                                   FontSize="15"
+                                   Foreground="#2C3E50"
+                                   Margin="0,0,0,12"/>
+
+                        <ComboBox x:Name="cmbLLMProvider"
+                                  SelectionChanged="LLMProvider_SelectionChanged"
+                                  Height="38"
+                                  FontSize="13">
+                            <ComboBoxItem Content="Claude (Anthropic)" Tag="claude" IsSelected="True"/>
+                            <ComboBoxItem Content="LM Studio (Local)" Tag="lmstudio"/>
+                            <ComboBoxItem Content="Gemini (Google)" Tag="gemini"/>
+                        </ComboBox>
+                    </StackPanel>
+                </Border>
+
+                <!-- API Key Section (Hidden for LM Studio) -->
+                <Border x:Name="pnlApiKey"
+                        Background="White" 
+                        CornerRadius="8" 
+                        Padding="18"
+                        Margin="0,0,0,15"
+                        BorderBrush="#E0E0E0"
+                        BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock Text="🔑 API Key" 
+                                   FontWeight="SemiBold" 
+                                   FontSize="15"
+                                   Foreground="#2C3E50"
+                                   Margin="0,0,0,8"/>
+
+                        <TextBlock Text="Your API key is stored securely in Windows environment variables" 
+                                   FontSize="11" 
+                                   Foreground="#95A5A6"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,12"/>
+
+                        <PasswordBox x:Name="txtApiKey"
+                                     Height="38"
+                                     Margin="0,0,0,12"
+                                     FontSize="13"
+                                     ToolTip="Enter your Claude or Gemini API key"/>
+
+                        <Button Content="🔍 Test API Key"
+                                Click="TestApiKey_Click"
+                                Height="36"
+                                Background="#27AE60"
+                                Foreground="White"
+                                BorderThickness="0"
+                                FontSize="13"
+                                FontWeight="SemiBold"
+                                Cursor="Hand">
+                            <Button.Style>
+                                <Style TargetType="Button">
+                                    <Setter Property="Background" Value="#27AE60"/>
+                                    <Style.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter Property="Background" Value="#229954"/>
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <!-- Claude-specific Settings -->
+                <Border x:Name="pnlClaudeSettings"
+                        Background="White" 
+                        CornerRadius="8" 
+                        Padding="18"
+                        Margin="0,0,0,15"
+                        BorderBrush="#E0E0E0"
+                        BorderThickness="1"
+                        Visibility="Visible">
+                    <StackPanel>
+                        <TextBlock Text="⚡ Claude Configuration" 
+                                   FontWeight="SemiBold" 
+                                   FontSize="15"
+                                   Foreground="#2C3E50"
+                                   Margin="0,0,0,10"/>
+
+                        <TextBlock FontSize="12" 
+                                   Foreground="#7F8C8D"
+                                   TextWrapping="Wrap"
+                                   LineHeight="18">
+                            <Run Text="• Model: Claude Sonnet 4 (planning) + Haiku 4.5 (execution)"/>
+                            <LineBreak/>
+                            <Run Text="• Best for: Complex reasoning and tool calling"/>
+                            <LineBreak/>
+                            <Run Text="• Cost: ~$0.05 per request"/>
+                        </TextBlock>
+
+                        <Border Background="#E8F5E9"
+                                CornerRadius="4"
+                                Padding="10"
+                                Margin="0,12,0,0">
+                            <TextBlock FontSize="11" 
+                                       Foreground="#2E7D32"
+                                       TextWrapping="Wrap">
+                                <Run Text="💡 Tip: "/>
+                                <Hyperlink NavigateUri="https://console.anthropic.com/settings/keys" 
+                                           RequestNavigate="Hyperlink_RequestNavigate"
+                                           Foreground="#1976D2">
+                                    Get your API key from Anthropic Console
+                                </Hyperlink>
+                            </TextBlock>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- LM Studio-specific Settings -->
+                <Border x:Name="pnlLMStudioSettings"
+                        Background="White" 
+                        CornerRadius="8" 
+                        Padding="18"
+                        Margin="0,0,0,15"
+                        BorderBrush="#E0E0E0"
+                        BorderThickness="1"
+                        Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="🖥️ LM Studio Configuration" 
+                                   FontWeight="SemiBold" 
+                                   FontSize="15"
+                                   Foreground="#2C3E50"
+                                   Margin="0,0,0,12"/>
+
+                        <TextBlock Text="Server URL:" 
+                                   FontSize="12"
+                                   Foreground="#7F8C8D"
+                                   Margin="0,0,0,6"/>
+
+                        <TextBox x:Name="txtLMStudioURL"
+                                 Text="http://localhost:1234/v1"
+                                 Height="38"
+                                 FontSize="13"
+                                 Margin="0,0,0,12"/>
+
+                        <Border Background="#FFF3E0"
+                                CornerRadius="4"
+                                Padding="10"
+                                Margin="0,0,0,12">
+                            <TextBlock FontSize="11" 
+                                       Foreground="#E65100"
+                                       TextWrapping="Wrap"
+                                       LineHeight="16">
+                                <Run Text="⚠️ Make sure:"/>
+                                <LineBreak/>
+                                <Run Text="• LM Studio is running"/>
+                                <LineBreak/>
+                                <Run Text="• Local server is enabled"/>
+                                <LineBreak/>
+                                <Run Text="• A model is loaded"/>
+                            </TextBlock>
+                        </Border>
+
+                        <Border Background="#E3F2FD"
+                                CornerRadius="4"
+                                Padding="10">
+                            <TextBlock FontSize="11" 
+                                       Foreground="#1565C0">
+                                <Run Text="💡 New to LM Studio? "/>
+                                <Hyperlink NavigateUri="https://lmstudio.ai" 
+                                           RequestNavigate="Hyperlink_RequestNavigate"
+                                           Foreground="#1976D2">
+                                    Download it here
+                                </Hyperlink>
+                            </TextBlock>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Gemini-specific Settings -->
+                <Border x:Name="pnlGeminiSettings"
+                        Background="White" 
+                        CornerRadius="8" 
+                        Padding="18"
+                        Margin="0,0,0,15"
+                        BorderBrush="#E0E0E0"
+                        BorderThickness="1"
+                        Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="✨ Gemini Configuration" 
+                                   FontWeight="SemiBold" 
+                                   FontSize="15"
+                                   Foreground="#2C3E50"
+                                   Margin="0,0,0,12"/>
+
+                        <TextBlock Text="API Key:" 
+                                   FontSize="12"
+                                   Foreground="#7F8C8D"
+                                   Margin="0,0,0,6"/>
+
+                        <PasswordBox x:Name="txtGeminiApiKey"
+                                     Height="38"
+                                     FontSize="13"
+                                     Margin="0,0,0,12"/>
+
+                        <TextBlock Text="Model:" 
+                                   FontSize="12"
+                                   Foreground="#7F8C8D"
+                                   Margin="0,0,0,6"/>
+
+                        <ComboBox x:Name="cmbGeminiModel"
+                                  Height="38"
+                                  FontSize="13"
+                                  Margin="0,0,0,12">
+                                <ComboBoxItem Content="gemini-2.5-flash"/>
+                                <ComboBoxItem Content="gemini-2.5-pro"/>
+                                <ComboBoxItem Content="gemini-2.0-flash"/>
+                                <ComboBoxItem Content="gemini-flash-latest"/>
+                        </ComboBox>
+
+                        <Border Background="#E8F5E9"
+                                CornerRadius="4"
+                                Padding="10"
+                                Margin="0,0,0,12">
+                            <TextBlock FontSize="11" 
+                                       Foreground="#2E7D32"
+                                       TextWrapping="Wrap"
+                                       LineHeight="16">
+                                <Run Text="✅ Gemini 2.0 Flash Recommended:"/>
+                                <LineBreak/>
+                                <Run Text="• Very fast responses"/>
+                                <LineBreak/>
+                                <Run Text="• Free tier: 1,500 requests/day"/>
+                                <LineBreak/>
+                                <Run Text="• 1M token context window"/>
+                            </TextBlock>
+                        </Border>
+
+                        <Border Background="#E3F2FD"
+                                CornerRadius="4"
+                                Padding="10">
+                            <TextBlock FontSize="11" 
+                                       Foreground="#1565C0">
+                                <Run Text="💡 Get your API key: "/>
+                                <Hyperlink NavigateUri="https://aistudio.google.com/app/apikey" 
+                                           RequestNavigate="Hyperlink_RequestNavigate"
+                                           Foreground="#1976D2">
+                                    Google AI Studio
+                                </Hyperlink>
+                            </TextBlock>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Server Settings -->
+                <Border Background="White" 
+                        CornerRadius="8" 
+                        Padding="18"
+                        Margin="0,0,0,0"
+                        BorderBrush="#E0E0E0"
+                        BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock Text="⚙️ Server Configuration" 
+                                   FontWeight="SemiBold" 
+                                   FontSize="15"
+                                   Foreground="#2C3E50"
+                                   Margin="0,0,0,12"/>
+
+                        <TextBlock Text="Python Server Port:" 
+                                   FontSize="12"
+                                   Foreground="#7F8C8D"
+                                   Margin="0,0,0,6"/>
+
+                        <TextBox x:Name="txtPort"
+                                 Text="8001"
+                                 Height="38"
+                                 FontSize="13"/>
+
+                        <TextBlock Text="Default: 8001 (change if port is already in use)" 
+                                   FontSize="11" 
+                                   Foreground="#95A5A6"
+                                   Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Border>
+
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Action Buttons -->
+        <StackPanel Grid.Row="2" 
+                    Orientation="Horizontal" 
+                    HorizontalAlignment="Right"
+                    Margin="0,20,0,0">
+            <Button Content="Cancel"
+                    Click="Cancel_Click"
+                    Width="110"
+                    Height="38"
+                    Margin="0,0,12,0"
+                    Background="#ECF0F1"
+                    Foreground="#2C3E50"
+                    BorderThickness="0"
+                    FontSize="13"
+                    FontWeight="SemiBold"
+                    Cursor="Hand">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Setter Property="Background" Value="#ECF0F1"/>
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#D5DBDB"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
+
+            <Button Content="💾 Save Settings"
+                    Click="SaveSettings_Click"
+                    Width="140"
+                    Height="38"
+                    Background="#3498DB"
+                    Foreground="White"
+                    BorderThickness="0"
+                    FontSize="13"
+                    FontWeight="SemiBold"
+                    Cursor="Hand">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Setter Property="Background" Value="#3498DB"/>
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#2980B9"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
+        </StackPanel>
+
+    </Grid>
+</Window>
