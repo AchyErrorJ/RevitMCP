@@ -236,20 +236,26 @@ class ParametricFamilyBuilder:
             "category_name": category
         })
 
+        # DEBUG: Show full response
+        print(f"   📋 create_new result: {result}")
+
         # Check if we need to explicitly open the family
         if result.get("status") == "success":
-            if result.get("requires_manual_open") or not result.get("is_family_document"):
-                family_path = result.get("path")
-                if family_path:
-                    print(f"   Opening family file: {family_path}")
-                    open_result = await self._post("/family/open", {"path": family_path})
-                    if open_result.get("status") == "success":
-                        result["is_family_document"] = open_result.get("is_family_document", True)
-                        result["opened_separately"] = True
-                        print(f"   ✅ Family opened: {open_result.get('title')}")
-                    else:
-                        print(f"   ⚠️ Failed to open family: {open_result.get('message')}")
-                        result["open_error"] = open_result.get("message")
+            family_path = result.get("path")
+            is_active = result.get("is_active", False)
+
+            # Always open if not active or if path exists and is_family_document is unclear
+            if family_path and not is_active:
+                print(f"   📂 Opening family file: {family_path}")
+                open_result = await self._post("/family/open", {"path": family_path})
+                print(f"   📋 open result: {open_result}")
+                if open_result.get("status") == "success":
+                    result["is_family_document"] = open_result.get("is_family_document", True)
+                    result["opened_separately"] = True
+                    print(f"   ✅ Family opened: {open_result.get('title')}")
+                else:
+                    print(f"   ⚠️ Failed to open family: {open_result.get('message')}")
+                    result["open_error"] = open_result.get("message")
 
         return result
 
