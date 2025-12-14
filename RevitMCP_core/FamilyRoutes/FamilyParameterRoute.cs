@@ -9,7 +9,7 @@ namespace RevitMCP.Routes
     public static class FamilyParameterRoute
     {
         // ---------------------------------------------------------
-        // 1. CREATE FAMILY PARAMETER
+        // 1. CREATE FAMILY PARAMETER (Revit 2022+ API with ForgeTypeId)
         // ---------------------------------------------------------
         public static object CreateParameter(Document doc, JObject data)
         {
@@ -36,11 +36,11 @@ namespace RevitMCP.Routes
 
                     FamilyManager fm = doc.FamilyManager;
 
-                    // Parse parameter type
-                    ParameterType paramType = ParseParameterType(paramTypeStr);
+                    // Parse parameter type (ForgeTypeId for Revit 2022+)
+                    ForgeTypeId specTypeId = ParseSpecTypeId(paramTypeStr);
 
-                    // Parse parameter group
-                    BuiltInParameterGroup paramGroup = ParseParameterGroup(groupStr);
+                    // Parse parameter group (ForgeTypeId for Revit 2022+)
+                    ForgeTypeId groupTypeId = ParseGroupTypeId(groupStr);
 
                     // Check if parameter already exists
                     FamilyParameter existingParam = fm.get_Parameter(paramName);
@@ -49,8 +49,8 @@ namespace RevitMCP.Routes
                         return new { status = "error", message = $"Parameter '{paramName}' already exists." };
                     }
 
-                    // Create the parameter
-                    FamilyParameter newParam = fm.AddParameter(paramName, paramGroup, paramType, isInstance);
+                    // Create the parameter using new API
+                    FamilyParameter newParam = fm.AddParameter(paramName, groupTypeId, specTypeId, isInstance);
 
                     t.Commit();
 
@@ -362,76 +362,76 @@ namespace RevitMCP.Routes
         }
 
         // ---------------------------------------------------------
-        // HELPER: Parse Parameter Type String
+        // HELPER: Parse Spec Type (Revit 2022+ ForgeTypeId)
         // ---------------------------------------------------------
-        private static ParameterType ParseParameterType(string typeStr)
+        private static ForgeTypeId ParseSpecTypeId(string typeStr)
         {
             switch (typeStr.ToLower())
             {
                 case "length":
-                    return ParameterType.Length;
+                    return SpecTypeId.Length;
                 case "area":
-                    return ParameterType.Area;
+                    return SpecTypeId.Area;
                 case "volume":
-                    return ParameterType.Volume;
+                    return SpecTypeId.Volume;
                 case "angle":
-                    return ParameterType.Angle;
+                    return SpecTypeId.Angle;
                 case "number":
                 case "real":
-                    return ParameterType.Number;
+                    return SpecTypeId.Number;
                 case "integer":
-                    return ParameterType.Integer;
+                    return SpecTypeId.Int.Integer;
                 case "text":
                 case "string":
-                    return ParameterType.Text;
+                    return SpecTypeId.String.Text;
                 case "yesno":
                 case "boolean":
-                    return ParameterType.YesNo;
+                    return SpecTypeId.Boolean.YesNo;
                 case "material":
-                    return ParameterType.Material;
+                    return SpecTypeId.Reference.Material;
                 case "url":
-                    return ParameterType.URL;
+                    return SpecTypeId.String.Url;
                 default:
-                    return ParameterType.Length; // Default to Length
+                    return SpecTypeId.Length; // Default to Length
             }
         }
 
         // ---------------------------------------------------------
-        // HELPER: Parse Parameter Group String
+        // HELPER: Parse Group Type (Revit 2022+ ForgeTypeId)
         // ---------------------------------------------------------
-        private static BuiltInParameterGroup ParseParameterGroup(string groupStr)
+        private static ForgeTypeId ParseGroupTypeId(string groupStr)
         {
             switch (groupStr.ToUpper())
             {
                 case "PG_GEOMETRY":
                 case "GEOMETRY":
                 case "DIMENSIONS":
-                    return BuiltInParameterGroup.PG_GEOMETRY;
+                    return GroupTypeId.Geometry;
                 case "PG_IDENTITY_DATA":
                 case "IDENTITY":
                 case "IDENTITY_DATA":
-                    return BuiltInParameterGroup.PG_IDENTITY_DATA;
+                    return GroupTypeId.IdentityData;
                 case "PG_CONSTRAINTS":
                 case "CONSTRAINTS":
-                    return BuiltInParameterGroup.PG_CONSTRAINTS;
+                    return GroupTypeId.Constraints;
                 case "PG_MATERIALS":
                 case "MATERIALS":
-                    return BuiltInParameterGroup.PG_MATERIALS;
+                    return GroupTypeId.Materials;
                 case "PG_CONSTRUCTION":
                 case "CONSTRUCTION":
-                    return BuiltInParameterGroup.PG_CONSTRUCTION;
+                    return GroupTypeId.Construction;
                 case "PG_GRAPHICS":
                 case "GRAPHICS":
-                    return BuiltInParameterGroup.PG_GRAPHICS;
+                    return GroupTypeId.Graphics;
                 case "PG_TEXT":
                 case "TEXT":
-                    return BuiltInParameterGroup.PG_TEXT;
+                    return GroupTypeId.Text;
                 case "PG_DATA":
                 case "DATA":
                 case "OTHER":
-                    return BuiltInParameterGroup.PG_DATA;
+                    return GroupTypeId.Data;
                 default:
-                    return BuiltInParameterGroup.PG_GEOMETRY; // Default
+                    return GroupTypeId.Geometry; // Default
             }
         }
     }

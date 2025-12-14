@@ -103,11 +103,11 @@ namespace RevitMCP.Routes
                         }
                         else
                         {
-                            // Parameter doesn't exist - create it
+                            // Parameter doesn't exist - create it (Revit 2022+ API)
                             param = fm.AddParameter(
                                 paramName,
-                                BuiltInParameterGroup.PG_GEOMETRY,
-                                ParameterType.Length,
+                                GroupTypeId.Geometry,
+                                SpecTypeId.Length,
                                 false // Type parameter
                             );
                             dim.FamilyLabel = param;
@@ -472,11 +472,11 @@ namespace RevitMCP.Routes
 
                     if (param == null)
                     {
-                        // Create the parameter if it doesn't exist
+                        // Create the parameter if it doesn't exist (Revit 2022+ API)
                         param = fm.AddParameter(
                             paramName,
-                            BuiltInParameterGroup.PG_GEOMETRY,
-                            ParameterType.Length,
+                            GroupTypeId.Geometry,
+                            SpecTypeId.Length,
                             false
                         );
                     }
