@@ -18,30 +18,36 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     Returns template dict with 'name' and 'plan', or None if no match.
     """
     query_lower = user_query.lower()
-    
+
     # Try each template detector in order (most specific first)
     template = detect_status_template(query_lower, variables)
     if template:
         return template
+
+    # Check for room layout first (handles "X bed Y bath" patterns)
+    template = detect_room_layout_template(query_lower, variables)
+    if template:
+        return template
+
     template = detect_floor_plan_template(query_lower, variables)
     if template:
         return template
     template = detect_house_template(query_lower, variables)
     if template:
         return template
-    
+
     template = detect_dimension_template(query_lower, variables)
     if template:
         return template
-    
+
     template = detect_tagging_template(query_lower, variables)
     if template:
         return template
-    
+
     template = detect_annotation_template(query_lower, variables)
     if template:
         return template
-    
+
     return None
 
 
