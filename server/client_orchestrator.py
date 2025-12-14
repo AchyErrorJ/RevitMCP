@@ -481,7 +481,7 @@ class PlanExecutor:
         elif tool_name == "generate_floor_plan_walls":
             if not generate_floor_plan_walls:
                 return {"status": "error", "message": "Floor plan tool not loaded."}
-            
+
             try:
                 width = float(args.get("width", 40))
                 depth = float(args.get("depth", 30))
@@ -491,16 +491,25 @@ class PlanExecutor:
                 exterior_wall_type = args.get("exterior_wall_type")
                 interior_wall_type = args.get("interior_wall_type")
                 wet_wall_type = args.get("wet_wall_type")
-                
-                print(f"   🏠 Generating floor plan: {width}' x {depth}'")
+                interior_only = args.get("interior_only", False)
+                origin_x = float(args.get("origin_x", 0.0))
+                origin_y = float(args.get("origin_y", 0.0))
+
+                mode = "INTERIOR PARTITIONS ONLY" if interior_only else "Full Layout"
+                print(f"   🏠 Generating floor plan: {width}' x {depth}' [{mode}]")
                 print(f"   📋 Rooms: {len(rooms)}")
-                
+                if origin_x != 0 or origin_y != 0:
+                    print(f"   📍 Origin offset: ({origin_x}, {origin_y})")
+
                 result = generate_floor_plan_walls(
                     width=width, depth=depth, rooms=rooms,
                     level_name=level_name, wall_height=wall_height,
                     exterior_wall_type=exterior_wall_type,
                     interior_wall_type=interior_wall_type,
-                    wet_wall_type=wet_wall_type
+                    wet_wall_type=wet_wall_type,
+                    interior_only=interior_only,
+                    origin_x=origin_x,
+                    origin_y=origin_y
                 )
                 
                 if not result.get("success"):

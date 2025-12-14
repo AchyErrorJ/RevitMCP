@@ -245,18 +245,51 @@ def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Opt
     if not rooms:
         return None
 
+    # Check for interior-only mode (partitions within existing geometry)
+    interior_only_triggers = ["interior only", "partition only", "partitions only",
+                              "within existing", "inside existing", "interior partitions",
+                              "partitions with room"]
+    interior_only = any(t in query_lower for t in interior_only_triggers)
+
     wall_height = 10.0
 
-    print(f"   🎯 Room Layout Template: {width}x{depth}, {len(rooms)} rooms")
+    mode_str = "INTERIOR ONLY" if interior_only else "Full"
+    print(f"   🎯 Room Layout Template: {width}x{depth}, {len(rooms)} rooms [{mode_str}]")
     for r in rooms:
         print(f"      - {r.get('name', r['type'])}: {r['min_area']} sqft")
 
-    plan = build_floor_plan_plan(width, depth, rooms, wall_height)
+    if interior_only:
+        plan = build_interior_only_plan(width, depth, rooms, wall_height)
+    else:
+        plan = build_floor_plan_plan(width, depth, rooms, wall_height)
 
     return {
-        "name": f"{width}x{depth} room layout with {len(rooms)} rooms",
+        "name": f"{width}x{depth} {'interior partitions' if interior_only else 'room layout'} with {len(rooms)} rooms",
         "plan": plan
     }
+
+
+def build_interior_only_plan(width: int, depth: int, rooms: List[Dict], wall_height: float) -> List[Dict]:
+    """Build execution plan for interior partitions only (within existing geometry)"""
+    return [
+        {
+            "tool": "generate_floor_plan_walls",
+            "args": {
+                "width": width,
+                "depth": depth,
+                "rooms": rooms,
+                "level_name": "${base_level_name}",
+                "wall_height": wall_height,
+                "exterior_wall_type": "${default_exterior_wall_type}",
+                "interior_wall_type": "${default_interior_wall_type}",
+                "wet_wall_type": "${default_wet_wall_type}",
+                "interior_only": True,
+                "origin_x": 0.0,
+                "origin_y": 0.0
+            }
+        }
+        # No levels, floor, or roof creation - just interior partitions
+    ]
 
 
 def parse_detailed_rooms(query_lower: str) -> List[Dict]:
