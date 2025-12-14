@@ -233,13 +233,17 @@ def build_house_plan(width: int, depth: int, wall_height: int, stories: int) -> 
 def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """Detect room layout commands - supports both detailed and simple 'X bed Y bath' format"""
 
+    print(f"   🔍 Room layout detection checking: '{query_lower[:50]}...'")
+
     # Parse dimensions first
     size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
     if size_match:
         width = int(size_match.group(1))
         depth = int(size_match.group(2))
+        print(f"   📐 Found dimensions: {width}x{depth}")
     else:
         width, depth = 40, 30
+        print(f"   📐 Using default dimensions: {width}x{depth}")
 
     # Check for interior-only mode
     interior_only_triggers = ["interior only", "partition only", "partitions only",
@@ -251,13 +255,18 @@ def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Opt
 
     # Method 1: Detailed room list "room layout: entry (40 sqft), ..."
     if "room layout:" in query_lower or "with rooms:" in query_lower:
+        print(f"   📋 Trying detailed room parsing...")
         rooms = parse_detailed_rooms(query_lower)
+        print(f"   📋 Detailed parsing found {len(rooms)} rooms")
 
     # Method 2: Simple "X bed Y bath" format
     if not rooms:
+        print(f"   📋 Trying smart room generation...")
         rooms = generate_smart_rooms(query_lower, width, depth)
+        print(f"   📋 Smart generation found {len(rooms)} rooms")
 
     if not rooms:
+        print(f"   ❌ No rooms detected - template not matched")
         return None
 
     wall_height = 10.0
