@@ -24,6 +24,19 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
+    # Check for geometry discovery templates
+    template = detect_geometry_discovery_template(query_lower, variables)
+    if template:
+        return template
+
+    template = detect_window_discovery_template(query_lower, variables)
+    if template:
+        return template
+
+    template = detect_door_discovery_template(query_lower, variables)
+    if template:
+        return template
+
     # Check for room layout first (handles "X bed Y bath" patterns)
     template = detect_room_layout_template(query_lower, variables)
     if template:
@@ -230,10 +243,207 @@ def build_house_plan(width: int, depth: int, wall_height: int, stories: int) -> 
     })
     
     return plan
+def detect_geometry_discovery_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to discover/analyze existing geometry - useful for LLMs to understand the model"""
+
+    triggers = ["analyze geometry", "discover geometry", "find geometry",
+                "what geometry", "existing geometry", "model bounds",
+                "footprint size", "building footprint", "existing walls"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Geometry Discovery Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get all walls in the model",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate bounding box from walls",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        }
+    ]
+
+    return {
+        "name": "Geometry Discovery",
+        "plan": plan
+    }
+
+
+def detect_window_discovery_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to find windows for dimensioning - groups wall + window data"""
+
+    triggers = ["find windows", "window locations", "list windows",
+                "discover windows", "window positions", "windows for dimension",
+                "dimension windows", "window discovery"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Window Discovery Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get all walls to identify hosts",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "list_window_ids",
+            "description": "Get all window IDs and locations",
+            "args": {},
+            "extract": "window_data"
+        },
+        {
+            "step": 3,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate building bounds for reference",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        }
+    ]
+
+    return {
+        "name": "Window Discovery",
+        "plan": plan
+    }
+
+
+def detect_door_discovery_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to find doors for dimensioning"""
+
+    triggers = ["find doors", "door locations", "list doors",
+                "discover doors", "door positions", "doors for dimension",
+                "dimension doors", "door discovery"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Door Discovery Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get all walls to identify hosts",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "list_door_ids",
+            "description": "Get all door IDs and locations",
+            "args": {},
+            "extract": "door_data"
+        },
+        {
+            "step": 3,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate building bounds for reference",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        }
+    ]
+
+    return {
+        "name": "Door Discovery",
+        "plan": plan
+    }
+
+
+def detect_partition_within_existing_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to create partitions within existing geometry"""
+
+    # Triggers: "partition existing", "within existing walls", "inside current", "subdivide"
+    triggers = ["within existing", "inside existing", "partition existing",
+                "subdivide", "within current", "inside current", "within the"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Must have bed/bath to know what rooms to create
+    bed_match = re.search(r'(\d+)\s*(?:bed|bedroom|br)', query_lower)
+    bath_match = re.search(r'(\d+)\s*(?:bath|bathroom|ba)', query_lower)
+
+    if not bed_match and not bath_match:
+        return None
+
+    bedrooms = int(bed_match.group(1)) if bed_match else 1
+    bathrooms = int(bath_match.group(1)) if bath_match else 1
+
+    print(f"   🎯 Partition Within Existing: {bedrooms} bed, {bathrooms} bath")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get existing walls to find bounding geometry",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate bounding box from walls",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        },
+        {
+            "step": 3,
+            "tool": "generate_floor_plan_walls",
+            "description": "Generate interior partitions within bounds",
+            "args": {
+                "width": "${bounds.width}",
+                "depth": "${bounds.depth}",
+                "rooms": [
+                    {"type": "bedroom", "count": bedrooms},
+                    {"type": "bathroom", "count": bathrooms}
+                ],
+                "level_name": "${base_level_name}",
+                "wall_height": 10.0,
+                "interior_wall_type": "${default_interior_wall_type}",
+                "wet_wall_type": "${default_wet_wall_type}",
+                "interior_only": True,
+                "origin_x": "${bounds.min_x}",
+                "origin_y": "${bounds.min_y}"
+            }
+        }
+    ]
+
+    return {
+        "name": f"Partition existing geometry: {bedrooms} bed {bathrooms} bath",
+        "plan": plan
+    }
+
+
 def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """Detect room layout commands - supports both detailed and simple 'X bed Y bath' format"""
 
     print(f"   🔍 Room layout detection checking: '{query_lower[:50]}...'")
+
+    # First check for "within existing" pattern
+    existing_template = detect_partition_within_existing_template(query_lower, variables)
+    if existing_template:
+        return existing_template
 
     # Parse dimensions first
     size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
@@ -1215,5 +1425,10 @@ def get_template_names() -> List[str]:
     return [
         "House/Room (e.g., 'create a 40x40 house')",
         "Floor Plan Documentation (e.g., 'create floor plan for Ground Floor')",
-        "Dimensions (e.g., 'dimension the walls')"
+        "Dimensions (e.g., 'dimension the walls')",
+        "Geometry Discovery (e.g., 'analyze existing geometry', 'find building footprint')",
+        "Window Discovery (e.g., 'find windows', 'window locations for dimensioning')",
+        "Door Discovery (e.g., 'find doors', 'door locations')",
+        "Partition Existing (e.g., 'subdivide existing shell 2 bed 1 bath')",
+        "Room Layout (e.g., '35x25 interior partitions 2 bed 1 bath')"
     ]
