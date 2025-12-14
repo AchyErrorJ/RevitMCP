@@ -225,13 +225,9 @@ def build_house_plan(width: int, depth: int, wall_height: int, stories: int) -> 
     
     return plan
 def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
-    """Detect detailed room layout commands from UI (e.g., 'generate a 40x30 floor plan with room layout: ...')"""
+    """Detect room layout commands - supports both detailed and simple 'X bed Y bath' format"""
 
-    # Check for the specific "room layout:" pattern from UI
-    if "room layout:" not in query_lower and "with rooms:" not in query_lower:
-        return None
-
-    # Parse dimensions
+    # Parse dimensions first
     size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
     if size_match:
         width = int(size_match.group(1))
@@ -239,17 +235,24 @@ def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Opt
     else:
         width, depth = 40, 30
 
-    # Parse detailed room list: "Entry (50 sqft), Living Room (200 sqft), ..."
-    rooms = parse_detailed_rooms(query_lower)
+    # Check for interior-only mode
+    interior_only_triggers = ["interior only", "partition only", "partitions only",
+                              "within existing", "inside existing", "interior partitions",
+                              "partitions with"]
+    interior_only = any(t in query_lower for t in interior_only_triggers)
+
+    rooms = []
+
+    # Method 1: Detailed room list "room layout: entry (40 sqft), ..."
+    if "room layout:" in query_lower or "with rooms:" in query_lower:
+        rooms = parse_detailed_rooms(query_lower)
+
+    # Method 2: Simple "X bed Y bath" format
+    if not rooms:
+        rooms = generate_smart_rooms(query_lower, width, depth)
 
     if not rooms:
         return None
-
-    # Check for interior-only mode (partitions within existing geometry)
-    interior_only_triggers = ["interior only", "partition only", "partitions only",
-                              "within existing", "inside existing", "interior partitions",
-                              "partitions with room"]
-    interior_only = any(t in query_lower for t in interior_only_triggers)
 
     wall_height = 10.0
 
@@ -267,6 +270,95 @@ def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Opt
         "name": f"{width}x{depth} {'interior partitions' if interior_only else 'room layout'} with {len(rooms)} rooms",
         "plan": plan
     }
+
+
+def generate_smart_rooms(query_lower: str, width: float, depth: float) -> List[Dict]:
+    """Generate room list from simple 'X bed Y bath' style input with smart defaults"""
+
+    # Parse bedroom count
+    bed_match = re.search(r'(\d+)\s*(?:bed|bedroom|br)', query_lower)
+    bedrooms = int(bed_match.group(1)) if bed_match else 0
+
+    # Parse bathroom count
+    bath_match = re.search(r'(\d+)\s*(?:bath|bathroom|ba)', query_lower)
+    bathrooms = int(bath_match.group(1)) if bath_match else 0
+
+    # Must have at least bedrooms or bathrooms mentioned to use this
+    if bedrooms == 0 and bathrooms == 0:
+        return []
+
+    # Calculate total area and allocate rooms proportionally
+    total_area = width * depth
+    rooms = []
+
+    # === ALWAYS PRESENT: Core rooms ===
+    # Entry: ~5% of area, min 30 sqft
+    entry_area = max(30, int(total_area * 0.05))
+    rooms.append({"type": "entry", "min_area": entry_area})
+
+    # Living: ~20% of area
+    living_area = max(120, int(total_area * 0.20))
+    rooms.append({"type": "living", "min_area": living_area})
+
+    # Kitchen: ~10% of area
+    kitchen_area = max(60, int(total_area * 0.10))
+    rooms.append({"type": "kitchen", "min_area": kitchen_area})
+
+    # Dining: ~8% of area (skip for very small units)
+    if total_area > 600:
+        dining_area = max(50, int(total_area * 0.08))
+        rooms.append({"type": "dining", "min_area": dining_area})
+
+    # Hallway: ~5% of area (skip for studios)
+    if bedrooms > 0:
+        hallway_area = max(30, int(total_area * 0.05))
+        rooms.append({"type": "hallway", "min_area": hallway_area})
+
+    # === BEDROOMS ===
+    if bedrooms > 0:
+        # Primary bedroom: ~15% of area
+        primary_area = max(100, int(total_area * 0.15))
+        rooms.append({"type": "primary_bedroom", "min_area": primary_area})
+
+        # Additional bedrooms: ~10% each
+        for i in range(bedrooms - 1):
+            bed_area = max(80, int(total_area * 0.10))
+            rooms.append({"type": "bedroom", "min_area": bed_area, "name": f"Bedroom {i+2}"})
+
+    # === BATHROOMS ===
+    if bathrooms > 0:
+        # Primary bath (if has bedroom): ~5% of area
+        if bedrooms > 0:
+            bath_area = max(40, int(total_area * 0.05))
+            rooms.append({"type": "primary_bath", "min_area": bath_area})
+            bathrooms -= 1
+
+        # Additional bathrooms
+        for i in range(bathrooms):
+            bath_area = max(35, int(total_area * 0.04))
+            name = f"Bathroom {i+2}" if bedrooms > 0 else "Bathroom"
+            rooms.append({"type": "bathroom", "min_area": bath_area, "name": name})
+
+    # === UTILITY ROOMS ===
+    # For small units (<800 sqft): combine laundry with mechanical
+    # For larger units: separate laundry
+    if total_area < 800:
+        # Combined mechanical/laundry
+        mech_area = max(25, int(total_area * 0.04))
+        rooms.append({"type": "mechanical", "min_area": mech_area, "name": "Utility"})
+    else:
+        # Separate laundry and mechanical
+        laundry_area = max(25, int(total_area * 0.03))
+        rooms.append({"type": "laundry", "min_area": laundry_area})
+        mech_area = max(20, int(total_area * 0.02))
+        rooms.append({"type": "mechanical", "min_area": mech_area})
+
+    # Closets: one per bedroom
+    for i in range(bedrooms):
+        closet_area = max(15, int(total_area * 0.02))
+        rooms.append({"type": "closet", "min_area": closet_area})
+
+    return rooms
 
 
 def build_interior_only_plan(width: int, depth: int, rooms: List[Dict], wall_height: float) -> List[Dict]:
@@ -306,16 +398,18 @@ def parse_detailed_rooms(query_lower: str) -> List[Dict]:
     if not room_section:
         return rooms
 
-    # Room type mapping (case-insensitive)
+    # Room type mapping (case-insensitive) - includes underscore variants
     type_mapping = {
         'entry': 'entry',
         'living room': 'living', 'living': 'living',
         'dining room': 'dining', 'dining': 'dining',
         'kitchen': 'kitchen',
-        'primary bedroom': 'primary_bedroom', 'master bedroom': 'primary_bedroom',
+        'primary bedroom': 'primary_bedroom', 'primary_bedroom': 'primary_bedroom',
+        'master bedroom': 'primary_bedroom',
         'bedroom': 'bedroom',
         'bathroom': 'bathroom', 'bath': 'bathroom',
-        'primary bath': 'primary_bath', 'master bath': 'primary_bath',
+        'primary bath': 'primary_bath', 'primary_bath': 'primary_bath',
+        'master bath': 'primary_bath',
         'hallway': 'hallway', 'hall': 'hallway',
         'closet': 'closet',
         'laundry': 'laundry',
@@ -324,20 +418,23 @@ def parse_detailed_rooms(query_lower: str) -> List[Dict]:
         'garage': 'garage'
     }
 
-    # Parse each room entry: "Room Name (123 sqft)" or "Room Name 2 (123 sqft)"
-    pattern = r'([a-z\s]+\d*)\s*\((\d+)\s*(?:sqft|sq\s*ft|sf)?\)'
+    # Parse each room entry - allow letters, spaces, underscores, and trailing numbers
+    # e.g., "entry (40 sqft)", "primary_bedroom (140 sqft)", "Bedroom 2 (100 sqft)"
+    pattern = r'([a-z_\s]+\d*)\s*\((\d+)\s*(?:sqft|sq\s*ft|sf)?\)'
     matches = re.findall(pattern, room_section)
 
     for name_raw, area_str in matches:
         name = name_raw.strip()
         area = int(area_str)
 
+        # Normalize underscores to spaces for lookup, but keep original for type match
+        name_normalized = name.replace('_', ' ')
+        name_base = re.sub(r'\s*\d+$', '', name_normalized)  # Remove trailing number
+
         # Find the room type
         room_type = None
         for key, value in type_mapping.items():
-            # Check for numbered rooms like "Bedroom 2"
-            name_base = re.sub(r'\s*\d+$', '', name)  # Remove trailing number
-            if name_base == key or name == key:
+            if name_base == key or name == key or name_normalized == key:
                 room_type = value
                 break
 
@@ -345,7 +442,7 @@ def parse_detailed_rooms(query_lower: str) -> List[Dict]:
             room = {"type": room_type, "min_area": area}
             # Add custom name if it's numbered (e.g., "Bedroom 2")
             if re.search(r'\d+$', name):
-                room["name"] = name.title()
+                room["name"] = name.replace('_', ' ').title()
             rooms.append(room)
 
     return rooms
