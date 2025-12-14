@@ -538,7 +538,8 @@ class PlanExecutor:
         elif tool_name == "create_walls_batch":
             walls = args.get("walls", [])
             payload = []
-            for w in walls:
+            print(f"   🧱 Processing {len(walls)} walls for batch creation")
+            for i, w in enumerate(walls):
                 wall_dict = {
                     "start_point": w.get("start_point") or w.get("start"),
                     "end_point": w.get("end_point") or w.get("end"),
@@ -548,13 +549,20 @@ class PlanExecutor:
                     "wall_type": w.get("wall_type") or w.get("type"),
                     "flipped": w.get("flipped", False)
                 }
-                
+
+                # Log wall coordinates
+                start = wall_dict["start_point"]
+                end = wall_dict["end_point"]
+                if start and end:
+                    length = ((end[0]-start[0])**2 + (end[1]-start[1])**2)**0.5
+                    print(f"   📏 Wall {i+1}: ({start[0]:.1f},{start[1]:.1f}) → ({end[0]:.1f},{end[1]:.1f}) len={length:.1f}ft level={wall_dict['level_name']}")
+
                 # Auto-flip exterior walls for proper orientation (inside face toward building)
                 wall_type = wall_dict.get("wall_type", "")
                 if wall_type.startswith("Wall-Ext") and not w.get("flipped_set_manually", False):
                     wall_dict["flipped"] = True
                     print(f"   🔄 Auto-flipping exterior wall for proper orientation")
-                
+
                 payload.append(wall_dict)
         
         elif tool_name == "place_hosted_batch":
@@ -1325,21 +1333,28 @@ Your JSON plan (ONLY the JSON array):
 
     def _detect_template(self, user_query: str) -> Optional[Dict]:
         """Detect template using external templates module"""
-        
-        
-        
+
+        print(f"   🔎 Checking templates for: '{user_query[:50]}...'")
+
         # Try the main detect_template function first
         try:
-            return templates.detect_template(user_query, self.executor.variables)
-        except AttributeError:
-            pass
-        
+            result = templates.detect_template(user_query, self.executor.variables)
+            if result:
+                print(f"   ✅ Template matched: {result.get('name', 'unknown')}")
+            else:
+                print(f"   ❌ No template matched")
+            return result
+        except Exception as e:
+            print(f"   ⚠️ Template detection error: {e}")
+            import traceback
+            traceback.print_exc()
+
         # Fallback to detect_house_template if that's what's available
         try:
             return templates.detect_house_template(user_query.lower(), self.executor.variables)
         except AttributeError:
             pass
-        
+
         return None
 
 
