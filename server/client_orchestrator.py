@@ -35,6 +35,16 @@ try:
 except ImportError:
     VisionProcessor = None
 
+try:
+    from photo_to_family_processor import PhotoToFamilyProcessor
+except ImportError:
+    PhotoToFamilyProcessor = None
+
+try:
+    from family_builder import ParametricFamilyBuilder
+except ImportError:
+    ParametricFamilyBuilder = None
+
 # --- CONFIGURATION ---
 REVIT_MCP_API_URL = "http://localhost:8001"  # Python server (for /chat endpoint)
 REVIT_DIRECT_API_URL = "http://localhost:48884"  # C# Revit API directly (for discovery & commands)
@@ -387,6 +397,78 @@ class PlanExecutor:
                 print(f"   ⚠️ Wall creation failed, skipping floor/roof creation")
             
             return result
+
+        # --- PHOTO-TO-FAMILY: Create family from photo ---
+        if tool_name in ["create_family_from_photo", "photo_to_family", "analyze_photo_for_family"]:
+            if not PhotoToFamilyProcessor:
+                return {"status": "error", "message": "PhotoToFamilyProcessor not loaded."}
+
+            # Get image data
+            image_data = args.get("image_base64") or args.get("image")
+            if not image_data or image_data == "${uploaded_image}":
+                image_data = self.variables.get("uploaded_image")
+
+            if not image_data:
+                return {"status": "error", "message": "No image provided for family creation"}
+
+            family_name = args.get("family_name", "PhotoFamily")
+            category = args.get("category", "Generic Models")
+            object_hint = args.get("object_hint")
+            dimensions = args.get("dimensions")  # Optional user-provided dimensions
+
+            print(f"   📸 Processing photo for family: {family_name}")
+
+            # Initialize processor
+            processor = PhotoToFamilyProcessor()
+
+            # Analyze the photo
+            images = [{"data": image_data, "view": args.get("view", "front")}]
+            analysis = processor.analyze_photos(images, object_hint)
+
+            if not analysis:
+                return {"status": "error", "message": "Failed to analyze photo"}
+
+            # If just analyzing (not creating), return analysis
+            if tool_name == "analyze_photo_for_family":
+                return {
+                    "status": "success",
+                    "message": "Photo analyzed successfully",
+                    "analysis": analysis,
+                    "estimated_dimensions": processor.estimate_dimensions(analysis, dimensions)
+                }
+
+            # Get dimensions
+            if dimensions:
+                final_dimensions = dimensions
+            else:
+                final_dimensions = processor.estimate_dimensions(analysis, dimensions)
+
+            # Generate geometry
+            geometry = processor.generate_family_geometry(analysis, final_dimensions)
+            geometry["category"] = category
+
+            # Build the family
+            if ParametricFamilyBuilder:
+                builder = ParametricFamilyBuilder()
+
+                # Store for async execution - return geometry and builder info
+                # The actual async build will be handled by the orchestrator
+                return {
+                    "status": "pending_async",
+                    "message": "Family geometry ready for creation",
+                    "analysis": analysis,
+                    "geometry": geometry,
+                    "family_name": family_name,
+                    "_builder": builder,
+                    "_needs_async_build": True
+                }
+            else:
+                return {
+                    "status": "partial",
+                    "message": "Photo analyzed but ParametricFamilyBuilder not available",
+                    "analysis": analysis,
+                    "geometry": geometry
+                }
 
         # --- SEARCH: Family library search ---
         if tool_name in ["search_family_library", "search_families", "search_library", "find_family"]:
@@ -1150,12 +1232,17 @@ Create a JSON execution plan. Respond ONLY with valid JSON array.
 CRITICAL RULES:
 1. IF the user provides an image or asks to "sketch/draw/layout from image", YOU MUST USE 'generate_layout_from_image'.
    - Pass "${uploaded_image}" as the 'image_base64' argument.
-2. Use ${variable_name} for discovered IDs (e.g., ${level_0_id}, ${default_wall_type}).
-3. FOR WALLS: Include "wall_type": "${default_wall_type}".
-4. Output ONLY the JSON array, no explanation.
+2. IF the user asks to "create family from photo" or "build family from image", USE 'create_family_from_photo'.
+   - Pass "${uploaded_image}" as 'image_base64', provide family_name, category, and optional dimensions.
+3. Use ${variable_name} for discovered IDs (e.g., ${level_0_id}, ${default_wall_type}).
+4. FOR WALLS: Include "wall_type": "${default_wall_type}".
+5. Output ONLY the JSON array, no explanation.
 
-Example for image:
+Example for floor plan from image:
 [{"tool": "generate_layout_from_image", "args": {"image_base64": "${uploaded_image}", "target_area": 500}}]
+
+Example for family from photo:
+[{"tool": "create_family_from_photo", "args": {"image_base64": "${uploaded_image}", "family_name": "MyTable", "category": "Furniture", "object_hint": "table"}}]
 
 Example for walls:
 [{"tool": "create_walls_batch", "args": {"walls": [{"level_name": "Level 0", "start_point": [0,0,0], "end_point": [20,0,0], "height": 10, "wall_type": "${default_wall_type}"}]}}]
@@ -1196,10 +1283,41 @@ Example for walls:
         
         return None
 
+    async def _process_async_results(self, result: Dict) -> Dict:
+        """Process results that need async execution (like family building)"""
+        if not isinstance(result, dict):
+            return result
+
+        # Check if there are any pending async builds in the results
+        results_list = result.get("results", [])
+        for step_result in results_list:
+            if isinstance(step_result, dict):
+                step_data = step_result.get("result", step_result)
+                if isinstance(step_data, dict) and step_data.get("_needs_async_build"):
+                    print("   🏗️ Executing async family build...")
+                    builder = step_data.get("_builder")
+                    geometry = step_data.get("geometry")
+                    family_name = step_data.get("family_name")
+
+                    if builder and geometry and family_name:
+                        try:
+                            build_result = await builder.build_family(geometry, family_name)
+                            # Update the step result with actual build result
+                            step_result["result"] = build_result
+                            print(f"   ✅ Family build complete: {build_result.get('status')}")
+                        except Exception as e:
+                            step_result["result"] = {
+                                "status": "error",
+                                "message": f"Async family build failed: {str(e)}"
+                            }
+                            print(f"   ❌ Family build failed: {e}")
+
+        return result
+
     async def execute(self, user_query: str, image_data: str = None) -> Dict[str, Any]:
         print(f"\n🖥️ Using LOCAL orchestration ({self.provider.upper()})")
         print("=" * 60)
-        
+
         # Reset variables
         self.variables = {}
         self.executor.variables = {}
@@ -1215,6 +1333,7 @@ Example for walls:
         if direct_plan:
             print(f"   ⚡ Direct Command Detected")
             result = self.executor.execute_plan(direct_plan)
+            result = await self._process_async_results(result)
             return {"success": True, "strategy": "direct", "execution_results": result}
 
         # STEP 2: Quick discovery
@@ -1223,11 +1342,12 @@ Example for walls:
 
         # STEP 3: Check for template match
         template = self._detect_template(user_query)
-        
+
         if template:
             print(f"\n⚡ FAST PATH: Using template '{template['name']}'")
             self.executor._populate_variables_from_discovery(discovery_data)
             result = self.executor.execute_plan(template["plan"], discovery_data)
+            result = await self._process_async_results(result)
             return {
                 "success": True,
                 "strategy": "template",
@@ -1238,10 +1358,11 @@ Example for walls:
         # STEP 4: LLM planning
         print("\n🧠 PHASE 2: LLM Plan Creation")
         plan = await self._try_get_structured_plan(user_query, discovery_data)
-        
+
         if plan:
             print("\n🚀 PHASE 3: Execution")
             result = self.executor.execute_plan(plan, discovery_data)
+            result = await self._process_async_results(result)
             return {
                 "success": True,
                 "strategy": "llm_plan",
