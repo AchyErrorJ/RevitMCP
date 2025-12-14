@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
 using Newtonsoft.Json.Linq;
+using View = Autodesk.Revit.DB.View; // Resolve ambiguity with System.Windows.Forms.View
 
 namespace RevitMCP.Routes
 {

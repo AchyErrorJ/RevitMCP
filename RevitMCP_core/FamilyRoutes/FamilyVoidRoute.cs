@@ -175,8 +175,11 @@ namespace RevitMCP.Routes
                     }
 
                     // Combine the elements (void cuts solid)
-                    ICollection<ElementId> ids = new List<ElementId> { solidId, voidId };
-                    doc.CombineElements(ids);
+                    // CombineElements requires CombinableElementArray
+                    CombinableElementArray combArray = new CombinableElementArray();
+                    combArray.Append(doc.GetElement(solidId) as CombinableElement);
+                    combArray.Append(doc.GetElement(voidId) as CombinableElement);
+                    doc.CombineElements(combArray);
 
                     t.Commit();
 
