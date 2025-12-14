@@ -607,6 +607,14 @@
             </div>
 
             <div class="layout-section">
+                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
+                    <input type="checkbox" id="interior-only" style="width: 18px; height: 18px;">
+                    <span>Interior Partitions Only</span>
+                    <span style="font-size: 11px; color: #888;">(Use with existing shell - no exterior walls, floor, or roof)</span>
+                </label>
+            </div>
+
+            <div class="layout-section">
                 <label>Add Room</label>
                 <div class="layout-row">
                     <select id="room-type" class="layout-input">
@@ -1191,6 +1199,7 @@
 
             const width = parseInt(document.getElementById('layout-width').value) || 40;
             const depth = parseInt(document.getElementById('layout-depth').value) || 30;
+            const interiorOnly = document.getElementById('interior-only').checked;
 
             // Build the command string
             const roomDescriptions = roomList.map(r => {
@@ -1200,7 +1209,12 @@
                 return `${r.type} (${r.min_area} sqft)`;
             }).join(', ');
 
-            const command = `generate a ${width}x${depth} floor plan with room layout: ${roomDescriptions}`;
+            let command = `generate a ${width}x${depth}`;
+            if (interiorOnly) {
+                command += ` interior partitions with room layout: ${roomDescriptions}`;
+            } else {
+                command += ` floor plan with room layout: ${roomDescriptions}`;
+            }
 
             closeRoomLayout();
             document.getElementById('user-input').value = command;
