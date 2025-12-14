@@ -224,18 +224,13 @@ def build_house_plan(width: int, depth: int, wall_height: int, stories: int) -> 
     })
     
     return plan
-def detect_floor_plan_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
-    """Detect and build floor plan template with room layouts"""
-    
-    if "floor plan" not in query_lower:
+def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect detailed room layout commands from UI (e.g., 'generate a 40x30 floor plan with room layout: ...')"""
+
+    # Check for the specific "room layout:" pattern from UI
+    if "room layout:" not in query_lower and "with rooms:" not in query_lower:
         return None
-    
-    # Must mention rooms to differentiate from view creation
-    room_keywords = ["room", "bedroom", "bathroom", "kitchen", "living", "dining", 
-                     "entry", "laundry", "office", "garage", "mechanical"]
-    if not any(r in query_lower for r in room_keywords):
-        return None
-    
+
     # Parse dimensions
     size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
     if size_match:
@@ -243,14 +238,118 @@ def detect_floor_plan_template(query_lower: str, variables: Dict = None) -> Opti
         depth = int(size_match.group(2))
     else:
         width, depth = 40, 30
-    
+
+    # Parse detailed room list: "Entry (50 sqft), Living Room (200 sqft), ..."
+    rooms = parse_detailed_rooms(query_lower)
+
+    if not rooms:
+        return None
+
+    wall_height = 10.0
+
+    print(f"   🎯 Room Layout Template: {width}x{depth}, {len(rooms)} rooms")
+    for r in rooms:
+        print(f"      - {r.get('name', r['type'])}: {r['min_area']} sqft")
+
+    plan = build_floor_plan_plan(width, depth, rooms, wall_height)
+
+    return {
+        "name": f"{width}x{depth} room layout with {len(rooms)} rooms",
+        "plan": plan
+    }
+
+
+def parse_detailed_rooms(query_lower: str) -> List[Dict]:
+    """Parse detailed room specifications like 'Entry (50 sqft), Living Room (200 sqft)'"""
+    rooms = []
+
+    # Find the room list portion after "room layout:" or "with rooms:"
+    room_section = ""
+    for marker in ["room layout:", "with rooms:"]:
+        if marker in query_lower:
+            room_section = query_lower.split(marker, 1)[1]
+            break
+
+    if not room_section:
+        return rooms
+
+    # Room type mapping (case-insensitive)
+    type_mapping = {
+        'entry': 'entry',
+        'living room': 'living', 'living': 'living',
+        'dining room': 'dining', 'dining': 'dining',
+        'kitchen': 'kitchen',
+        'primary bedroom': 'primary_bedroom', 'master bedroom': 'primary_bedroom',
+        'bedroom': 'bedroom',
+        'bathroom': 'bathroom', 'bath': 'bathroom',
+        'primary bath': 'primary_bath', 'master bath': 'primary_bath',
+        'hallway': 'hallway', 'hall': 'hallway',
+        'closet': 'closet',
+        'laundry': 'laundry',
+        'office': 'office', 'study': 'office',
+        'mechanical': 'mechanical', 'utility': 'mechanical',
+        'garage': 'garage'
+    }
+
+    # Parse each room entry: "Room Name (123 sqft)" or "Room Name 2 (123 sqft)"
+    pattern = r'([a-z\s]+\d*)\s*\((\d+)\s*(?:sqft|sq\s*ft|sf)?\)'
+    matches = re.findall(pattern, room_section)
+
+    for name_raw, area_str in matches:
+        name = name_raw.strip()
+        area = int(area_str)
+
+        # Find the room type
+        room_type = None
+        for key, value in type_mapping.items():
+            # Check for numbered rooms like "Bedroom 2"
+            name_base = re.sub(r'\s*\d+$', '', name)  # Remove trailing number
+            if name_base == key or name == key:
+                room_type = value
+                break
+
+        if room_type:
+            room = {"type": room_type, "min_area": area}
+            # Add custom name if it's numbered (e.g., "Bedroom 2")
+            if re.search(r'\d+$', name):
+                room["name"] = name.title()
+            rooms.append(room)
+
+    return rooms
+
+
+def detect_floor_plan_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect and build floor plan template with room layouts"""
+
+    # First check for detailed room layout from UI
+    detailed = detect_room_layout_template(query_lower, variables)
+    if detailed:
+        return detailed
+
+    if "floor plan" not in query_lower:
+        return None
+
+    # Must mention rooms to differentiate from view creation
+    room_keywords = ["room", "bedroom", "bathroom", "kitchen", "living", "dining",
+                     "entry", "laundry", "office", "garage", "mechanical"]
+    if not any(r in query_lower for r in room_keywords):
+        return None
+
+    # Parse dimensions
+    size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
+    if size_match:
+        width = int(size_match.group(1))
+        depth = int(size_match.group(2))
+    else:
+        width, depth = 40, 30
+
     rooms = parse_rooms_from_query(query_lower)
     wall_height = 10.0
-    
+
     print(f"   🎯 Floor Plan Template: {width}x{depth}, {len(rooms)} rooms")
-    
+
     plan = build_floor_plan_plan(width, depth, rooms, wall_height)
-    
+
     return {
         "name": f"{width}x{depth} floor plan with {len(rooms)} rooms",
         "plan": plan
