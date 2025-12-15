@@ -190,7 +190,29 @@ class PlanExecutor:
             
             # Execute the tool
             result = self._execute_tool_direct(tool_name, resolved_args)
-            
+
+            # Handle explicit 'extract' field to store result in variables
+            if 'extract' in step:
+                var_name = step['extract']
+                # Store the result data (handle different result formats)
+                if isinstance(result, list):
+                    self.variables[var_name] = result
+                    print(f"   📦 Extracted {len(result)} items to ${{{var_name}}}")
+                elif isinstance(result, dict):
+                    if result.get('status') == 'success' and 'bounds' in result:
+                        # For analyze_geometry_bounds, store bounds directly
+                        self.variables[var_name] = result['bounds']
+                        print(f"   📦 Extracted bounds to ${{{var_name}}}")
+                    elif 'results' in result:
+                        # Batch results
+                        self.variables[var_name] = result['results']
+                        print(f"   📦 Extracted {len(result['results'])} results to ${{{var_name}}}")
+                    else:
+                        self.variables[var_name] = result
+                        print(f"   📦 Extracted result to ${{{var_name}}}")
+                else:
+                    self.variables[var_name] = result
+
             # Extract any new variables from result
             self._extract_variables(tool_name, result)
             
@@ -220,10 +242,30 @@ class PlanExecutor:
             if isinstance(value, str):
                 if value.startswith("${") and value.endswith("}"):
                     var_name = value[2:-1]
-                    val = self.variables.get(var_name)
-                    if val is not None:
-                        print(f"   🔄 Resolved {value} -> {val}")
-                        return val
+
+                    # Handle dot notation like ${bounds.width}
+                    if '.' in var_name:
+                        parts = var_name.split('.')
+                        # First try direct lookup (for pre-flattened variables)
+                        val = self.variables.get(var_name)
+                        if val is not None:
+                            print(f"   🔄 Resolved {value} -> {val}")
+                            return val
+                        # Then try nested lookup
+                        val = self.variables.get(parts[0])
+                        if isinstance(val, dict):
+                            for part in parts[1:]:
+                                val = val.get(part)
+                                if val is None:
+                                    break
+                        if val is not None:
+                            print(f"   🔄 Resolved {value} -> {val}")
+                            return val
+                    else:
+                        val = self.variables.get(var_name)
+                        if val is not None:
+                            print(f"   🔄 Resolved {value} -> {val}")
+                            return val
                     return value
                 return value
             elif isinstance(value, dict):
@@ -238,7 +280,7 @@ class PlanExecutor:
                         result.append(resolved)
                 return result
             return value
-        
+
         return {key: resolve(value) for key, value in args.items()}
 
     def _execute_tool_direct(self, tool_name: str, args: Dict) -> Any:
@@ -469,6 +511,81 @@ class PlanExecutor:
                     "analysis": analysis,
                     "geometry": geometry
                 }
+
+        # --- GEOMETRY ANALYSIS: Analyze bounding box from walls ---
+        if tool_name == "analyze_geometry_bounds":
+            walls = args.get("walls", [])
+            if not walls:
+                return {"status": "error", "message": "No wall data provided"}
+
+            print(f"   📐 Analyzing geometry bounds from {len(walls)} walls...")
+
+            # Parse wall coordinates and find bounding box
+            all_x = []
+            all_y = []
+
+            for wall in walls:
+                # Handle different data formats from list_walls
+                start = wall.get('start') or wall.get('start_point')
+                end = wall.get('end') or wall.get('end_point')
+
+                if isinstance(start, str):
+                    # Parse format like "{0.0, 0.0, 0.0}"
+                    coords = start.strip('{}').split(',')
+                    start_x, start_y = float(coords[0]), float(coords[1])
+                elif isinstance(start, dict):
+                    start_x, start_y = float(start.get('x', 0)), float(start.get('y', 0))
+                elif isinstance(start, list):
+                    start_x, start_y = float(start[0]), float(start[1])
+                else:
+                    continue
+
+                if isinstance(end, str):
+                    coords = end.strip('{}').split(',')
+                    end_x, end_y = float(coords[0]), float(coords[1])
+                elif isinstance(end, dict):
+                    end_x, end_y = float(end.get('x', 0)), float(end.get('y', 0))
+                elif isinstance(end, list):
+                    end_x, end_y = float(end[0]), float(end[1])
+                else:
+                    continue
+
+                all_x.extend([start_x, end_x])
+                all_y.extend([start_y, end_y])
+
+            if not all_x or not all_y:
+                return {"status": "error", "message": "Could not parse wall coordinates"}
+
+            min_x, max_x = min(all_x), max(all_x)
+            min_y, max_y = min(all_y), max(all_y)
+            width = max_x - min_x
+            depth = max_y - min_y
+
+            bounds = {
+                "min_x": min_x,
+                "min_y": min_y,
+                "max_x": max_x,
+                "max_y": max_y,
+                "width": width,
+                "depth": depth,
+                "center_x": (min_x + max_x) / 2,
+                "center_y": (min_y + max_y) / 2,
+                "area": width * depth
+            }
+
+            print(f"   📐 Bounds: ({min_x:.1f}, {min_y:.1f}) to ({max_x:.1f}, {max_y:.1f})")
+            print(f"   📐 Size: {width:.1f}' x {depth:.1f}' = {width * depth:.0f} sqft")
+
+            # Store bounds in variables for template use
+            self.variables["bounds"] = bounds
+            self.variables["bounds.min_x"] = min_x
+            self.variables["bounds.min_y"] = min_y
+            self.variables["bounds.max_x"] = max_x
+            self.variables["bounds.max_y"] = max_y
+            self.variables["bounds.width"] = width
+            self.variables["bounds.depth"] = depth
+
+            return {"status": "success", "bounds": bounds}
 
         # --- SEARCH: Family library search ---
         if tool_name in ["search_family_library", "search_families", "search_library", "find_family"]:
