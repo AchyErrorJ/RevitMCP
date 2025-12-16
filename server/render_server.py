@@ -3022,7 +3022,6 @@ def revit_enhance_with_mask():
 
     try:
         import torch
-        import numpy as np
 
         if mode == 'inpaint':
             if model == 'sdxl':
@@ -3093,8 +3092,6 @@ def revit_enhance_with_mask():
         elif mode == 'img2img':
             # Use img2img with mask blending
             from diffusers import StableDiffusionImg2ImgPipeline
-            import torch
-            import numpy as np
 
             pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
                 "runwayml/stable-diffusion-v1-5",
