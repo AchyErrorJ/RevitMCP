@@ -74,6 +74,14 @@ namespace RevitMCP
                         break;
 
                     // =========================================================
+                    // VIEW EXPORT (render current view as image)
+                    // =========================================================
+                    case "/revit_mcp/export_view":
+                        LogStreamer.Log("Exporting view as image...", "info");
+                        responseJson = Routes.ViewExportRoute.ExportView(doc, CurrentRequest.JsonPayload);
+                        break;
+
+                    // =========================================================
                     // SECTION BOX & SUN SETTINGS (for Renderer Sync)
                     // =========================================================
                     case "/revit_mcp/export_section_box":
