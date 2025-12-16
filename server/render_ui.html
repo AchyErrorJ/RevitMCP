@@ -1216,6 +1216,15 @@
             <div style="overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
                 <h3 style="margin:0; padding:10px; background:#1a1a2e; border-radius:8px 8px 0 0; position:sticky; top:0; z-index:1;">Processing</h3>
 
+                <div class="panel" style="background: linear-gradient(135deg, #1a2a2a 0%, #1a1a2e 100%); border: 1px solid #4a8;">
+                    <h3 style="color:#4c8;">🎯 Estimate Depth (for ControlNet)</h3>
+                    <p style="font-size:10px; color:#888; margin-bottom:8px;">
+                        AI estimates depth from base image. Required for ControlNet mode.
+                    </p>
+                    <button class="btn-primary" style="width:100%; background:#486;" onclick="estimateDepthFromBase()">📐 Estimate Depth from Base</button>
+                    <div id="depthEstimateStatus" class="status" style="display:none; margin-top:8px;"></div>
+                </div>
+
                 <div class="panel">
                     <h3>Render Element IDs</h3>
                     <p style="font-size:10px; color:#888; margin-bottom:8px;">
@@ -1277,7 +1286,7 @@
                         </div>
                         <div class="slider-row">
                             <label style="font-size:10px; color:#4a8;">Scale</label>
-                            <input type="range" id="controlnetScale" min="0.3" max="1.0" step="0.1" value="0.8" oninput="document.getElementById('controlnetScaleVal').textContent=this.value">
+                            <input type="range" id="controlnetScale" min="0.3" max="0.99" step="0.1" value="0.8" oninput="document.getElementById('controlnetScaleVal').textContent=this.value">
                             <span class="range-value" id="controlnetScaleVal">0.8</span>
                         </div>
                         <p style="font-size:9px; color:#6a6; margin:4px 0 0 0;">Uses depth/edge maps from 3D geometry to preserve structure</p>
@@ -2906,6 +2915,42 @@
 
                 // Show result
                 showIFCPreview('result');
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function estimateDepthFromBase() {
+            const status = document.getElementById('depthEstimateStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Estimating depth from base image (AI)...';
+
+            try {
+                const resp = await fetch('/api/extract_from_image', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        channels: ['depth', 'normals']
+                    })
+                });
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                const timeStr = data.time > 60 ? `${(data.time/60).toFixed(1)}min` : `${data.time.toFixed(1)}s`;
+                status.className = 'status success';
+                status.textContent = `Depth estimated in ${timeStr}. Ready for ControlNet!`;
+
+                // Show depth preview
+                showIFCPreview('depth');
 
             } catch (e) {
                 status.className = 'status error';
