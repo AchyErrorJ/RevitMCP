@@ -2844,8 +2844,19 @@ def revit_element_mask():
         img_array = np.array(element_img)
         mask = np.zeros((img_array.shape[0], img_array.shape[1]), dtype=np.uint8)
 
+        # Analyze unique colors in the rendered image for debugging
+        unique_colors = set()
+        for y in range(0, img_array.shape[0], 10):
+            for x in range(0, img_array.shape[1], 10):
+                c = tuple(img_array[y, x, :3])
+                if c != (0, 0, 0):  # Skip black background
+                    unique_colors.add(c)
+        print(f"Sample unique colors in rendered image: {list(unique_colors)[:10]}")
+
         total_matches = 0
-        tolerance = 10  # Allow color differences due to rendering variations
+        tolerance = 15  # Allow color differences due to rendering variations
+        print(f"Looking for {len(target_colors)} target colors with tolerance ±{tolerance}")
+
         for color in target_colors:
             # Find pixels matching this color (with tolerance)
             color_arr = np.array(color)
@@ -2854,7 +2865,19 @@ def revit_element_mask():
             match_count = np.sum(matches)
             total_matches += match_count
             mask[matches] = 255
-            print(f"  Color {color}: {match_count} pixels matched")
+
+            # Find closest color in image if no matches
+            if match_count == 0:
+                min_diff = float('inf')
+                closest = None
+                for uc in unique_colors:
+                    d = sum(abs(a - b) for a, b in zip(color, uc))
+                    if d < min_diff:
+                        min_diff = d
+                        closest = uc
+                print(f"  Color {color}: 0 pixels (closest in image: {closest}, diff={min_diff})")
+            else:
+                print(f"  Color {color}: {match_count} pixels matched")
 
         print(f"Total pixels matched: {total_matches}")
 
