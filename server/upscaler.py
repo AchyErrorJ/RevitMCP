@@ -3,6 +3,22 @@ import torch
 import numpy as np
 from PIL import Image, ImageFilter, ImageEnhance
 from pathlib import Path
+import sys
+import gc
+
+# Fix for newer torchvision versions that removed functional_tensor
+# This must happen BEFORE importing basicsr/realesrgan
+try:
+    import torchvision.transforms.functional_tensor
+except ImportError:
+    # Create a shim module for compatibility with older basicsr/realesrgan
+    import torchvision.transforms.functional as F
+    import types
+
+    # Create fake module with the functions that basicsr expects
+    functional_tensor = types.ModuleType('torchvision.transforms.functional_tensor')
+    functional_tensor.rgb_to_grayscale = F.rgb_to_grayscale
+    sys.modules['torchvision.transforms.functional_tensor'] = functional_tensor
 
 print("=== UPSCALER MODULE LOADED ===")
 
@@ -35,82 +51,107 @@ class TileUpscaler:
             print("Using simple Lanczos upscaler (no AI)")
             return
 
+        # Try spandrel first (modern, well-maintained library)
+        if self._try_load_spandrel():
+            return
+
+        # Fall back to basicsr/realesrgan
+        if self._try_load_basicsr():
+            return
+
+        # Last resort: simple upscaler
+        print("All AI upscalers failed, using simple Lanczos")
+        self.model_name = "simple"
+
+    def _try_load_spandrel(self) -> bool:
+        """Try loading Real-ESRGAN via spandrel (modern approach)."""
+        try:
+            import spandrel
+            from huggingface_hub import hf_hub_download
+
+            print(f"Loading Real-ESRGAN via spandrel...")
+
+            models_dir = Path(__file__).parent / "models"
+            models_dir.mkdir(exist_ok=True)
+            model_path = models_dir / "RealESRGAN_x4plus.pth"
+
+            # Download model if needed
+            if not model_path.exists():
+                print("Downloading RealESRGAN_x4plus model...")
+                try:
+                    import urllib.request
+                    url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
+                    print(f"Downloading from: {url}")
+                    urllib.request.urlretrieve(url, str(model_path))
+                except Exception as e:
+                    print(f"Download failed: {e}")
+                    return False
+
+            # Load with spandrel
+            self.model = spandrel.ModelLoader().load_from_file(str(model_path))
+            self.model = self.model.to(self.device)
+            if self.device == "cuda":
+                self.model = self.model.half()
+            self.model.eval()
+            self._use_spandrel = True
+
+            print(f"Real-ESRGAN loaded via spandrel!")
+            return True
+
+        except ImportError:
+            print("spandrel not installed, trying basicsr...")
+            return False
+        except Exception as e:
+            print(f"spandrel loading failed: {e}")
+            return False
+
+    def _try_load_basicsr(self) -> bool:
+        """Try loading Real-ESRGAN via basicsr (older approach)."""
         try:
             from basicsr.archs.rrdbnet_arch import RRDBNet
             from realesrgan import RealESRGANer
-            from huggingface_hub import hf_hub_download
             import os
 
-            print(f"Loading Real-ESRGAN model: {self.model_name}...")
+            print(f"Loading Real-ESRGAN via basicsr: {self.model_name}...")
 
-            # Model paths - download from HuggingFace if needed
             models_dir = Path(__file__).parent / "models"
             models_dir.mkdir(exist_ok=True)
 
-            # Configure model architecture and weights based on name
-            if self.model_name == "realesrgan-x4plus":
-                model = RRDBNet(
-                    num_in_ch=3, num_out_ch=3, num_feat=64,
-                    num_block=23, num_grow_ch=32, scale=4
-                )
-                # Download model if not present
-                model_path = models_dir / "RealESRGAN_x4plus.pth"
-                if not model_path.exists():
-                    print("Downloading RealESRGAN_x4plus model...")
-                    try:
-                        downloaded = hf_hub_download(
-                            repo_id="ai-forever/Real-ESRGAN",
-                            filename="RealESRGAN_x4.pth",
-                            local_dir=str(models_dir)
-                        )
-                        # Rename to expected name
-                        if Path(downloaded).exists():
-                            Path(downloaded).rename(model_path)
-                    except Exception as e:
-                        print(f"HuggingFace download failed: {e}")
-                        # Try direct URL
-                        import urllib.request
-                        url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
-                        print(f"Downloading from GitHub: {url}")
-                        urllib.request.urlretrieve(url, str(model_path))
-                netscale = 4
-            else:
-                # Default to x4plus
-                model = RRDBNet(
-                    num_in_ch=3, num_out_ch=3, num_feat=64,
-                    num_block=23, num_grow_ch=32, scale=4
-                )
-                model_path = models_dir / "RealESRGAN_x4plus.pth"
-                if not model_path.exists():
-                    import urllib.request
-                    url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
-                    print(f"Downloading model from: {url}")
-                    urllib.request.urlretrieve(url, str(model_path))
-                netscale = 4
+            model = RRDBNet(
+                num_in_ch=3, num_out_ch=3, num_feat=64,
+                num_block=23, num_grow_ch=32, scale=4
+            )
 
-            # Create upsampler
+            model_path = models_dir / "RealESRGAN_x4plus.pth"
+            if not model_path.exists():
+                import urllib.request
+                url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
+                print(f"Downloading model from: {url}")
+                urllib.request.urlretrieve(url, str(model_path))
+
             self.model = RealESRGANer(
-                scale=netscale,
+                scale=4,
                 model_path=str(model_path),
                 dni_weight=None,
                 model=model,
-                tile=512,  # Tile size for memory efficiency
-                tile_pad=32,
+                tile=256,  # Reduced for memory efficiency
+                tile_pad=16,
                 pre_pad=0,
                 half=True if self.device == "cuda" else False,
                 device=self.device
             )
+            self._use_spandrel = False
 
-            print(f"Real-ESRGAN model loaded successfully!")
+            print(f"Real-ESRGAN model loaded via basicsr!")
+            return True
 
         except Exception as e:
-            print(f"Failed to load Real-ESRGAN: {e}")
-            print("Falling back to simple upscaler")
-            self.model_name = "simple"
+            print(f"basicsr loading failed: {e}")
+            return False
 
     def upscale(self, input_path: str, output_path: str,
                 prompt: str = None, scale: int = 4,
-                progress_callback=None, **kwargs) -> str:
+                progress_callback=None, tile_size: int = 256, **kwargs) -> str:
         """
         Upscale image using Real-ESRGAN.
 
@@ -120,6 +161,7 @@ class TileUpscaler:
             prompt: Not used for Real-ESRGAN (kept for API compatibility)
             scale: Upscale factor (2 or 4)
             progress_callback: Optional callback(current, total) for progress
+            tile_size: Tile size for processing large images (default 512)
 
         Returns:
             Path to the upscaled image
@@ -136,21 +178,17 @@ class TileUpscaler:
             return self._upscale_simple(img, output_path, scale)
 
         try:
-            # Convert to numpy for Real-ESRGAN (BGR format)
-            img_np = np.array(img)[:, :, ::-1]  # RGB to BGR
-
             if progress_callback:
                 progress_callback(1, 3)
 
-            # Upscale
-            output, _ = self.model.enhance(img_np, outscale=scale)
+            # Use appropriate upscaling method
+            if getattr(self, '_use_spandrel', False):
+                result = self._upscale_spandrel(img, scale, tile_size)
+            else:
+                result = self._upscale_basicsr(img, scale)
 
             if progress_callback:
                 progress_callback(2, 3)
-
-            # Convert back to PIL (BGR to RGB)
-            output_rgb = output[:, :, ::-1]
-            result = Image.fromarray(output_rgb)
 
             # Save
             result.save(output_path, 'PNG', quality=95)
@@ -163,7 +201,108 @@ class TileUpscaler:
 
         except Exception as e:
             print(f"Real-ESRGAN failed: {e}, falling back to simple")
+            import traceback
+            traceback.print_exc()
             return self._upscale_simple(img, output_path, scale)
+
+    def _upscale_spandrel(self, img: Image.Image, scale: int = 4, tile_size: int = 512) -> Image.Image:
+        """Upscale using spandrel with tiling for memory efficiency."""
+        w, h = img.size
+        out_w, out_h = w * scale, h * scale
+
+        # Convert to tensor
+        img_np = np.array(img).astype(np.float32) / 255.0
+        img_tensor = torch.from_numpy(img_np).permute(2, 0, 1).unsqueeze(0)
+        img_tensor = img_tensor.to(self.device)
+        if self.device == "cuda":
+            img_tensor = img_tensor.half()
+
+        # Process in tiles if image is large
+        if w > tile_size or h > tile_size:
+            result = self._tile_process_spandrel(img_tensor, scale, tile_size)
+        else:
+            with torch.no_grad():
+                result = self.model(img_tensor)
+
+        # Convert back to PIL
+        result_np = result.squeeze(0).permute(1, 2, 0).float().cpu().numpy()
+        result_np = np.clip(result_np * 255, 0, 255).astype(np.uint8)
+
+        return Image.fromarray(result_np)
+
+    def _tile_process_spandrel(self, img_tensor: torch.Tensor, scale: int, tile_size: int) -> torch.Tensor:
+        """Process large image in tiles using spandrel."""
+        _, c, h, w = img_tensor.shape
+        out_h, out_w = h * scale, w * scale
+        tile_pad = 16  # Reduced padding for memory
+
+        # Output tensor (on CPU to save GPU memory)
+        output = torch.zeros((1, c, out_h, out_w), dtype=torch.float32, device='cpu')
+        weight = torch.zeros((1, c, out_h, out_w), dtype=torch.float32, device='cpu')
+
+        # Calculate tiles
+        tiles_x = (w + tile_size - 1) // tile_size
+        tiles_y = (h + tile_size - 1) // tile_size
+
+        total_tiles = tiles_x * tiles_y
+        tile_num = 0
+
+        for y in range(tiles_y):
+            for x in range(tiles_x):
+                tile_num += 1
+
+                # Input tile bounds with padding
+                x0 = max(0, x * tile_size - tile_pad)
+                y0 = max(0, y * tile_size - tile_pad)
+                x1 = min(w, (x + 1) * tile_size + tile_pad)
+                y1 = min(h, (y + 1) * tile_size + tile_pad)
+
+                # Extract tile
+                tile = img_tensor[:, :, y0:y1, x0:x1].contiguous()
+
+                # Process
+                with torch.no_grad():
+                    tile_out = self.model(tile)
+                    # Move to CPU immediately to free GPU memory
+                    tile_out_cpu = tile_out.float().cpu()
+                    del tile_out
+
+                # Output bounds
+                out_x0 = x0 * scale
+                out_y0 = y0 * scale
+                out_x1 = x1 * scale
+                out_y1 = y1 * scale
+
+                # Paste output (on CPU)
+                output[:, :, out_y0:out_y1, out_x0:out_x1] += tile_out_cpu
+                weight[:, :, out_y0:out_y1, out_x0:out_x1] += 1
+                del tile_out_cpu
+
+                # Aggressive memory cleanup
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
+                    torch.cuda.empty_cache()
+                gc.collect()
+
+                if tile_num % 5 == 0 or tile_num == total_tiles:
+                    print(f"  Real-ESRGAN tiles: {tile_num}/{total_tiles}")
+
+        # Average overlapping regions
+        output = output / weight.clamp(min=1)
+
+        return output
+
+    def _upscale_basicsr(self, img: Image.Image, scale: int = 4) -> Image.Image:
+        """Upscale using basicsr/realesrgan."""
+        # Convert to numpy for Real-ESRGAN (BGR format)
+        img_np = np.array(img)[:, :, ::-1]  # RGB to BGR
+
+        # Upscale
+        output, _ = self.model.enhance(img_np, outscale=scale)
+
+        # Convert back to PIL (BGR to RGB)
+        output_rgb = output[:, :, ::-1]
+        return Image.fromarray(output_rgb)
 
     def _upscale_simple(self, img: Image.Image, output_path: str, scale: int = 4) -> str:
         """Simple Lanczos upscale with sharpening fallback."""
@@ -321,8 +460,8 @@ class UltraQualityUpscaler:
                 num_passes: int = 2,
                 refinement_strength: float = 0.25,
                 refinement_steps: int = 30,
-                tile_size: int = 768,
-                tile_overlap: int = 128,
+                tile_size: int = 512,
+                tile_overlap: int = 64,
                 progress_callback=None,
                 **kwargs) -> str:
         """
@@ -498,10 +637,14 @@ class UltraQualityUpscaler:
                 except Exception as e:
                     print(f"Tile {tile_num} failed: {e}, keeping original")
 
-                if tile_num % 5 == 0 or tile_num == total_tiles:
-                    print(f"  Tiles: {tile_num}/{total_tiles}")
+                # Aggressive memory cleanup
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
+                    torch.cuda.empty_cache()
+                gc.collect()
 
-                torch.cuda.empty_cache()
+                if tile_num % 5 == 0 or tile_num == total_tiles:
+                    print(f"  Refinement tiles: {tile_num}/{total_tiles}")
 
         return result
 

@@ -49,3 +49,7 @@ unins000.*
 sketch.jpg
 render/
 qdrant_data/
+
+# Untracked folders
+Ai render/
+Anthropic Api key.txt
