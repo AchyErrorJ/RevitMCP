@@ -2981,10 +2981,10 @@ def set_result_as_base():
 def revit_enhance_with_mask():
     """
     Enhance the base image using the Revit element mask.
-    Supports multiple enhancement modes: inpaint, img2img, etc.
+    Supports multiple enhancement modes: inpaint, img2img, controlnet.
     """
     data = request.json or {}
-    mode = data.get('mode', 'inpaint')
+    mode = data.get('mode', 'inpaint')  # inpaint, img2img, controlnet
     model = data.get('model', 'sd15')  # sd15 or sdxl
     prompt = data.get('prompt', 'photorealistic, high quality, 4K')
     steps = data.get('steps', 30)
@@ -2993,6 +2993,8 @@ def revit_enhance_with_mask():
     invert_mask = data.get('invert', False)
     feather = data.get('feather', 15)  # Edge feathering in pixels
     color_match = data.get('color_match', True)  # Auto color matching
+    controlnet_type = data.get('controlnet_type', 'depth')  # depth, canny, depth+canny
+    controlnet_scale = data.get('controlnet_scale', 0.8)  # How strongly to follow control image
 
     t0 = time.time()
 
@@ -3122,6 +3124,102 @@ def revit_enhance_with_mask():
 
             result_array = (enhanced_array * mask_array + base_array * (1 - mask_array)).astype(np.uint8)
             result = Image.fromarray(result_array)
+
+        elif mode == 'controlnet':
+            # ControlNet mode - uses depth/edge maps for structural guidance
+            from diffusers import ControlNetModel, StableDiffusionControlNetPipeline
+            from diffusers import StableDiffusionControlNetInpaintPipeline
+            import cv2
+
+            # Load control images based on type
+            control_images = []
+            controlnets = []
+
+            if 'depth' in controlnet_type:
+                depth_path = state.out_dir / "depth.png"
+                if not depth_path.exists():
+                    return jsonify({"error": "No depth map. Render channels first."}), 404
+                depth_img = Image.open(depth_path).convert("RGB")
+                control_images.append(depth_img)
+
+                print("Loading ControlNet depth model...")
+                controlnet_depth = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-depth",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_depth)
+
+            if 'canny' in controlnet_type:
+                # Generate canny edges from base image
+                base_np = np.array(base_img)
+                gray = cv2.cvtColor(base_np, cv2.COLOR_RGB2GRAY)
+                edges = cv2.Canny(gray, 100, 200)
+                canny_img = Image.fromarray(cv2.cvtColor(edges, cv2.COLOR_GRAY2RGB))
+                control_images.append(canny_img)
+
+                # Save canny for debugging
+                canny_img.save(state.out_dir / "canny.png")
+
+                print("Loading ControlNet canny model...")
+                controlnet_canny = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-canny",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_canny)
+
+            if not controlnets:
+                return jsonify({"error": "No valid controlnet type specified"}), 400
+
+            # Use single or multi-controlnet
+            if len(controlnets) == 1:
+                controlnet = controlnets[0]
+                control_image = control_images[0]
+            else:
+                controlnet = controlnets
+                control_image = control_images
+
+            # Load pipeline with ControlNet + inpainting support
+            print("Loading ControlNet inpaint pipeline...")
+            pipe = StableDiffusionControlNetInpaintPipeline.from_pretrained(
+                "runwayml/stable-diffusion-inpainting",
+                controlnet=controlnet,
+                torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+            )
+            if torch.cuda.is_available():
+                pipe = pipe.to("cuda")
+                pipe.enable_model_cpu_offload()
+
+            # Resize for SD 1.5
+            target_size = (512, 512)
+            base_resized = base_img.resize(target_size, Image.LANCZOS)
+            mask_resized = mask_img.resize(target_size, Image.LANCZOS)
+
+            if isinstance(control_image, list):
+                control_resized = [img.resize(target_size, Image.LANCZOS) for img in control_image]
+            else:
+                control_resized = control_image.resize(target_size, Image.LANCZOS)
+
+            # Generate with ControlNet guidance
+            result = pipe(
+                prompt=prompt,
+                image=base_resized,
+                mask_image=mask_resized,
+                control_image=control_resized,
+                num_inference_steps=steps,
+                guidance_scale=guidance,
+                controlnet_conditioning_scale=controlnet_scale
+            ).images[0]
+
+            # Resize back and blend
+            result = result.resize(original_size, Image.LANCZOS)
+
+            result_array = np.array(result).astype(np.float32)
+            base_array = np.array(base_img).astype(np.float32)
+            mask_array = np.array(mask_img.resize(original_size, Image.LANCZOS)).astype(np.float32) / 255.0
+            mask_array = mask_array[:, :, np.newaxis]
+
+            blended = result_array * mask_array + base_array * (1 - mask_array)
+            result = Image.fromarray(blended.astype(np.uint8))
 
         else:
             return jsonify({"error": f"Unknown mode: {mode}"}), 400
@@ -3359,6 +3457,43 @@ def revit_extract_channels():
         depth_path = state.out_dir / "depth.png"
         depth_pil.save(depth_path)
 
+        # Generate normal map from depth (screen-space normals)
+        # This computes surface normals from the depth gradient
+        import cv2
+
+        depth_float = depth_normalized.astype(np.float32)
+
+        # Compute gradients
+        dzdx = cv2.Sobel(depth_float, cv2.CV_32F, 1, 0, ksize=3)
+        dzdy = cv2.Sobel(depth_float, cv2.CV_32F, 0, 1, ksize=3)
+
+        # Create normal vectors (x, y, z)
+        normal = np.zeros((height, width, 3), dtype=np.float32)
+        normal[:, :, 0] = -dzdx  # X component
+        normal[:, :, 1] = -dzdy  # Y component
+        normal[:, :, 2] = 1.0    # Z component (pointing toward camera)
+
+        # Normalize vectors
+        norm = np.sqrt(np.sum(normal ** 2, axis=2, keepdims=True)) + 1e-6
+        normal = normal / norm
+
+        # Convert to 0-255 range (standard normal map encoding)
+        # X: -1 to 1 -> 0 to 255 (red)
+        # Y: -1 to 1 -> 0 to 255 (green)
+        # Z: 0 to 1 -> 128 to 255 (blue, typically pointing out)
+        normal_img = np.zeros((height, width, 3), dtype=np.uint8)
+        normal_img[:, :, 0] = ((normal[:, :, 0] + 1) * 0.5 * 255).astype(np.uint8)  # R
+        normal_img[:, :, 1] = ((normal[:, :, 1] + 1) * 0.5 * 255).astype(np.uint8)  # G
+        normal_img[:, :, 2] = ((normal[:, :, 2] + 1) * 0.5 * 255).astype(np.uint8)  # B
+
+        # Apply mask - set background to neutral normal (128, 128, 255)
+        background = depth == 0
+        normal_img[background] = [128, 128, 255]
+
+        normal_pil = Image.fromarray(normal_img)
+        normal_path = state.out_dir / "normal.png"
+        normal_pil.save(normal_path)
+
         renderer.delete()
 
         elapsed = time.time() - t0
@@ -3366,7 +3501,7 @@ def revit_extract_channels():
         return jsonify({
             "status": "ok",
             "time": elapsed,
-            "channels": ["depth"],
+            "channels": ["depth", "normal"],
             "resolution": [width, height]
         })
 

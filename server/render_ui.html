@@ -1252,6 +1252,7 @@
                             <select id="revitEnhanceMode" style="width:100%; font-size:11px;" onchange="toggleRevitEnhanceMode()">
                                 <option value="inpaint">Inpaint</option>
                                 <option value="img2img">Img2Img</option>
+                                <option value="controlnet">ControlNet</option>
                             </select>
                         </div>
                         <div style="flex:1;">
@@ -1261,6 +1262,25 @@
                                 <option value="sdxl">SDXL (Quality)</option>
                             </select>
                         </div>
+                    </div>
+
+                    <div id="controlnetOptions" style="display:none; margin-bottom:8px; padding:8px; background:#1a2a1a; border-radius:4px; border:1px solid #4a4;">
+                        <div style="display:flex; gap:8px; margin-bottom:6px;">
+                            <div style="flex:1;">
+                                <label style="font-size:10px; color:#4a8;">Control Type</label>
+                                <select id="controlnetType" style="width:100%; font-size:11px;">
+                                    <option value="depth">Depth</option>
+                                    <option value="canny">Canny Edges</option>
+                                    <option value="depth+canny">Depth + Canny</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="slider-row">
+                            <label style="font-size:10px; color:#4a8;">Scale</label>
+                            <input type="range" id="controlnetScale" min="0.3" max="1.0" step="0.1" value="0.8" oninput="document.getElementById('controlnetScaleVal').textContent=this.value">
+                            <span class="range-value" id="controlnetScaleVal">0.8</span>
+                        </div>
+                        <p style="font-size:9px; color:#6a6; margin:4px 0 0 0;">Uses depth/edge maps from 3D geometry to preserve structure</p>
                     </div>
 
                     <label style="font-size:12px;">Prompt:</label>
@@ -2832,6 +2852,7 @@
         function toggleRevitEnhanceMode() {
             const mode = document.getElementById('revitEnhanceMode').value;
             document.getElementById('revitStrengthRow').style.display = mode === 'img2img' ? 'flex' : 'none';
+            document.getElementById('controlnetOptions').style.display = mode === 'controlnet' ? 'block' : 'none';
         }
 
         async function enhanceWithRevitMask() {
@@ -2841,8 +2862,17 @@
 
             const mode = document.getElementById('revitEnhanceMode').value;
             const model = document.getElementById('revitModel').value;
-            const modelName = model === 'sdxl' ? 'SDXL' : 'SD 1.5';
-            status.textContent = `${mode === 'inpaint' ? 'Inpainting' : 'Enhancing'} with ${modelName}...`;
+            const controlnetType = document.getElementById('controlnetType')?.value || 'depth';
+            const controlnetScale = parseFloat(document.getElementById('controlnetScale')?.value || 0.8);
+
+            let statusMsg = '';
+            if (mode === 'controlnet') {
+                statusMsg = `ControlNet (${controlnetType}) enhancing...`;
+            } else {
+                const modelName = model === 'sdxl' ? 'SDXL' : 'SD 1.5';
+                statusMsg = `${mode === 'inpaint' ? 'Inpainting' : 'Enhancing'} with ${modelName}...`;
+            }
+            status.textContent = statusMsg;
 
             try {
                 const resp = await fetch('/api/revit/enhance_with_mask', {
@@ -2855,7 +2885,9 @@
                         steps: parseInt(document.getElementById('ifcSteps').value),
                         strength: parseFloat(document.getElementById('revitStrength')?.value || 0.75),
                         invert: document.getElementById('revitInvertMask').checked,
-                        guidance: 7.5
+                        guidance: 7.5,
+                        controlnet_type: controlnetType,
+                        controlnet_scale: controlnetScale
                     })
                 });
 
@@ -2869,7 +2901,8 @@
 
                 const timeStr = data.time > 60 ? `${(data.time/60).toFixed(1)}min` : `${data.time.toFixed(1)}s`;
                 status.className = 'status success';
-                status.textContent = `Enhanced in ${timeStr} (${modelName})`;
+                const modeLabel = mode === 'controlnet' ? `ControlNet ${controlnetType}` : (model === 'sdxl' ? 'SDXL' : 'SD 1.5');
+                status.textContent = `Enhanced in ${timeStr} (${modeLabel})`;
 
                 // Show result
                 showIFCPreview('result');
