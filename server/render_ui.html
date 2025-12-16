@@ -2983,23 +2983,23 @@
 
             let html = '';
             for (const [cat, elements] of Object.entries(byCategory)) {
-                html += `<div style="margin-bottom:6px;">
+                const safeCat = cat.replace(/[^a-zA-Z]/g, '');
+                html += `<div style="margin-bottom:8px;">
                     <label style="display:flex; align-items:center; gap:4px; font-size:11px; color:#8af; cursor:pointer;">
-                        <input type="checkbox" onchange="toggleCategoryEnhance('${cat}', this.checked)">
+                        <input type="checkbox" data-category="${safeCat}" data-keys='${JSON.stringify(elements.map(e=>e.key))}'
+                               onchange="toggleCategoryEnhanceAll(this)">
                         <strong>${cat}</strong> (${elements.length})
                     </label>
-                    <div style="margin-left:16px;">`;
-                for (const elem of elements.slice(0, 5)) {
+                    <div style="margin-left:16px; max-height:100px; overflow-y:auto;">`;
+                // Show ALL elements, not just 5
+                for (const elem of elements) {
                     const color = elem.Color || [128, 128, 128];
                     html += `<label style="display:flex; align-items:center; gap:4px; font-size:10px; cursor:pointer;">
-                        <input type="checkbox" class="elem-cb-enhance elem-cat-${cat.replace(/[^a-zA-Z]/g, '')}"
+                        <input type="checkbox" class="elem-cb-enhance elem-cat-${safeCat}"
                                data-key="${elem.key}" onchange="updateRevitSelectionEnhance()">
                         <span style="width:10px; height:10px; background:rgb(${color.join(',')}); border-radius:2px;"></span>
-                        ${elem.Name || elem.key}
+                        ${(elem.Name || elem.key).substring(0, 25)}
                     </label>`;
-                }
-                if (elements.length > 5) {
-                    html += `<span style="font-size:9px; color:#666;">...and ${elements.length - 5} more</span>`;
                 }
                 html += '</div></div>';
             }
@@ -3008,6 +3008,14 @@
 
         function toggleCategoryEnhance(category, checked) {
             const safeCat = category.replace(/[^a-zA-Z]/g, '');
+            document.querySelectorAll(`.elem-cat-${safeCat}`).forEach(cb => cb.checked = checked);
+            updateRevitSelectionEnhance();
+        }
+
+        function toggleCategoryEnhanceAll(checkbox) {
+            const safeCat = checkbox.dataset.category;
+            const checked = checkbox.checked;
+            // Select all checkboxes in this category
             document.querySelectorAll(`.elem-cat-${safeCat}`).forEach(cb => cb.checked = checked);
             updateRevitSelectionEnhance();
         }
