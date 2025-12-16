@@ -1041,21 +1041,37 @@
                     </div>
                 </details>
 
-                <details>
+                <details open>
                     <summary>Element Enhancement</summary>
-                    <select id="revitEnhanceModeEnhance" style="width:100%; font-size:11px; margin:8px 0;">
-                        <option value="inpaint">Inpaint (replace masked)</option>
-                        <option value="img2img">Img2Img (blend)</option>
-                    </select>
-                    <textarea id="revitPromptEnhance" rows="2" style="font-size:11px; width:100%;">photorealistic, detailed textures, 4K quality</textarea>
+                    <div style="display:flex; gap:4px; margin:6px 0;">
+                        <select id="revitEnhanceModeEnhance" style="flex:1; font-size:11px;">
+                            <option value="inpaint">Inpaint</option>
+                            <option value="img2img">Img2Img</option>
+                        </select>
+                        <select id="revitModelEnhance" style="flex:1; font-size:11px;">
+                            <option value="sd15">SD 1.5 (Fast)</option>
+                            <option value="sdxl">SDXL (Quality)</option>
+                        </select>
+                    </div>
+                    <textarea id="revitPromptEnhance" rows="2" style="font-size:11px; width:100%;">photorealistic architectural render, natural lighting, detailed textures, professional photography</textarea>
                     <div class="slider-row" style="margin-top:6px;">
                         <label style="font-size:11px;">Steps</label>
                         <input type="range" id="revitStepsEnhance" min="20" max="50" step="5" value="30" oninput="document.getElementById('revitStepsValEnhance').textContent=this.value">
                         <span class="range-value" id="revitStepsValEnhance">30</span>
                     </div>
-                    <label style="display:flex; align-items:center; gap:6px; margin:6px 0; font-size:11px;">
-                        <input type="checkbox" id="revitInvertMaskEnhance"> Invert mask
-                    </label>
+                    <div class="slider-row">
+                        <label style="font-size:11px;">Feather</label>
+                        <input type="range" id="revitFeatherEnhance" min="0" max="30" step="5" value="15" oninput="document.getElementById('revitFeatherValEnhance').textContent=this.value+'px'">
+                        <span class="range-value" id="revitFeatherValEnhance">15px</span>
+                    </div>
+                    <div style="display:flex; gap:8px; margin:6px 0;">
+                        <label style="display:flex; align-items:center; gap:4px; font-size:10px;">
+                            <input type="checkbox" id="revitInvertMaskEnhance"> Invert
+                        </label>
+                        <label style="display:flex; align-items:center; gap:4px; font-size:10px;">
+                            <input type="checkbox" id="revitColorMatchEnhance" checked> Color match
+                        </label>
+                    </div>
                     <button class="btn-primary" style="width:100%; font-size:11px;" onclick="enhanceWithRevitMaskEnhance()">🎨 Enhance Elements</button>
                 </details>
 
@@ -3106,7 +3122,9 @@
             status.className = 'status loading';
 
             const mode = document.getElementById('revitEnhanceModeEnhance').value;
-            status.textContent = mode === 'inpaint' ? 'Inpainting...' : 'Enhancing...';
+            const model = document.getElementById('revitModelEnhance').value;
+            const modelName = model === 'sdxl' ? 'SDXL' : 'SD 1.5';
+            status.textContent = `${mode === 'inpaint' ? 'Inpainting' : 'Enhancing'} with ${modelName}...`;
 
             try {
                 const resp = await fetch('/api/revit/enhance_with_mask', {
@@ -3114,9 +3132,12 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         mode: mode,
+                        model: model,
                         prompt: document.getElementById('revitPromptEnhance').value,
                         steps: parseInt(document.getElementById('revitStepsEnhance').value),
+                        feather: parseInt(document.getElementById('revitFeatherEnhance').value),
                         invert: document.getElementById('revitInvertMaskEnhance').checked,
+                        color_match: document.getElementById('revitColorMatchEnhance').checked,
                         guidance: 7.5
                     })
                 });
@@ -3128,7 +3149,7 @@
                 }
                 const timeStr = data.time > 60 ? `${(data.time/60).toFixed(1)}min` : `${data.time.toFixed(1)}s`;
                 status.className = 'status success';
-                status.textContent = `Enhanced in ${timeStr}`;
+                status.textContent = `Enhanced in ${timeStr} (${modelName})`;
                 // Update result in Enhance tab
                 document.getElementById('ai-result').src = '/channel/enhanced?t=' + Date.now();
             } catch (e) {
