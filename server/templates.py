@@ -58,6 +58,11 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
+    # Check for sketch/image to walls (vision processing)
+    template = detect_sketch_to_walls_template(query_lower, variables)
+    if template:
+        return template
+
     # Check for elevation dimensioning
     template = detect_elevation_dimension_template(query_lower, variables)
     if template:
@@ -1348,6 +1353,60 @@ def detect_model_config_template(query_lower: str, variables: Dict = None) -> Op
                 "Reset to defaults"
             ],
             "plan": []
+        }
+
+    return None
+
+
+# =============================================================================
+# SKETCH TO WALLS TEMPLATE (Vision Processing)
+# =============================================================================
+
+def detect_sketch_to_walls_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """
+    Detect requests to create walls from a sketch/image.
+    Triggers the vision processor to analyze the image.
+    """
+    # Check for sketch/image + walls keywords
+    has_image_keyword = any(t in query_lower for t in [
+        "sketch", "image", "drawing", "photo", "picture", "draw", "traced"
+    ])
+    has_wall_keyword = any(t in query_lower for t in [
+        "wall", "layout", "floor plan", "floorplan", "outline", "boundary"
+    ])
+    has_create_keyword = any(t in query_lower for t in [
+        "create", "make", "build", "generate", "from", "trace"
+    ])
+
+    if has_image_keyword and (has_wall_keyword or has_create_keyword):
+        # Check if we have an uploaded image
+        has_image = variables and variables.get("uploaded_image")
+
+        if not has_image:
+            print(f"   [!] Sketch template matched but no image uploaded")
+            return None
+
+        print(f"   [OK] Sketch-to-Walls Template: Processing image with vision model")
+
+        # Extract target area if mentioned
+        target_area = 500  # Default
+        import re
+        area_match = re.search(r'(\d+)\s*(?:sq\s*ft|sqft|square feet)', query_lower)
+        if area_match:
+            target_area = int(area_match.group(1))
+
+        return {
+            "name": "Sketch to Walls (Vision Processing)",
+            "plan": [
+                {
+                    "tool": "generate_layout_from_image",
+                    "args": {
+                        "image_base64": "${uploaded_image}",
+                        "target_area": target_area
+                    }
+                }
+            ],
+            "display_in_chat": True,
         }
 
     return None
