@@ -2844,14 +2844,15 @@ def revit_element_mask():
         img_array = np.array(element_img)
         mask = np.zeros((img_array.shape[0], img_array.shape[1]), dtype=np.uint8)
 
-        # Analyze unique colors in the rendered image for debugging
+        # Analyze ALL unique colors in the rendered image
         unique_colors = set()
-        for y in range(0, img_array.shape[0], 10):
-            for x in range(0, img_array.shape[1], 10):
-                c = tuple(img_array[y, x, :3])
-                if c != (0, 0, 0):  # Skip black background
-                    unique_colors.add(c)
-        print(f"Sample unique colors in rendered image: {list(unique_colors)[:10]}")
+        flat_pixels = img_array[:, :, :3].reshape(-1, 3)
+        for pixel in flat_pixels:
+            c = tuple(int(x) for x in pixel)  # Convert to regular int
+            if c != (0, 0, 0):  # Skip black background
+                unique_colors.add(c)
+        print(f"Total unique colors in rendered image: {len(unique_colors)}")
+        print(f"Sample colors: {list(unique_colors)[:15]}")
 
         total_matches = 0
         tolerance = 15  # Allow color differences due to rendering variations
@@ -2871,11 +2872,12 @@ def revit_element_mask():
                 min_diff = float('inf')
                 closest = None
                 for uc in unique_colors:
+                    # uc is already tuple of ints now
                     d = sum(abs(a - b) for a, b in zip(color, uc))
                     if d < min_diff:
                         min_diff = d
                         closest = uc
-                print(f"  Color {color}: 0 pixels (closest in image: {closest}, diff={min_diff})")
+                print(f"  Color {color}: 0 pixels (closest: {closest}, diff={min_diff}) - WALL NOT VISIBLE")
             else:
                 print(f"  Color {color}: {match_count} pixels matched")
 
