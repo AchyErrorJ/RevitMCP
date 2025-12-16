@@ -93,10 +93,26 @@ def load_server_config() -> Dict:
 # --- LM STUDIO API CLIENT ---
 class LMStudioClient:
     """Direct LM Studio API client for plan generation"""
-    
+
     def __init__(self):
         self.api_url = LM_STUDIO_API_URL
-        self.model_name = "local-model"
+        self.model_name = self._get_model_from_config()
+
+    def _get_model_from_config(self) -> str:
+        """Load model name from config file"""
+        import os
+        from pathlib import Path
+        config_path = Path(os.getenv('APPDATA', os.path.expanduser('~'))) / 'RevitMCP' / 'models' / 'multi_model_config.json'
+        if config_path.exists():
+            try:
+                import json
+                with open(config_path) as f:
+                    config = json.load(f)
+                # Use text_aligner model for general LLM tasks
+                return config.get("text_aligner", {}).get("model_id", "qwen2.5-0.5b-instruct")
+            except:
+                pass
+        return "qwen2.5-0.5b-instruct"  # Default fallback
     
     async def generate_plan(self, system_prompt: str, user_prompt: str) -> str:
         """Call LM Studio API to generate plan"""

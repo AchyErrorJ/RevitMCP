@@ -11,6 +11,18 @@ DEFAULT_CONFIG_PATH = os.path.join(
     'llm_config.json'
 )
 
+def _get_lmstudio_model():
+    """Get LM Studio model from multi_model_config if available"""
+    model_config_path = os.path.join(os.getenv('APPDATA', ''), 'RevitMCP', 'models', 'multi_model_config.json')
+    if os.path.exists(model_config_path):
+        try:
+            with open(model_config_path, 'r') as f:
+                config = json.load(f)
+            return config.get("text_aligner", {}).get("model_id", "qwen2.5-0.5b-instruct")
+        except:
+            pass
+    return "qwen2.5-0.5b-instruct"
+
 DEFAULT_CONFIG = {
     "llm_provider": "lmstudio",
     "claude": {
@@ -20,7 +32,7 @@ DEFAULT_CONFIG = {
     },
     "lmstudio": {
         "base_url": "http://localhost:1234/v1",
-        "model": "local-model"
+        "model": _get_lmstudio_model()
     },
     "gemini": {
         "api_key_env": "GOOGLE_API_KEY",
