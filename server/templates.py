@@ -26,6 +26,11 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
+    # Model configuration
+    template = detect_model_config_template(query_lower, variables)
+    if template:
+        return template
+
     template = detect_status_template(query_lower, variables)
     if template:
         return template
@@ -1254,6 +1259,72 @@ def detect_help_template(query_lower: str, variables: Dict = None) -> Optional[D
             "plan": [
                 {"tool": "list_available_tools", "args": {}}
             ]
+        }
+
+    return None
+
+
+# =============================================================================
+# MODEL CONFIGURATION TEMPLATE
+# =============================================================================
+
+def detect_model_config_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect model configuration queries"""
+
+    # Show current config
+    if any(t in query_lower for t in ["show models", "model config", "model configuration",
+                                       "configured models", "vision models", "list models"]):
+        print(f"   🎯 Model Config Template: Show Configuration")
+        return {
+            "name": "Show Model Configuration",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "configure_models", "args": {"mode": "show"}}
+            ]
+        }
+
+    # Test models
+    if any(t in query_lower for t in ["test models", "check models", "model status",
+                                       "are models online", "model health"]):
+        print(f"   🎯 Model Config Template: Test Models")
+        return {
+            "name": "Test Model Endpoints",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "configure_models", "args": {"mode": "test"}}
+            ]
+        }
+
+    # Configure models - needs input
+    if any(t in query_lower for t in ["configure models", "setup models", "set models",
+                                       "model setup", "configure vision"]):
+        print(f"   🎯 Model Config Template: Configure Models")
+
+        # Check if using same server pattern
+        if "same server" in query_lower or "single server" in query_lower:
+            return {
+                "name": "Configure Models (Same Server)",
+                "needs_input": True,
+                "question": "Please provide the server details:",
+                "inputs": [
+                    {"name": "api_url", "prompt": "Server URL (e.g., http://localhost:1234)"},
+                    {"name": "vision_model", "prompt": "Vision model ID (e.g., qwen-3-vl-4b)"},
+                    {"name": "text_model", "prompt": "Text model ID (e.g., qwen-0.5b)"}
+                ],
+                "plan": []  # Will be built after input
+            }
+
+        return {
+            "name": "Model Configuration",
+            "needs_input": True,
+            "question": "How would you like to configure the models?",
+            "options": [
+                "Same server for all models (easiest)",
+                "Show current configuration",
+                "Test model endpoints",
+                "Reset to defaults"
+            ],
+            "plan": []
         }
 
     return None

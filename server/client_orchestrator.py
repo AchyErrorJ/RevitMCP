@@ -639,6 +639,9 @@ class PlanExecutor:
                 "details": [
                     "create_assembly_wall", "create_explosion_view", "generate_section_detail",
                     "list_construction_assemblies", "get_assembly_info"
+                ],
+                "configuration": [
+                    "configure_models", "test_models"
                 ]
             }
             return {
@@ -646,6 +649,15 @@ class PlanExecutor:
                 "categories": tools_info,
                 "total_tools": sum(len(v) for v in tools_info.values())
             }
+
+        # --- MODEL CONFIGURATION ---
+        if tool_name == "configure_models":
+            print(f"   ⚙️ Model configuration: {args.get('mode', 'show')}")
+            try:
+                from model_config_tool import configure_models_tool
+                return configure_models_tool(**args)
+            except ImportError:
+                return {"status": "error", "message": "Model config tool not available"}
 
         # --- CONSTRUCTION DETAIL TOOLS ---
         if tool_name == "list_construction_assemblies":
