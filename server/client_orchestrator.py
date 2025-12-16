@@ -2,6 +2,7 @@
 Adaptive Orchestrator for Revit MCP
 Automatically selects orchestration strategy based on active LLM provider
 With Vision support for image-to-layout generation
+QBD (Question Based Design) for guided design workflow
 """
 
 import json
@@ -14,6 +15,17 @@ import sys
 from typing import List, Dict, Any, Optional
 from abc import ABC, abstractmethod
 import templates
+
+# QBD Session Management
+try:
+    from qbd_session import (
+        QBDSession, detect_qbd_trigger, is_continue_trigger,
+        format_question_for_chat
+    )
+    QBD_AVAILABLE = True
+except ImportError:
+    QBD_AVAILABLE = False
+    print("⚠️ QBD session module not available")
 
 try:
     from floor_plan_tool import generate_floor_plan_walls
@@ -586,6 +598,37 @@ class PlanExecutor:
             self.variables["bounds.depth"] = depth
 
             return {"status": "success", "bounds": bounds}
+
+        # --- TOOL DISCOVERY: List available tools ---
+        if tool_name == "list_available_tools":
+            print(f"   📋 Listing available tools...")
+            tools_info = {
+                "creation": [
+                    "create_wall", "create_walls_batch", "create_floor", "create_roof_footprint",
+                    "create_level", "create_levels_batch", "create_room", "create_dimension", "create_tag"
+                ],
+                "placement": [
+                    "place_family", "place_door", "place_window", "place_hosted_batch", "load_family"
+                ],
+                "listing": [
+                    "list_levels", "list_walls", "list_wall_types", "list_door_types",
+                    "list_window_types", "list_views", "list_families", "list_elements"
+                ],
+                "discovery": [
+                    "analyze_geometry_bounds", "get_revit_status", "get_revit_model_info"
+                ],
+                "generation": [
+                    "generate_floor_plan_walls", "generate_layout_from_image", "create_family_from_photo"
+                ],
+                "deletion": [
+                    "delete_element", "delete_elements"
+                ]
+            }
+            return {
+                "status": "success",
+                "categories": tools_info,
+                "total_tools": sum(len(v) for v in tools_info.values())
+            }
 
         # --- SEARCH: Family library search ---
         if tool_name in ["search_family_library", "search_families", "search_library", "find_family"]:
@@ -1342,7 +1385,10 @@ class PlanExecutor:
 # --- LOCAL ORCHESTRATOR ---
 class LocalOrchestrator(BaseOrchestrator):
     """Orchestrator for local LLMs (LM Studio) using planner-executor pattern"""
-    
+
+    # Active QBD session (if any)
+    active_qbd_session: Optional['QBDSession'] = None
+
     PLANNER_SYSTEM_PROMPT = """You are an expert Revit planning agent.
 Create a JSON execution plan. Respond ONLY with valid JSON array.
 
@@ -1445,6 +1491,12 @@ Example for walls:
             self.executor.variables["uploaded_image"] = image_data
             print("   📸 Image stored in memory for processing")
 
+        # STEP 0: Check for QBD (Question Based Design) interaction
+        if QBD_AVAILABLE:
+            qbd_result = await self._handle_qbd(user_query)
+            if qbd_result:
+                return qbd_result
+
         # STEP 1: Check for direct command
         direct_plan = self._detect_direct_command(user_query)
         if direct_plan:
@@ -1461,6 +1513,21 @@ Example for walls:
         template = self._detect_template(user_query)
 
         if template:
+            # Check if template needs user input first
+            if template.get("needs_input"):
+                print(f"\n❓ Template needs user input: '{template['name']}'")
+                question = template.get("question", "Please specify:")
+                options = template.get("options", [])
+                options_text = "\n".join([f"- {opt}" for opt in options])
+                return {
+                    "success": True,
+                    "strategy": "needs_input",
+                    "template_name": template["name"],
+                    "question": question,
+                    "options": options,
+                    "reply": f"**{template['name']}**\n\n{question}\n\n{options_text}"
+                }
+
             print(f"\n⚡ FAST PATH: Using template '{template['name']}'")
             self.executor._populate_variables_from_discovery(discovery_data)
             result = self.executor.execute_plan(template["plan"], discovery_data)
@@ -1592,6 +1659,132 @@ Your JSON plan (ONLY the JSON array):
             return templates.detect_house_template(user_query.lower(), self.executor.variables)
         except AttributeError:
             pass
+
+        return None
+
+    async def _handle_qbd(self, user_query: str) -> Optional[Dict[str, Any]]:
+        """Handle QBD (Question Based Design) interactions"""
+        query_lower = user_query.lower().strip()
+
+        # Check if this is a QBD trigger
+        if not detect_qbd_trigger(query_lower):
+            # Check if there's an active session and the answer looks like a selection
+            if self.active_qbd_session:
+                # Check if it's a number (option selection) or option value
+                if query_lower.isdigit() or len(query_lower) < 30:
+                    return await self._process_qbd_answer(query_lower)
+            return None
+
+        print(f"\n🎯 QBD Mode Activated")
+
+        # Check if continuing existing session
+        if is_continue_trigger(query_lower):
+            session = QBDSession.get_latest()
+            if session:
+                self.active_qbd_session = session
+                print(f"   📂 Resuming session: {session.session_id}")
+                question = session.get_current_question()
+                return {
+                    "success": True,
+                    "strategy": "qbd",
+                    "qbd_state": "question",
+                    "question": question,
+                    "reply": format_question_for_chat(question),
+                    "session_id": session.session_id
+                }
+            else:
+                # No session to continue, start new
+                print(f"   📝 No existing session, starting new")
+
+        # Start new QBD session
+        self.active_qbd_session = QBDSession()
+        self.active_qbd_session.save()
+        print(f"   🆕 New session: {self.active_qbd_session.session_id}")
+
+        question = self.active_qbd_session.get_current_question()
+        return {
+            "success": True,
+            "strategy": "qbd",
+            "qbd_state": "question",
+            "question": question,
+            "reply": format_question_for_chat(question),
+            "session_id": self.active_qbd_session.session_id
+        }
+
+    async def _process_qbd_answer(self, answer: str) -> Optional[Dict[str, Any]]:
+        """Process an answer to a QBD question"""
+        if not self.active_qbd_session:
+            return None
+
+        # Parse answer - could be a number (1, 2, 3) or the actual value
+        current_q = self.active_qbd_session.get_current_question()
+        options = current_q.get("options", [])
+
+        # If it's a number, map to option value
+        if answer.isdigit():
+            idx = int(answer) - 1
+            if 0 <= idx < len(options):
+                answer = options[idx].get("value", answer)
+
+        # Check if answer matches any option value or label
+        matched_value = None
+        for opt in options:
+            if answer == opt.get("value") or answer.lower() == opt.get("label", "").lower():
+                matched_value = opt.get("value")
+                break
+
+        if matched_value:
+            answer = matched_value
+
+        print(f"   📝 QBD Answer: {answer}")
+
+        # Process the answer
+        result = self.active_qbd_session.process_answer(answer)
+
+        if result.get("complete"):
+            # Design is complete, execute the plan
+            if result.get("action") == "generate":
+                print(f"   🚀 QBD Complete - Executing generated plan")
+                plan = result.get("plan", [])
+                summary = result.get("summary", "")
+
+                # Run discovery first
+                discovery_data = await self._quick_discovery()
+                self.executor._populate_variables_from_discovery(discovery_data)
+
+                # Execute the plan
+                exec_result = self.executor.execute_plan(plan, discovery_data)
+                exec_result = await self._process_async_results(exec_result)
+
+                # Clear active session
+                self.active_qbd_session = None
+
+                return {
+                    "success": True,
+                    "strategy": "qbd_complete",
+                    "summary": summary,
+                    "execution_results": exec_result,
+                    "reply": f"**Design Generated!**\n\n{summary}\n\nCheck Revit for your new floor plan."
+                }
+            elif result.get("action") == "saved":
+                self.active_qbd_session = None
+                return {
+                    "success": True,
+                    "strategy": "qbd",
+                    "qbd_state": "saved",
+                    "reply": result.get("message")
+                }
+        else:
+            # More questions to ask
+            question = result
+            return {
+                "success": True,
+                "strategy": "qbd",
+                "qbd_state": "question",
+                "question": question,
+                "reply": format_question_for_chat(question),
+                "session_id": self.active_qbd_session.session_id
+            }
 
         return None
 

@@ -20,6 +20,12 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     query_lower = user_query.lower()
 
     # Try each template detector in order (most specific first)
+
+    # Help / Tool Discovery - check first for meta queries
+    template = detect_help_template(query_lower, variables)
+    if template:
+        return template
+
     template = detect_status_template(query_lower, variables)
     if template:
         return template
@@ -29,11 +35,21 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
+    # Enhanced window geometry (more detailed than window discovery)
+    template = detect_window_geometry_template(query_lower, variables)
+    if template:
+        return template
+
     template = detect_window_discovery_template(query_lower, variables)
     if template:
         return template
 
     template = detect_door_discovery_template(query_lower, variables)
+    if template:
+        return template
+
+    # Check for elevation dimensioning
+    template = detect_elevation_dimension_template(query_lower, variables)
     if template:
         return template
 
@@ -1094,9 +1110,9 @@ def detect_dimension_template(query_lower: str, variables: Dict = None) -> Optio
     }
 def detect_status_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """Detect status/info queries"""
-    
+
     status_triggers = ["status", "info", "model info", "revit status", "connection", "health", "check"]
-    
+
     if any(t in query_lower for t in status_triggers):
         print(f"   🎯 Status Template: Revit connection check")
         return {
@@ -1105,8 +1121,192 @@ def detect_status_template(query_lower: str, variables: Dict = None) -> Optional
                 {"tool": "get_revit_status", "args": {}}
             ]
         }
-    
+
     return None
+
+
+# =============================================================================
+# HELP / TOOL DISCOVERY TEMPLATE
+# =============================================================================
+
+def detect_help_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect help/capabilities queries"""
+
+    help_triggers = ["what can you do", "list tools", "available tools", "help",
+                     "capabilities", "what tools", "show tools", "list commands",
+                     "available commands", "what commands"]
+
+    if any(t in query_lower for t in help_triggers):
+        print(f"   🎯 Help Template: Tool Discovery")
+        return {
+            "name": "Tool Discovery",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "list_available_tools", "args": {}}
+            ]
+        }
+
+    return None
+
+
+# =============================================================================
+# ENHANCED WINDOW GEOMETRY TEMPLATE
+# =============================================================================
+
+def detect_window_geometry_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests for detailed window geometry - more comprehensive than basic discovery"""
+
+    # More specific triggers than basic window discovery
+    triggers = ["window geometry", "window details", "detailed windows",
+                "window sill", "window head", "window heights",
+                "window dimensions for", "measure windows"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Enhanced Window Geometry Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get all walls to identify host walls",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "list_window_ids",
+            "description": "Get all window IDs",
+            "args": {},
+            "extract": "window_ids"
+        },
+        {
+            "step": 3,
+            "tool": "list_elements",
+            "description": "Get detailed window data including geometry",
+            "args": {
+                "category_name": "Windows",
+                "include_geometry": True
+            },
+            "extract": "window_geometry"
+        },
+        {
+            "step": 4,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate building bounds for reference",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        }
+    ]
+
+    return {
+        "name": "Enhanced Window Geometry Discovery",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+# =============================================================================
+# ELEVATION DIMENSIONING TEMPLATE
+# =============================================================================
+
+def detect_elevation_dimension_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests for elevation/vertical dimensioning"""
+
+    triggers = ["dimension elevation", "vertical dimensions", "elevation dims",
+                "height dimensions", "dimension the elevation", "elevation dimension",
+                "dim elevation", "add elevation dims"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Try to extract which elevation from query
+    elevation = None
+    for direction in ["north", "south", "east", "west"]:
+        if direction in query_lower:
+            elevation = direction.title()
+            break
+
+    if not elevation:
+        # Return a "needs_input" response to ask user
+        print(f"   🎯 Elevation Dimension Template - needs user input")
+        return {
+            "name": "Elevation Dimensioning",
+            "needs_input": True,
+            "question": "Which elevation would you like to dimension?",
+            "options": ["North", "South", "East", "West", "All"],
+            "plan": []  # Plan will be built after user selection
+        }
+
+    print(f"   🎯 Elevation Dimension Template: {elevation}")
+    return build_elevation_dimension_plan(elevation)
+
+
+def build_elevation_dimension_plan(elevation: str) -> Dict:
+    """Build the execution plan for elevation dimensioning"""
+
+    # Determine view name pattern based on elevation
+    view_name_pattern = f"{elevation}" if elevation != "All" else ""
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_views",
+            "description": f"Find {elevation} elevation view(s)",
+            "args": {
+                "view_type": "Elevation"
+            },
+            "extract": "elevation_views"
+        },
+        {
+            "step": 2,
+            "tool": "list_levels",
+            "description": "Get all levels for floor-to-floor dimensions",
+            "args": {},
+            "extract": "levels_data"
+        },
+        {
+            "step": 3,
+            "tool": "list_elements",
+            "description": "Get windows for sill/head dimensions",
+            "args": {
+                "category_name": "Windows"
+            },
+            "extract": "window_elements"
+        },
+        {
+            "step": 4,
+            "tool": "list_elements",
+            "description": "Get doors for head dimensions",
+            "args": {
+                "category_name": "Doors"
+            },
+            "extract": "door_elements"
+        }
+    ]
+
+    # Add dimension creation steps
+    # Floor-to-floor dimensions using levels
+    plan.append({
+        "step": 5,
+        "tool": "create_dimensions_batch",
+        "description": "Create floor-to-floor vertical dimensions",
+        "args": {
+            "view_id": "${elevation_view_0_id}",
+            "element_ids": "${level_ids}",
+            "dimension_type": "vertical",
+            "offset": -3.0  # Offset left of building
+        }
+    })
+
+    return {
+        "name": f"Elevation Dimensioning - {elevation}",
+        "plan": plan,
+        "elevation": elevation
+    }
 
 def build_dimension_plan_for_house(width: float, depth: float, variables: Dict) -> List[Dict]:
     """
@@ -1426,9 +1626,13 @@ def get_template_names() -> List[str]:
         "House/Room (e.g., 'create a 40x40 house')",
         "Floor Plan Documentation (e.g., 'create floor plan for Ground Floor')",
         "Dimensions (e.g., 'dimension the walls')",
+        "Elevation Dimensions (e.g., 'dimension north elevation', 'vertical dimensions')",
         "Geometry Discovery (e.g., 'analyze existing geometry', 'find building footprint')",
+        "Window Geometry (e.g., 'window geometry', 'window sill heights', 'detailed windows')",
         "Window Discovery (e.g., 'find windows', 'window locations for dimensioning')",
         "Door Discovery (e.g., 'find doors', 'door locations')",
         "Partition Existing (e.g., 'subdivide existing shell 2 bed 1 bath')",
-        "Room Layout (e.g., '35x25 interior partitions 2 bed 1 bath')"
+        "Room Layout (e.g., '35x25 interior partitions 2 bed 1 bath')",
+        "Help/Tools (e.g., 'what can you do', 'list tools', 'help')",
+        "QBD - Question Based Design (e.g., 'help me design', 'start design', 'design wizard')"
     ]
