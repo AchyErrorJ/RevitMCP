@@ -818,9 +818,14 @@ def build_floor_plan_plan(width: int, depth: int, rooms: List[Dict], wall_height
 def detect_tagging_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """
     Detects requests like "Tag everything on Level 0" or "Annotate Ground Floor".
+    Now checks for existing tags to avoid duplicates.
     """
-    triggers = ["tag", "annotate", "label", "dimension"]
+    triggers = ["tag", "annotate", "label"]
     if not any(t in query_lower for t in triggers):
+        return None
+
+    # Don't trigger on "dimension" - that's a different template
+    if "dimension" in query_lower and "tag" not in query_lower:
         return None
 
     # 1. Extract Level Name (Defaults to 'Level 0' if not found)
@@ -828,63 +833,163 @@ def detect_tagging_template(query_lower: str, variables: Dict = None) -> Optiona
     # Simple regex to catch "Level 1", "Ground Floor", etc.
     match = re.search(r'(?:on|for)\s+(?:level\s+)?["\']?([^"\']+)', query_lower)
     if match:
-        level_name = match.group(1).strip().title() # Capitalize "level 0" -> "Level 0"
+        level_name = match.group(1).strip().title()
+
+    # 2. Check for specific element types to tag
+    tag_walls = "wall" in query_lower or "all" in query_lower or not any(x in query_lower for x in ["door", "window", "room"])
+    tag_doors = "door" in query_lower or "all" in query_lower
+    tag_windows = "window" in query_lower or "all" in query_lower
+    tag_rooms = "room" in query_lower or "all" in query_lower
+
+    # 3. Check for "force" or "retag" to skip existing check
+    force_retag = any(x in query_lower for x in ["force", "retag", "again", "redo"])
 
     print(f"   🎯 Template Detected: Auto-Tagging for {level_name}")
+    print(f"      Walls: {tag_walls}, Doors: {tag_doors}, Windows: {tag_windows}, Rooms: {tag_rooms}")
+    print(f"      Skip existing tags: {not force_retag}")
+
+    plan = [
+        # STEP 1: Find the Floor Plan View
+        {
+            "step": 1,
+            "tool": "list_views",
+            "description": f"Find floor plan view for {level_name}",
+            "args": {
+                "level_name": level_name,
+                "view_type": "FloorPlan"
+            },
+            "extract": "views"
+        },
+        # STEP 2: Get existing tags in this view (to avoid duplicates)
+        {
+            "step": 2,
+            "tool": "list_elements",
+            "description": "Get existing tags to check for duplicates",
+            "args": {
+                "category_name": "Tags",
+                "view_id": "${view_0_id}"
+            },
+            "extract": "existing_tags"
+        },
+    ]
+
+    step_num = 3
+
+    # STEP 3+: Get element IDs for each category
+    if tag_walls:
+        plan.append({
+            "step": step_num,
+            "tool": "list_wall_ids",
+            "description": "Get wall IDs to tag",
+            "args": {"level_name": level_name},
+            "extract": "wall_ids"
+        })
+        step_num += 1
+
+    if tag_doors:
+        plan.append({
+            "step": step_num,
+            "tool": "list_door_ids",
+            "description": "Get door IDs to tag",
+            "args": {"level_name": level_name},
+            "extract": "door_ids"
+        })
+        step_num += 1
+
+    if tag_windows:
+        plan.append({
+            "step": step_num,
+            "tool": "list_window_ids",
+            "description": "Get window IDs to tag",
+            "args": {"level_name": level_name},
+            "extract": "window_ids"
+        })
+        step_num += 1
+
+    if tag_rooms:
+        plan.append({
+            "step": step_num,
+            "tool": "list_elements",
+            "description": "Get room IDs to tag",
+            "args": {
+                "category_name": "Rooms",
+                "level_name": level_name
+            },
+            "extract": "room_ids"
+        })
+        step_num += 1
+
+    # STEP N: Execute batch tagging with skip_existing flag
+    if tag_walls:
+        plan.append({
+            "step": step_num,
+            "tool": "create_tags_batch",
+            "description": "Tag walls",
+            "args": {
+                "view_id": "${view_0_id}",
+                "element_ids": "${all_wall_ids}",
+                "tag_orientation": "Horizontal",
+                "skip_existing": not force_retag,
+                "existing_tags": "${existing_tags}"
+            }
+        })
+        step_num += 1
+
+    if tag_doors:
+        plan.append({
+            "step": step_num,
+            "tool": "create_tags_batch",
+            "description": "Tag doors",
+            "args": {
+                "view_id": "${view_0_id}",
+                "element_ids": "${all_door_ids}",
+                "tag_orientation": "Horizontal",
+                "skip_existing": not force_retag,
+                "existing_tags": "${existing_tags}"
+            }
+        })
+        step_num += 1
+
+    if tag_windows:
+        plan.append({
+            "step": step_num,
+            "tool": "create_tags_batch",
+            "description": "Tag windows",
+            "args": {
+                "view_id": "${view_0_id}",
+                "element_ids": "${all_window_ids}",
+                "tag_orientation": "Horizontal",
+                "skip_existing": not force_retag,
+                "existing_tags": "${existing_tags}"
+            }
+        })
+        step_num += 1
+
+    if tag_rooms:
+        plan.append({
+            "step": step_num,
+            "tool": "create_tags_batch",
+            "description": "Tag rooms",
+            "args": {
+                "view_id": "${view_0_id}",
+                "element_ids": "${all_room_ids}",
+                "tag_orientation": "Horizontal",
+                "tag_type": "Room Tag",
+                "skip_existing": not force_retag,
+                "existing_tags": "${existing_tags}"
+            }
+        })
+
+    elements_to_tag = []
+    if tag_walls: elements_to_tag.append("walls")
+    if tag_doors: elements_to_tag.append("doors")
+    if tag_windows: elements_to_tag.append("windows")
+    if tag_rooms: elements_to_tag.append("rooms")
 
     return {
-        "name": f"Auto-Tag All Elements on {level_name}",
-        "plan": [
-            # STEP 1: Find the Floor Plan View (We need this to place tags)
-            {
-                "tool": "list_views",
-                "args": {
-                    "level_name": level_name,
-                    "view_type": "FloorPlan"
-                }
-            },
-            # STEP 2: Find Elements to Tag (Walls, Doors, Windows, Rooms)
-            # The system will store these IDs in variables like ${all_wall_ids}
-            {
-                "tool": "list_wall_ids",
-                "args": {"level_name": level_name}
-            },
-            {
-                "tool": "list_door_ids",
-                "args": {"level_name": level_name}
-            },
-            {
-                "tool": "list_window_ids",
-                "args": {"level_name": level_name}
-            },
-            # STEP 3: Execute Batch Tagging
-            # We use the variable ${view_0_id} found in Step 1
-            # We use the ID lists found in Step 2
-            {
-                "tool": "create_tags_batch",
-                "args": {
-                    "view_id": "${view_0_id}", 
-                    "element_ids": "${all_wall_ids}",
-                    "tag_orientation": "Horizontal"
-                }
-            },
-            {
-                "tool": "create_tags_batch",
-                "args": {
-                    "view_id": "${view_0_id}",
-                    "element_ids": "${all_door_ids}",
-                    "tag_orientation": "Horizontal"
-                }
-            },
-            {
-                "tool": "create_tags_batch",
-                "args": {
-                    "view_id": "${view_0_id}",
-                    "element_ids": "${all_window_ids}",
-                    "tag_orientation": "Horizontal"
-                }
-            }
-        ]
+        "name": f"Auto-Tag {', '.join(elements_to_tag)} on {level_name}",
+        "plan": plan,
+        "skip_existing": not force_retag
     }
 
 # =============================================================================
