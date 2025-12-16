@@ -66,6 +66,14 @@ namespace RevitMCP
                         break;
 
                     // =========================================================
+                    // ELEMENT ID EXPORT (for per-element masking)
+                    // =========================================================
+                    case "/revit_mcp/export_element_ids":
+                        LogStreamer.Log("Exporting element ID pass...", "info");
+                        responseJson = Routes.ElementIdExportRoute.ExportElementIds(doc);
+                        break;
+
+                    // =========================================================
                     // SECTION BOX & SUN SETTINGS (for Renderer Sync)
                     // =========================================================
                     case "/revit_mcp/export_section_box":
