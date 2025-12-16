@@ -43,23 +43,122 @@ class MaterialCategory(Enum):
     AIR = "air"
 
 
-# Standard material thicknesses (in feet for Revit)
-INCH = 1/12  # 1 inch in feet
+# =============================================================================
+# UNIT SYSTEM CONFIGURATION
+# =============================================================================
 
+class UnitSystem:
+    """
+    Unit system configuration.
+    Primary: Metric (mm for thickness, m for length)
+    Secondary: Imperial (inches for thickness, feet for length)
+
+    Revit uses feet internally, so we convert on output.
+    Custom software will use metric natively.
+    """
+    METRIC = "metric"
+    IMPERIAL = "imperial"
+
+    # Current input mode (what users enter)
+    current = METRIC
+
+    # Conversion factors
+    MM_TO_FEET = 0.00328084      # 1mm = 0.00328084 feet
+    INCH_TO_FEET = 1/12          # 1 inch = 0.0833... feet
+    M_TO_FEET = 3.28084          # 1m = 3.28084 feet
+    MM_TO_INCH = 0.0393701       # 1mm = 0.0393701 inches
+    INCH_TO_MM = 25.4            # 1 inch = 25.4mm
+
+    @classmethod
+    def to_feet(cls, value: float, unit: str = None) -> float:
+        """Convert value to feet (Revit internal unit)"""
+        unit = unit or cls.current
+        if unit == cls.METRIC:
+            return value * cls.MM_TO_FEET  # Input in mm
+        else:
+            return value * cls.INCH_TO_FEET  # Input in inches
+
+    @classmethod
+    def to_display(cls, feet_value: float, unit: str = None) -> tuple:
+        """Convert feet to display value with unit label"""
+        unit = unit or cls.current
+        if unit == cls.METRIC:
+            mm = feet_value / cls.MM_TO_FEET
+            return (mm, "mm")
+        else:
+            inches = feet_value / cls.INCH_TO_FEET
+            return (inches, "in")
+
+    @classmethod
+    def format_thickness(cls, feet_value: float) -> str:
+        """Format thickness for display (shows both units)"""
+        mm = feet_value / cls.MM_TO_FEET
+        inches = feet_value / cls.INCH_TO_FEET
+        return f"{mm:.1f}mm ({inches:.3f}\")"
+
+    @classmethod
+    def set_metric(cls):
+        """Set input mode to metric (mm)"""
+        cls.current = cls.METRIC
+        print("   📐 Unit system: METRIC (mm input)")
+
+    @classmethod
+    def set_imperial(cls):
+        """Set input mode to imperial (inches)"""
+        cls.current = cls.IMPERIAL
+        print("   📐 Unit system: IMPERIAL (inch input)")
+
+
+# Shorthand converters
+def mm(value: float) -> float:
+    """Convert millimeters to feet (for Revit)"""
+    return value * UnitSystem.MM_TO_FEET
+
+def inch(value: float) -> float:
+    """Convert inches to feet (for Revit)"""
+    return value * UnitSystem.INCH_TO_FEET
+
+def m(value: float) -> float:
+    """Convert meters to feet (for Revit)"""
+    return value * UnitSystem.M_TO_FEET
+
+
+# Standard material thicknesses - METRIC PRIMARY (mm), imperial reference
+# Format: metric_mm (imperial_equivalent)
 STANDARD_THICKNESSES = {
-    "1/2_ply": 0.5 * INCH,
-    "5/8_ply": 0.625 * INCH,
-    "3/4_ply": 0.75 * INCH,
-    "1/2_gyp": 0.5 * INCH,
-    "5/8_gyp": 0.625 * INCH,
-    "2x4": 3.5 * INCH,
-    "2x6": 5.5 * INCH,
-    "2x8": 7.25 * INCH,
-    "2x10": 9.25 * INCH,
-    "2x12": 11.25 * INCH,
-    "membrane": 0.01 * INCH,
-    "vapor_barrier": 0.006 * INCH,
+    # Sheathing/boards
+    "12mm_ply": mm(12),          # ~1/2" plywood
+    "15mm_ply": mm(15),          # ~5/8" plywood
+    "18mm_ply": mm(18),          # ~3/4" plywood
+    "12mm_gyp": mm(12.5),        # ~1/2" gypsum
+    "15mm_gyp": mm(15.9),        # ~5/8" gypsum
+
+    # Framing - nominal sizes (actual dimensions)
+    "38x89": mm(89),             # 2x4 (actual 38x89mm / 1.5x3.5")
+    "38x140": mm(140),           # 2x6 (actual 38x140mm / 1.5x5.5")
+    "38x184": mm(184),           # 2x8 (actual 38x184mm / 1.5x7.25")
+    "38x235": mm(235),           # 2x10 (actual 38x235mm / 1.5x9.25")
+    "38x286": mm(286),           # 2x12 (actual 38x286mm / 1.5x11.25")
+
+    # Membranes
+    "membrane": mm(0.25),        # ~0.01" typical membrane
+    "vapor_barrier": mm(0.15),   # ~0.006" poly
+
+    # Legacy imperial references (for transition)
+    "1/2_ply": inch(0.5),
+    "5/8_ply": inch(0.625),
+    "3/4_ply": inch(0.75),
+    "1/2_gyp": inch(0.5),
+    "5/8_gyp": inch(0.625),
+    "2x4": inch(3.5),
+    "2x6": inch(5.5),
+    "2x8": inch(7.25),
+    "2x10": inch(9.25),
+    "2x12": inch(11.25),
 }
+
+# Shorthand for common thicknesses
+INCH = inch(1)  # Legacy support
 
 
 # =============================================================================
@@ -754,18 +853,35 @@ def add_assembly(
     is_load_bearing: bool = False,
     r_value: float = 0,
     fire_rating: str = "",
+    units: str = "metric",  # "metric" (mm) or "imperial" (inches)
 ) -> ConstructionAssembly:
     """
     Easy way to add a new assembly.
 
-    Example:
+    METRIC EXAMPLE (primary - thickness in mm):
         add_assembly(
             key="my_wall",
             name="My Custom Wall",
             assembly_type="wall",
+            units="metric",  # thickness in mm
+            layers=[
+                {"name": "Siding", "thickness": 12, "type": "cladding", "material": "wood"},
+                {"name": "Sheathing", "thickness": 12, "type": "sheathing", "material": "plywood"},
+                {"name": "Studs", "thickness": 89, "type": "structure", "material": "wood", "spacing": 400},
+                {"name": "Drywall", "thickness": 12.5, "type": "finish", "material": "gypsum"},
+            ],
+            is_exterior=True,
+            r_value=13
+        )
+
+    IMPERIAL EXAMPLE (legacy - thickness in inches):
+        add_assembly(
+            key="my_wall",
+            name="My Custom Wall",
+            assembly_type="wall",
+            units="imperial",  # thickness in inches
             layers=[
                 {"name": "Siding", "thickness": 0.5, "type": "cladding", "material": "wood"},
-                {"name": "Sheathing", "thickness": 0.5, "type": "sheathing", "material": "plywood"},
                 {"name": "Studs", "thickness": 3.5, "type": "structure", "material": "wood", "spacing": 16},
                 {"name": "Drywall", "thickness": 0.5, "type": "finish", "material": "gypsum"},
             ],
@@ -775,11 +891,11 @@ def add_assembly(
 
     Layer dict keys:
         - name: Layer name (required)
-        - thickness: Thickness in INCHES (required)
+        - thickness: Thickness in mm (metric) or inches (imperial) (required)
         - type: "structure", "sheathing", "insulation", "membrane", "cladding", "finish", "air_gap"
         - material: Material name
         - color: [R, G, B] tuple (optional)
-        - spacing: Stud/joist spacing in inches (optional, makes layer non-continuous)
+        - spacing: Stud/joist spacing in mm (metric) or inches (imperial) (optional)
         - structural: True/False (optional)
     """
 
@@ -833,6 +949,12 @@ def add_assembly(
         "substrate": (200, 180, 160),
     }
 
+    # Determine conversion function based on units
+    if units == "metric":
+        convert_thickness = mm  # mm to feet
+    else:
+        convert_thickness = inch  # inches to feet
+
     # Convert layer dicts to Layer objects
     layer_objects = []
     for l in layers:
@@ -851,14 +973,14 @@ def add_assembly(
 
         layer_objects.append(Layer(
             name=l["name"],
-            thickness=l["thickness"] * INCH,  # Convert inches to feet
+            thickness=convert_thickness(l["thickness"]),  # Convert to feet based on unit system
             layer_type=layer_type,
             material_category=material_cat,
             material_name=l.get("material", ""),
             color=color,
             is_structural=l.get("structural", layer_type == LayerType.STRUCTURE),
             is_continuous=is_continuous,
-            cavity_spacing=spacing * INCH if spacing else 0,
+            cavity_spacing=convert_thickness(spacing) if spacing else 0,
             cavity_fill=l.get("cavity_fill", ""),
             wraps_at_openings=l.get("wraps", False),
         ))
@@ -884,19 +1006,22 @@ def add_assembly_from_json(json_data: Dict) -> ConstructionAssembly:
     """
     Add assembly from a JSON dict.
 
-    JSON format:
+    JSON format (METRIC - thickness in mm, spacing in mm):
     {
         "key": "my_wall",
         "name": "My Wall Assembly",
         "type": "wall",
+        "units": "metric",
         "is_exterior": true,
         "r_value": 21,
         "layers": [
-            {"name": "Siding", "thickness": 0.375, "type": "cladding", "material": "fiber_cement"},
-            {"name": "Studs", "thickness": 5.5, "type": "structure", "material": "wood", "spacing": 16},
-            {"name": "Drywall", "thickness": 0.625, "type": "finish", "material": "gypsum"}
+            {"name": "Siding", "thickness": 9.5, "type": "cladding", "material": "fiber_cement"},
+            {"name": "Studs", "thickness": 140, "type": "structure", "material": "wood", "spacing": 400},
+            {"name": "Drywall", "thickness": 12.5, "type": "finish", "material": "gypsum"}
         ]
     }
+
+    For imperial (legacy), set "units": "imperial" and use inches.
     """
     return add_assembly(
         key=json_data["key"],
@@ -907,6 +1032,7 @@ def add_assembly_from_json(json_data: Dict) -> ConstructionAssembly:
         is_load_bearing=json_data.get("is_load_bearing", False),
         r_value=json_data.get("r_value", 0),
         fire_rating=json_data.get("fire_rating", ""),
+        units=json_data.get("units", "metric"),  # Default to metric
     )
 
 
