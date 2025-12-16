@@ -136,7 +136,7 @@ def load_config() -> Dict[str, Dict]:
             with open(CONFIG_FILE) as f:
                 return json.load(f)
         except Exception as e:
-            print(f"⚠️  Error loading config: {e}")
+            print(f"[!]  Error loading config: {e}")
     return get_default_config()
 
 
@@ -148,7 +148,7 @@ def save_config(config: Dict[str, Dict]) -> bool:
             json.dump(config, f, indent=2)
         return True
     except Exception as e:
-        print(f"❌ Error saving config: {e}")
+        print(f"[X] Error saving config: {e}")
         return False
 
 
@@ -163,7 +163,7 @@ def set_model(slot: str, api_url: str, model_id: str, enabled: bool = True) -> b
         enabled: Whether this model is active
     """
     if slot not in MODEL_SLOTS:
-        print(f"❌ Unknown slot: {slot}")
+        print(f"[X] Unknown slot: {slot}")
         print(f"   Available: {', '.join(MODEL_SLOTS.keys())}")
         return False
 
@@ -189,7 +189,7 @@ def set_model(slot: str, api_url: str, model_id: str, enabled: bool = True) -> b
     }
 
     if save_config(config):
-        print(f"✅ Set {slot} ({slot_info['name']})")
+        print(f"[OK] Set {slot} ({slot_info['name']})")
         print(f"   URL: {api_url}")
         print(f"   Model: {model_id}")
         return True
@@ -222,7 +222,7 @@ def set_all_same_server(api_url: str, vision_model: str, text_model: str) -> boo
         }
 
     if save_config(config):
-        print(f"✅ All models configured to use {api_url}")
+        print(f"[OK] All models configured to use {api_url}")
         print(f"   Vision model: {vision_model}")
         print(f"   Text model: {text_model}")
         return True
@@ -301,28 +301,28 @@ def auto_configure_from_lm_studio(port: int = 1234) -> Dict[str, Any]:
     Returns:
         Configuration result
     """
-    print(f"\n🔍 Discovering LM Studio on port {port}...")
+    print(f"\n[*] Discovering LM Studio on port {port}...")
 
     discovery = discover_lm_studio(port)
 
     if not discovery.get("success"):
-        print(f"❌ {discovery.get('error', 'Could not connect to LM Studio')}")
+        print(f"[X] {discovery.get('error', 'Could not connect to LM Studio')}")
         return discovery
 
     models = discovery.get("models", [])
 
     if not models:
-        print("⚠️  LM Studio is running but no models are loaded.")
-        print("   Load a model in LM Studio first, then run this again.")
+        print("[!] LM Studio is running but no models are loaded.")
+        print("    Load a model in LM Studio first, then run this again.")
         return {
             "success": False,
             "error": "No models loaded in LM Studio"
         }
 
-    print(f"\n📦 Found {len(models)} model(s) in LM Studio:")
+    print(f"\n[+] Found {len(models)} model(s) in LM Studio:")
     for i, m in enumerate(models):
-        vision_tag = " 👁️ [VISION]" if m.get("is_vision") else ""
-        print(f"   {i+1}. {m['id']}{vision_tag}")
+        vision_tag = " [VISION]" if m.get("is_vision") else ""
+        print(f"    {i+1}. {m['id']}{vision_tag}")
 
     # Try to find vision and text models
     vision_models = [m for m in models if m.get("is_vision")]
@@ -331,23 +331,23 @@ def auto_configure_from_lm_studio(port: int = 1234) -> Dict[str, Any]:
     # Auto-select
     if vision_models:
         vision_model_id = vision_models[0]["id"]
-        print(f"\n✅ Auto-selected vision model: {vision_model_id}")
+        print(f"\n[OK] Auto-selected vision model: {vision_model_id}")
     else:
         # Use first available for vision (user may have a vision model not detected)
         vision_model_id = models[0]["id"]
-        print(f"\n⚠️  No vision model detected, using: {vision_model_id}")
+        print(f"\n[!] No vision model detected, using: {vision_model_id}")
 
     if text_models:
         text_model_id = text_models[0]["id"]
-        print(f"✅ Auto-selected text model: {text_model_id}")
+        print(f"[OK] Auto-selected text model: {text_model_id}")
     elif len(models) > 1:
         # Use second model for text
         text_model_id = models[1]["id"]
-        print(f"✅ Using second model for text: {text_model_id}")
+        print(f"[OK] Using second model for text: {text_model_id}")
     else:
         # Same model for both
         text_model_id = vision_model_id
-        print(f"⚠️  Only one model loaded, using for both vision and text")
+        print(f"[!] Only one model loaded, using for both vision and text")
 
     # Configure
     url = f"http://localhost:{port}/v1"
@@ -373,7 +373,7 @@ def scan_lm_studio_ports() -> Dict[str, Any]:
     common_ports = [1234, 1235, 8080, 8000, 5000]
     found = []
 
-    print("\n🔍 Scanning for LM Studio instances...")
+    print("\n[*] Scanning for LM Studio instances...")
 
     for port in common_ports:
         result = discover_lm_studio(port)
@@ -383,9 +383,9 @@ def scan_lm_studio_ports() -> Dict[str, Any]:
                 "models": result.get("models", []),
                 "model_count": result.get("model_count", 0)
             })
-            print(f"   ✅ Port {port}: {result.get('model_count', 0)} model(s)")
+            print(f"   [OK] Port {port}: {result.get('model_count', 0)} model(s)")
         else:
-            print(f"   ⬚  Port {port}: not active")
+            print(f"   [ ]  Port {port}: not active")
 
     return {
         "success": True,
@@ -465,7 +465,7 @@ def test_all_models() -> Dict[str, Any]:
         "summary": {"online": 0, "offline": 0, "disabled": 0}
     }
 
-    print("\n🔍 Testing model endpoints...\n")
+    print("\n[*] Testing model endpoints...\n")
 
     for slot_name, slot_info in MODEL_SLOTS.items():
         result = test_model(slot_name)
@@ -475,13 +475,13 @@ def test_all_models() -> Dict[str, Any]:
 
         if result.get("status") == "online":
             results["summary"]["online"] += 1
-            print(f"  ✅ {slot_name}: {slot_info['name']} - ONLINE")
+            print(f"  [OK] {slot_name}: {slot_info['name']} - ONLINE")
         elif result.get("status") == "disabled":
             results["summary"]["disabled"] += 1
-            print(f"  ⏸️  {slot_name}: {slot_info['name']} - DISABLED")
+            print(f"  [-]  {slot_name}: {slot_info['name']} - DISABLED")
         else:
             results["summary"]["offline"] += 1
-            print(f"  ❌ {slot_name}: {slot_info['name']} - {result.get('error', 'OFFLINE')}")
+            print(f"  [X] {slot_name}: {slot_info['name']} - {result.get('error', 'OFFLINE')}")
 
     print(f"\n📊 Summary: {results['summary']['online']} online, "
           f"{results['summary']['offline']} offline, "
@@ -505,13 +505,13 @@ def show_config():
     print()
 
     # Vision models
-    print("🎯 VISION MODELS (for image analysis)")
+    print("[>] VISION MODELS (for image analysis)")
     print("-" * 40)
     for slot_name, slot_info in MODEL_SLOTS.items():
         if slot_info["role"] != "vision":
             continue
         model = config.get(slot_info["key"], {})
-        enabled = "✅" if model.get("enabled", True) else "⏸️"
+        enabled = "[OK]" if model.get("enabled", True) else "[-]"
         print(f"  {enabled} {slot_name}: {slot_info['name']}")
         print(f"      URL: {model.get('api_url', 'not set')}")
         print(f"      Model: {model.get('model_id', 'not set')}")
@@ -524,7 +524,7 @@ def show_config():
         if slot_info["role"] != "text":
             continue
         model = config.get(slot_info["key"], {})
-        enabled = "✅" if model.get("enabled", True) else "⏸️"
+        enabled = "[OK]" if model.get("enabled", True) else "[-]"
         print(f"  {enabled} {slot_name}: {slot_info['name']}")
         print(f"      URL: {model.get('api_url', 'not set')}")
         print(f"      Model: {model.get('model_id', 'not set')}")
@@ -593,7 +593,7 @@ How would you like to configure your models?
 
     if choice == "1":
         # Same server for all
-        print("\n📡 Single Server Configuration")
+        print("\n[>] Single Server Configuration")
         print("-" * 40)
 
         url = input("Server URL (e.g., http://localhost:1234): ").strip()
@@ -615,7 +615,7 @@ How would you like to configure your models?
 
     elif choice == "2":
         # Separate vision/text servers
-        print("\n📡 Separate Vision/Text Configuration")
+        print("\n[>] Separate Vision/Text Configuration")
         print("-" * 40)
 
         vision_url = input("Vision server URL (e.g., http://localhost:1234): ").strip()
@@ -642,11 +642,11 @@ How would you like to configure your models?
                 "enabled": True
             }
         save_config(config)
-        print("\n✅ Configuration saved!")
+        print("\n[OK] Configuration saved!")
 
     elif choice == "3":
         # Individual configuration
-        print("\n📡 Individual Model Configuration")
+        print("\n[>] Individual Model Configuration")
         print("-" * 40)
 
         for slot_name, slot_info in MODEL_SLOTS.items():
@@ -667,7 +667,7 @@ How would you like to configure your models?
         print("Cancelled.")
         return
 
-    print("\n🔍 Testing configuration...")
+    print("\n[*] Testing configuration...")
     test_all_models()
 
 
@@ -773,7 +773,7 @@ def main():
     elif command == "reset":
         config = get_default_config()
         save_config(config)
-        print("✅ Reset to default configuration")
+        print("[OK] Reset to default configuration")
         show_config()
 
     elif command == "set":
@@ -807,7 +807,7 @@ def main():
         key = MODEL_SLOTS[slot]["key"]
         config[key]["enabled"] = (command == "enable")
         save_config(config)
-        print(f"{'✅ Enabled' if command == 'enable' else '⏸️ Disabled'}: {slot}")
+        print(f"{'[OK] Enabled' if command == 'enable' else '[-] Disabled'}: {slot}")
 
     elif command == "lmstudio":
         # Auto-detect and configure from LM Studio
