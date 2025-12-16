@@ -53,8 +53,8 @@ namespace RevitMCP.Routes
                         var geo = element.get_Geometry(new Options { View = view });
                         if (geo == null) continue;
 
-                        // Generate unique color from ElementId
-                        var elementId = element.Id.IntegerValue;
+                        // Generate unique color from ElementId (Revit 2025+ uses .Value instead of .IntegerValue)
+                        var elementId = element.Id.Value;
                         var color = ElementIdToColor(elementId);
                         var colorName = $"elem_{elementId}";
 
@@ -105,14 +105,14 @@ namespace RevitMCP.Routes
             }
         }
 
-        private static (int R, int G, int B) ElementIdToColor(int elementId)
+        private static (int R, int G, int B) ElementIdToColor(long elementId)
         {
             // Use hash to generate unique RGB color
             // Avoid black (0,0,0) as it's used for background
-            var hash = elementId * 2654435761 % (256 * 256 * 256);
-            var r = Math.Max(1, (hash >> 16) & 0xFF);
-            var g = Math.Max(1, (hash >> 8) & 0xFF);
-            var b = Math.Max(1, hash & 0xFF);
+            var hash = (elementId * 2654435761L) % (256 * 256 * 256);
+            var r = (int)Math.Max(1, (hash >> 16) & 0xFF);
+            var g = (int)Math.Max(1, (hash >> 8) & 0xFF);
+            var b = (int)Math.Max(1, hash & 0xFF);
             return (r, g, b);
         }
 
@@ -162,7 +162,7 @@ namespace RevitMCP.Routes
 
         private class ElementColorInfo
         {
-            public int ElementId { get; set; }
+            public long ElementId { get; set; }
             public string Category { get; set; }
             public string Name { get; set; }
             public int[] Color { get; set; }
