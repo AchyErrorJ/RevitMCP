@@ -19,6 +19,27 @@ wp.init()
 from channel_extractor_warp import WarpChannelExtractor
 import trimesh
 
+# IFC support
+try:
+    from ifc_tools import (
+        load_ifc, get_element_summary, get_elements_by_type,
+        get_materials, get_elements_by_material, global_id_to_color
+    )
+    IFC_AVAILABLE = True
+    print("IFC support available")
+except ImportError:
+    IFC_AVAILABLE = False
+    print("IFC support not available (install ifcopenshell)")
+
+# IFC geometry renderer for element ID pass
+try:
+    from ifc_renderer import get_ifc_renderer, IFCElementRenderer
+    IFC_RENDERER_AVAILABLE = True
+    print("IFC renderer available")
+except ImportError as e:
+    IFC_RENDERER_AVAILABLE = False
+    print(f"IFC renderer not available: {e}")
+
 print("Modules loaded")
 
 app = Flask(__name__)
@@ -33,11 +54,11 @@ class State:
     extractor = None
     postprocessor = None
     out_dir = Path(tempfile.gettempdir()) / "render_server"
-    
+
     # AI (lazy loaded)
     enhancer = None
     upscaler = None
-    
+
     # Revit camera (direct)
     revit_camera = None
 
@@ -50,7 +71,264 @@ class State:
     live_sync_data = None  # Latest pushed data from Revit
     live_sync_timestamp = None
 
+    # Image history for undo/redo
+    history = []  # List of history entries: [{"timestamp": ..., "label": ..., "files": {...}}, ...]
+    history_position = -1  # Current position in history (-1 = latest/no history)
+    max_history = 20  # Maximum history entries to keep
+
+    # IFC data
+    ifc_path = None
+    ifc_data = None  # Loaded IFC file object
+    ifc_summary = None  # Element type summary
+    ifc_materials = None  # Material list
+    selected_elements = []  # Currently selected element GlobalIds
+    ifc_renderer = None  # IFC geometry renderer for element ID pass
+    element_id_image = None  # Rendered element ID pass
+    ifc_bounds = None  # IFC geometry bounds [min, max]
+    ifc_center = None  # IFC geometry center
+    ifc_size = None  # IFC geometry size (diagonal)
+
 state = State()
+
+
+# ============================================================
+# IMAGE HISTORY - Undo/Redo for enhancements
+# ============================================================
+def history_save(label: str = "Enhancement"):
+    """Save current image state to history before making changes."""
+    import shutil
+    from datetime import datetime
+
+    history_dir = state.out_dir / "history"
+    history_dir.mkdir(exist_ok=True)
+
+    # Generate timestamp-based folder name
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    entry_dir = history_dir / timestamp
+    entry_dir.mkdir(exist_ok=True)
+
+    # Files to save in history
+    files_to_save = ["enhanced.png", "enhanced_original.png", "postprocessed.png", "upscaled.png", "base.png"]
+    saved_files = {}
+
+    for filename in files_to_save:
+        src = state.out_dir / filename
+        if src.exists():
+            dst = entry_dir / filename
+            shutil.copy2(src, dst)
+            saved_files[filename] = str(dst)
+
+    if not saved_files:
+        # Nothing to save
+        return None
+
+    # If we're not at the end of history (user did undo then new action), truncate future
+    if state.history_position >= 0 and state.history_position < len(state.history) - 1:
+        # Remove future entries
+        for entry in state.history[state.history_position + 1:]:
+            entry_path = Path(entry.get("path", ""))
+            if entry_path.exists():
+                shutil.rmtree(entry_path, ignore_errors=True)
+        state.history = state.history[:state.history_position + 1]
+
+    # Add new entry
+    entry = {
+        "timestamp": timestamp,
+        "label": label,
+        "path": str(entry_dir),
+        "files": saved_files,
+        "datetime": datetime.now().isoformat()
+    }
+    state.history.append(entry)
+    state.history_position = len(state.history) - 1
+
+    # Trim old history if exceeds max
+    while len(state.history) > state.max_history:
+        old_entry = state.history.pop(0)
+        old_path = Path(old_entry.get("path", ""))
+        if old_path.exists():
+            shutil.rmtree(old_path, ignore_errors=True)
+        state.history_position -= 1
+
+    print(f"History saved: {label} ({len(saved_files)} files)")
+    return entry
+
+
+def history_undo():
+    """Restore previous state from history."""
+    import shutil
+
+    if state.history_position < 0 or len(state.history) == 0:
+        return None, "No history to undo"
+
+    # Save current state first if at the end (so we can redo back to it)
+    if state.history_position == len(state.history) - 1:
+        # Save current as "Current" before undoing
+        history_save("Current (before undo)")
+
+    # Move back in history
+    if state.history_position > 0:
+        state.history_position -= 1
+    else:
+        return None, "Already at oldest history"
+
+    entry = state.history[state.history_position]
+
+    # Restore files
+    for filename, src_path in entry.get("files", {}).items():
+        src = Path(src_path)
+        dst = state.out_dir / filename
+        if src.exists():
+            shutil.copy2(src, dst)
+
+    print(f"Undo to: {entry.get('label')} ({entry.get('timestamp')})")
+    return entry, None
+
+
+def history_redo():
+    """Restore next state from history (after undo)."""
+    import shutil
+
+    if state.history_position >= len(state.history) - 1:
+        return None, "Nothing to redo"
+
+    state.history_position += 1
+    entry = state.history[state.history_position]
+
+    # Restore files
+    for filename, src_path in entry.get("files", {}).items():
+        src = Path(src_path)
+        dst = state.out_dir / filename
+        if src.exists():
+            shutil.copy2(src, dst)
+
+    print(f"Redo to: {entry.get('label')} ({entry.get('timestamp')})")
+    return entry, None
+
+
+def history_list():
+    """Get list of history entries."""
+    return {
+        "entries": [
+            {
+                "index": i,
+                "label": e.get("label"),
+                "timestamp": e.get("timestamp"),
+                "datetime": e.get("datetime"),
+                "files": list(e.get("files", {}).keys()),
+                "is_current": i == state.history_position
+            }
+            for i, e in enumerate(state.history)
+        ],
+        "position": state.history_position,
+        "total": len(state.history),
+        "can_undo": state.history_position > 0,
+        "can_redo": state.history_position < len(state.history) - 1
+    }
+
+
+@app.route('/api/history/undo', methods=['POST'])
+def api_history_undo():
+    """Undo to previous image state."""
+    entry, error = history_undo()
+    if error:
+        return jsonify({"error": error}), 400
+
+    # Return the restored enhanced image
+    enhanced_path = state.out_dir / "enhanced.png"
+    if enhanced_path.exists():
+        with open(enhanced_path, 'rb') as f:
+            img_b64 = base64.b64encode(f.read()).decode()
+    else:
+        img_b64 = None
+
+    return jsonify({
+        "success": True,
+        "restored": entry.get("label"),
+        "timestamp": entry.get("timestamp"),
+        "image": img_b64,
+        "history": history_list()
+    })
+
+
+@app.route('/api/history/redo', methods=['POST'])
+def api_history_redo():
+    """Redo to next image state."""
+    entry, error = history_redo()
+    if error:
+        return jsonify({"error": error}), 400
+
+    # Return the restored enhanced image
+    enhanced_path = state.out_dir / "enhanced.png"
+    if enhanced_path.exists():
+        with open(enhanced_path, 'rb') as f:
+            img_b64 = base64.b64encode(f.read()).decode()
+    else:
+        img_b64 = None
+
+    return jsonify({
+        "success": True,
+        "restored": entry.get("label"),
+        "timestamp": entry.get("timestamp"),
+        "image": img_b64,
+        "history": history_list()
+    })
+
+
+@app.route('/api/history/list', methods=['GET'])
+def api_history_list():
+    """Get history list."""
+    return jsonify(history_list())
+
+
+@app.route('/api/history/jump/<int:index>', methods=['POST'])
+def api_history_jump(index):
+    """Jump to specific history entry."""
+    import shutil
+
+    if index < 0 or index >= len(state.history):
+        return jsonify({"error": f"Invalid history index {index}"}), 400
+
+    entry = state.history[index]
+    state.history_position = index
+
+    # Restore files
+    for filename, src_path in entry.get("files", {}).items():
+        src = Path(src_path)
+        dst = state.out_dir / filename
+        if src.exists():
+            shutil.copy2(src, dst)
+
+    # Return the restored enhanced image
+    enhanced_path = state.out_dir / "enhanced.png"
+    if enhanced_path.exists():
+        with open(enhanced_path, 'rb') as f:
+            img_b64 = base64.b64encode(f.read()).decode()
+    else:
+        img_b64 = None
+
+    return jsonify({
+        "success": True,
+        "restored": entry.get("label"),
+        "timestamp": entry.get("timestamp"),
+        "image": img_b64,
+        "history": history_list()
+    })
+
+
+@app.route('/api/history/clear', methods=['POST'])
+def api_history_clear():
+    """Clear all history."""
+    import shutil
+
+    history_dir = state.out_dir / "history"
+    if history_dir.exists():
+        shutil.rmtree(history_dir, ignore_errors=True)
+
+    state.history = []
+    state.history_position = -1
+
+    return jsonify({"success": True, "message": "History cleared"})
 
 
 # ============================================================
@@ -624,6 +902,17 @@ def get_enhancer():
 def index():
     return send_file('render_ui.html')
 
+@app.route('/api/debug/routes')
+def debug_routes():
+    routes = []
+    for rule in app.url_map.iter_rules():
+        routes.append({
+            'endpoint': rule.endpoint,
+            'methods': list(rule.methods),
+            'rule': rule.rule
+        })
+    return jsonify(sorted(routes, key=lambda x: x['rule']))
+
 @app.route('/api/extract_from_image', methods=['POST'])
 def api_extract_from_image():
     """
@@ -853,10 +1142,11 @@ def api_postprocess():
 @app.route('/api/upscale', methods=['POST'])
 def api_upscale():
     """
-    4x upscale the enhanced image.
+    4x upscale an image.
 
     Options:
         upscaler: "realesrgan" (fast), "ultra" (slow, max quality), "sd" (creative), "simple"
+        source: "auto" (default), "base", "enhanced", or "postprocessed" - which image to upscale
         prompt: Text prompt for SD/ultra modes
         num_passes: For ultra mode, 1-3 refinement passes (default 2)
         refinement_strength: For ultra mode, 0.15-0.35 (default 0.25)
@@ -867,15 +1157,28 @@ def api_upscale():
 
     data = request.json or {}
     upscaler_type = data.get('upscaler', 'realesrgan')
+    source = data.get('source', 'auto')
     prompt = data.get('prompt', 'highly detailed architectural visualization, photorealistic, sharp details, professional photography')
     return_path = data.get('return_path', False)
 
-    input_path = state.out_dir / "enhanced.png"
-    if not input_path.exists():
+    # Determine input image based on source preference
+    if source == 'base':
         input_path = state.out_dir / "base.png"
+    elif source == 'enhanced':
+        input_path = state.out_dir / "enhanced.png"
+    elif source == 'postprocessed':
+        input_path = state.out_dir / "postprocessed.png"
+    else:  # auto - try enhanced first, then postprocessed, then base
+        input_path = state.out_dir / "enhanced.png"
+        if not input_path.exists():
+            input_path = state.out_dir / "postprocessed.png"
+        if not input_path.exists():
+            input_path = state.out_dir / "base.png"
 
     if not input_path.exists():
-        return jsonify({"error": "No image to upscale. Enhance first."}), 400
+        return jsonify({"error": "No image to upscale. Upload a base image first."}), 400
+
+    print(f"Upscaling from: {input_path.name}")
 
     t0 = time.time()
     print(f"\n=== Upscaling with {upscaler_type} ===")
@@ -1049,9 +1352,12 @@ def api_enhance():
     
     if not base_path.exists():
         return jsonify({"error": "No base image. Extract channels or upload first."}), 400
-    
+
+    # Save to history before enhancement
+    history_save("Before AI Enhance")
+
     t0 = time.time()
-    
+
     try:
         enhancer = get_enhancer()
         
@@ -1137,6 +1443,9 @@ def api_enhance_selective():
     depth_path = state.out_dir / "depth.png"
     if not depth_path.exists():
         return jsonify({"error": "No depth channel. Extract channels first."}), 400
+
+    # Save to history before enhancement
+    history_save("Before Selective Enhance")
 
     t0 = time.time()
 
@@ -1238,6 +1547,9 @@ def api_inpaint_environment():
     if not depth_path.exists():
         return jsonify({"error": "No depth channel. Extract channels first (use 'Extract from Image' button)."}), 400
 
+    # Save to history before inpainting
+    history_save("Before Environment Inpaint")
+
     t0 = time.time()
 
     try:
@@ -1259,8 +1571,8 @@ def api_inpaint_environment():
         # Get inpainter
         inpainter = get_inpainter(model_type)
 
-        # Generate environment
-        result = inpainter.generate_environment(
+        # Generate environment (returns tuple: result_image, mask_image)
+        result_img, mask_img = inpainter.inpaint_environment(
             image=base_img,
             depth=depth_img,
             prompt=prompt,
@@ -1275,15 +1587,15 @@ def api_inpaint_environment():
 
         # Save results
         output_path = state.out_dir / "enhanced.png"
-        result['result'].save(output_path)
+        result_img.save(output_path)
 
         # Save mask for debugging
         mask_path = state.out_dir / "inpaint_mask.png"
-        result['building_mask'].save(mask_path)
+        mask_img.save(mask_path)
 
         # Save original for post-processing
         original_path = state.out_dir / "enhanced_original.png"
-        result['result'].save(original_path)
+        result_img.save(original_path)
 
         elapsed = time.time() - t0
         print(f"Environment generation complete in {elapsed:.1f}s")
@@ -1309,6 +1621,1215 @@ def get_channel(name):
     p = state.out_dir / f"{name}.png"
     if p.exists():
         return send_file(p, mimetype='image/png')
+    return "Not found", 404
+
+
+# ============================================================
+# IFC SUPPORT - Element-level selection for AI enhancement
+# ============================================================
+
+@app.route('/api/ifc/load', methods=['POST'])
+def api_ifc_load():
+    """
+    Load an IFC file for element selection.
+
+    POST body:
+        path: Path to IFC file
+    Or upload via multipart form
+    """
+    if not IFC_AVAILABLE:
+        return jsonify({"error": "IFC support not available. Install ifcopenshell."}), 400
+
+    try:
+        # Handle file upload or path
+        if request.files and 'file' in request.files:
+            file = request.files['file']
+            ifc_path = state.out_dir / file.filename
+            file.save(ifc_path)
+            ifc_path = str(ifc_path)
+        else:
+            data = request.json or {}
+            ifc_path = data.get('path')
+
+        if not ifc_path or not Path(ifc_path).exists():
+            return jsonify({"error": f"IFC file not found: {ifc_path}"}), 400
+
+        print(f"Loading IFC: {ifc_path}")
+        t0 = time.time()
+
+        # Load IFC
+        state.ifc_path = ifc_path
+        state.ifc_data = load_ifc(ifc_path)
+        state.ifc_summary = get_element_summary(ifc_path)
+        state.ifc_materials = get_materials(ifc_path)
+        state.selected_elements = []
+        state.element_id_image = None
+
+        # Initialize element renderer if available
+        renderer_status = "not available"
+        geometry_status = "not extracted"
+        if IFC_RENDERER_AVAILABLE:
+            try:
+                state.ifc_renderer = get_ifc_renderer(ifc_path)
+                renderer_status = f"{len(state.ifc_renderer.elements)} elements"
+                print(f"IFC renderer initialized with {len(state.ifc_renderer.elements)} elements")
+
+                # Extract geometry to get bounds (needed for camera sync)
+                print("Extracting IFC geometry for bounds...")
+                mesh = state.ifc_renderer.extract_geometry()
+                if mesh is not None:
+                    state.ifc_bounds = mesh.bounds  # [[minx,miny,minz], [maxx,maxy,maxz]]
+                    state.ifc_center = mesh.centroid
+                    state.ifc_size = float(np.linalg.norm(mesh.bounds[1] - mesh.bounds[0]))
+                    geometry_status = f"bounds extracted, size={state.ifc_size:.0f}mm"
+                    print(f"IFC bounds: {state.ifc_bounds}")
+                    print(f"IFC center: {state.ifc_center}, size: {state.ifc_size:.0f}mm")
+
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                print(f"IFC renderer init failed: {e}")
+                renderer_status = f"error: {e}"
+
+        elapsed = time.time() - t0
+        print(f"IFC loaded in {elapsed:.2f}s")
+
+        return jsonify({
+            "status": "ok",
+            "path": ifc_path,
+            "time": elapsed,
+            "summary": state.ifc_summary,
+            "materials": {k: len(v) for k, v in state.ifc_materials.items()},
+            "renderer": renderer_status,
+            "geometry": geometry_status,
+            "bounds": state.ifc_bounds.tolist() if state.ifc_bounds is not None else None,
+            "size_mm": state.ifc_size
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/ifc/summary', methods=['GET'])
+def api_ifc_summary():
+    """Get summary of loaded IFC file."""
+    if not state.ifc_path:
+        return jsonify({"error": "No IFC file loaded"}), 400
+
+    return jsonify({
+        "path": state.ifc_path,
+        "elements": state.ifc_summary,
+        "materials": {k: len(v) for k, v in state.ifc_materials.items()} if state.ifc_materials else {},
+        "selected_count": len(state.selected_elements)
+    })
+
+
+@app.route('/api/ifc/elements/<element_type>', methods=['GET'])
+def api_ifc_elements(element_type):
+    """Get all elements of a specific type."""
+    if not state.ifc_path:
+        return jsonify({"error": "No IFC file loaded"}), 400
+
+    try:
+        elements = get_elements_by_type(state.ifc_path, element_type)
+        return jsonify({
+            "type": element_type,
+            "count": len(elements),
+            "elements": elements
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/ifc/materials', methods=['GET'])
+def api_ifc_materials():
+    """Get all materials in the IFC file."""
+    if not state.ifc_path:
+        return jsonify({"error": "No IFC file loaded"}), 400
+
+    return jsonify({
+        "materials": state.ifc_materials
+    })
+
+
+@app.route('/api/ifc/select', methods=['POST'])
+def api_ifc_select():
+    """
+    Select elements for AI enhancement.
+
+    POST body:
+        element_type: IFC class to select (e.g., "IfcWall")
+        material: Material name to select (alternative to element_type)
+        global_ids: List of specific GlobalIds to select
+        action: "set" (replace), "add", or "remove"
+    """
+    if not state.ifc_path:
+        return jsonify({"error": "No IFC file loaded"}), 400
+
+    data = request.json or {}
+    action = data.get('action', 'set')
+
+    new_selection = []
+
+    # Select by element type
+    if 'element_type' in data:
+        elements = get_elements_by_type(state.ifc_path, data['element_type'])
+        new_selection = [e['global_id'] for e in elements]
+
+    # Select by material
+    elif 'material' in data:
+        elements = get_elements_by_material(state.ifc_path, data['material'])
+        new_selection = [e['global_id'] for e in elements]
+
+    # Select specific GlobalIds
+    elif 'global_ids' in data:
+        new_selection = data['global_ids']
+
+    # Apply action
+    if action == 'set':
+        state.selected_elements = new_selection
+    elif action == 'add':
+        state.selected_elements = list(set(state.selected_elements + new_selection))
+    elif action == 'remove':
+        state.selected_elements = [e for e in state.selected_elements if e not in new_selection]
+    elif action == 'clear':
+        state.selected_elements = []
+
+    return jsonify({
+        "status": "ok",
+        "selected_count": len(state.selected_elements),
+        "action": action
+    })
+
+
+@app.route('/api/ifc/selection', methods=['GET'])
+def api_ifc_selection():
+    """Get current selection."""
+    return jsonify({
+        "selected": state.selected_elements,
+        "count": len(state.selected_elements)
+    })
+
+
+@app.route('/api/ifc/capture_from_revit', methods=['POST'])
+def api_ifc_capture_from_revit():
+    """
+    Capture the current view directly from Revit as the base image.
+    This bypasses camera sync issues by using Revit's own renderer.
+    """
+    import requests as req
+
+    data = request.json or {}
+    width = data.get('width', 960)
+    height = data.get('height', 540)
+
+    t0 = time.time()
+
+    try:
+        # Call Revit to export the current view
+        print(f"Requesting render from Revit at {width}x{height}...")
+        resp = req.post(
+            "http://localhost:48884/revit_mcp/export_view/",
+            json={"width": width, "height": height, "format": "png"},
+            timeout=30
+        )
+        result = resp.json()
+
+        if result.get("error"):
+            return jsonify({"error": f"Revit error: {result['error']}"}), 400
+
+        # Get the exported image path or base64
+        if result.get("image_base64"):
+            # Decode and save
+            img_data = base64.b64decode(result["image_base64"])
+            base_path = state.out_dir / "base.png"
+            with open(base_path, 'wb') as f:
+                f.write(img_data)
+            print(f"Saved Revit render to {base_path}")
+
+        elif result.get("path"):
+            # Copy from path
+            import shutil
+            src_path = Path(result["path"])
+            if src_path.exists():
+                base_path = state.out_dir / "base.png"
+                shutil.copy(src_path, base_path)
+                print(f"Copied Revit render from {src_path}")
+            else:
+                return jsonify({"error": f"Revit export path not found: {src_path}"}), 400
+        else:
+            return jsonify({"error": "Revit didn't return image data"}), 400
+
+        elapsed = time.time() - t0
+
+        # Return base64
+        base_path = state.out_dir / "base.png"
+        with open(base_path, 'rb') as f:
+            base_b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "resolution": [width, height],
+            "source": "Revit",
+            "image": base_b64
+        })
+
+    except req.exceptions.ConnectionError:
+        return jsonify({"error": "Cannot connect to Revit. Ensure RevitMCP is running."}), 400
+    except req.exceptions.Timeout:
+        return jsonify({"error": "Revit render timed out"}), 400
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/ifc/transfer_to_channels', methods=['POST'])
+def api_ifc_transfer_to_channels():
+    """
+    Transfer IFC mesh to the Channels system.
+
+    This allows using all Channels tab features (camera warp, section box, etc.)
+    with the IFC geometry.
+    """
+    if state.ifc_renderer is None:
+        return jsonify({"error": "No IFC loaded. Load IFC file first."}), 400
+
+    if state.ifc_renderer.combined_mesh is None:
+        return jsonify({"error": "IFC geometry not extracted. Render channels first."}), 400
+
+    try:
+        # Transfer IFC mesh to state.mesh (used by Channels tab)
+        state.mesh = state.ifc_renderer.combined_mesh
+
+        # Calculate mesh properties
+        state.mesh_center = state.mesh.centroid
+        state.mesh_size = float(np.linalg.norm(state.mesh.bounds[1] - state.mesh.bounds[0]))
+
+        # Set default camera if not set
+        if state.revit_camera is None:
+            # Create a default camera looking at the mesh
+            center = state.mesh_center
+            size = state.mesh_size
+            eye = center + np.array([size, size, size * 0.5])
+            forward = center - eye
+            forward = forward / np.linalg.norm(forward)
+
+            state.revit_camera = {
+                "Eye": eye.tolist(),
+                "Forward": forward.tolist(),
+                "Up": [0, 0, 1],
+                "IsPerspective": True,
+                "FieldOfView": 0.785,
+                "NearClip": 0.1,
+                "FarClip": size * 10
+            }
+
+        print(f"IFC mesh transferred to Channels: {len(state.mesh.vertices)} verts, {len(state.mesh.faces)} faces")
+        print(f"Mesh center: {state.mesh_center}, size: {state.mesh_size:.2f}")
+
+        return jsonify({
+            "status": "ok",
+            "vertices": len(state.mesh.vertices),
+            "faces": len(state.mesh.faces),
+            "center": state.mesh_center.tolist(),
+            "size": state.mesh_size,
+            "message": "IFC mesh ready in Channels tab"
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/ifc/debug', methods=['GET'])
+def api_ifc_debug():
+    """Debug endpoint to see camera vs geometry positions."""
+    if state.ifc_renderer is None:
+        return jsonify({"error": "No IFC loaded"}), 400
+
+    camera = state.revit_camera
+    bounds = state.ifc_bounds
+    center = state.ifc_center
+
+    result = {
+        "camera": camera,
+        "ifc_bounds": bounds.tolist() if bounds is not None else None,
+        "ifc_center": center.tolist() if center is not None else None,
+        "ifc_size": state.ifc_size,
+    }
+
+    if camera and center is not None:
+        eye = np.array(camera["Eye"])
+        dist_to_center = float(np.linalg.norm(eye - center))
+        result["distance_to_center"] = dist_to_center
+        result["distance_ratio"] = dist_to_center / state.ifc_size if state.ifc_size else None
+
+        # Check if camera is inside bounds
+        if bounds is not None:
+            inside = all(bounds[0][i] <= eye[i] <= bounds[1][i] for i in range(3))
+            result["camera_inside_bounds"] = inside
+
+    return jsonify(result)
+
+
+@app.route('/api/ifc/render_channels', methods=['POST'])
+def api_ifc_render_channels():
+    """
+    Render all channels from IFC geometry: base, depth, normals, edges.
+
+    POST body:
+        resolution: [width, height] (default: [960, 540])
+        distance_scale: float (default: 1.0) - adjust camera distance (0.5 = closer, 2.0 = farther)
+    """
+    import requests as req
+
+    if not state.ifc_path:
+        return jsonify({"error": "No IFC file loaded"}), 400
+
+    if state.ifc_renderer is None:
+        return jsonify({"error": "IFC renderer not initialized. Reload IFC file."}), 400
+
+    data = request.json or {}
+    resolution = tuple(data.get('resolution', [960, 540]))
+    distance_scale = float(data.get('distance_scale', 1.0))
+
+    # Auto-sync camera from Revit
+    print("Syncing camera from Revit...")
+    try:
+        resp = req.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        cam_result = resp.json()
+        cam_data = cam_result.get("camera") or cam_result
+
+        if cam_data and "Eye" in cam_data:
+            eye = np.array(cam_data["Eye"])
+            forward = np.array(cam_data["Forward"])
+            forward = forward / np.linalg.norm(forward)
+            up = np.array(cam_data.get("Up", [0, 0, 1]))
+            up = up / np.linalg.norm(up)
+
+            state.revit_camera = {
+                "Eye": eye.tolist(),
+                "Forward": forward.tolist(),
+                "Up": up.tolist(),
+                "IsPerspective": cam_data.get("IsPerspective", True),
+                "FieldOfView": cam_data.get("FieldOfView", 0.785),
+                "NearClip": 0.1,
+                "FarClip": state.ifc_size * 10 if state.ifc_size else 1000
+            }
+            print(f"Camera synced: eye={eye}")
+    except Exception as e:
+        print(f"Camera sync failed: {e}")
+
+    if not state.revit_camera:
+        return jsonify({"error": "No camera. Ensure Revit is running."}), 400
+
+    t0 = time.time()
+
+    try:
+        print(f"Rendering IFC channels at {resolution} with distance_scale={distance_scale}...")
+        channels = state.ifc_renderer.render_channels(state.revit_camera, resolution, distance_scale)
+
+        # Save all channels
+        saved = []
+        for name, img in channels.items():
+            path = state.out_dir / f"{name}.png"
+            img.save(path)
+            saved.append(name)
+            print(f"  Saved {name}.png")
+
+        elapsed = time.time() - t0
+        print(f"Channel render complete in {elapsed:.2f}s")
+
+        # Return base64 of base image
+        base_path = state.out_dir / "base.png"
+        with open(base_path, 'rb') as f:
+            base_b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "channels": saved,
+            "distance_scale": distance_scale,
+            "image": base_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/ifc/render_base', methods=['POST'])
+def api_ifc_render_base():
+    """
+    Render a shaded base image from IFC geometry for AI enhancement.
+    For full channel extraction, use /api/ifc/render_channels instead.
+    """
+    import requests as req
+
+    if not state.ifc_path:
+        return jsonify({"error": "No IFC file loaded"}), 400
+
+    if state.ifc_renderer is None:
+        return jsonify({"error": "IFC renderer not initialized. Reload IFC file."}), 400
+
+    data = request.json or {}
+    resolution = tuple(data.get('resolution', [960, 540]))
+    distance_scale = float(data.get('distance_scale', 1.0))
+
+    # Auto-sync camera from Revit
+    print("Auto-syncing camera from Revit...")
+    try:
+        resp = req.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        cam_result = resp.json()
+        cam_data = cam_result.get("camera") or cam_result
+
+        if cam_data and "Eye" in cam_data:
+            eye = np.array(cam_data["Eye"])
+            forward = np.array(cam_data["Forward"])
+            forward = forward / np.linalg.norm(forward)
+            up = np.array(cam_data.get("Up", [0, 0, 1]))
+            up = up / np.linalg.norm(up)
+
+            state.revit_camera = {
+                "Eye": eye.tolist(),
+                "Forward": forward.tolist(),
+                "Up": up.tolist(),
+                "IsPerspective": cam_data.get("IsPerspective", True),
+                "FieldOfView": cam_data.get("FieldOfView", 0.785),
+                "NearClip": 0.1,
+                "FarClip": state.ifc_size * 10 if state.ifc_size else 1000
+            }
+            print(f"Camera synced: eye={eye}")
+    except Exception as e:
+        print(f"Camera sync failed: {e}")
+
+    if not state.revit_camera:
+        return jsonify({"error": "No camera. Ensure Revit is running."}), 400
+
+    t0 = time.time()
+
+    try:
+        print(f"Rendering IFC channels at {resolution}...")
+        channels = state.ifc_renderer.render_channels(state.revit_camera, resolution, distance_scale)
+
+        # Save all channels
+        for name, img in channels.items():
+            path = state.out_dir / f"{name}.png"
+            img.save(path)
+
+        elapsed = time.time() - t0
+        print(f"Render complete in {elapsed:.2f}s")
+
+        # Return base64
+        base_path = state.out_dir / "base.png"
+        with open(base_path, 'rb') as f:
+            base_b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "channels": list(channels.keys()),
+            "image": base_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+print(">>> REGISTERING /api/ifc/render_ids route")
+@app.route('/api/ifc/render_ids', methods=['POST'])
+def api_ifc_render_ids():
+    """
+    Render element ID pass - each IFC element gets a unique color.
+
+    POST body:
+        resolution: [width, height] (default: [960, 540])
+        distance_scale: float (default: 1.0) - zoom adjustment
+    """
+    import requests as req
+
+    if not state.ifc_path:
+        return jsonify({"error": "No IFC file loaded"}), 400
+
+    if not IFC_RENDERER_AVAILABLE:
+        return jsonify({"error": "IFC renderer not available. Install pyrender."}), 400
+
+    if state.ifc_renderer is None:
+        return jsonify({"error": "IFC renderer not initialized. Reload IFC file."}), 400
+
+    data = request.json or {}
+    resolution = tuple(data.get('resolution', [960, 540]))
+    distance_scale = float(data.get('distance_scale', 1.0))
+
+    # Auto-sync camera from Revit
+    try:
+        resp = req.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        cam_result = resp.json()
+        cam_data = cam_result.get("camera") or cam_result
+
+        if cam_data and "Eye" in cam_data:
+            eye = np.array(cam_data["Eye"])
+            forward = np.array(cam_data["Forward"])
+            forward = forward / np.linalg.norm(forward)
+            up = np.array(cam_data.get("Up", [0, 0, 1]))
+            up = up / np.linalg.norm(up)
+
+            # Apply distance scale
+            if distance_scale != 1.0 and state.ifc_center is not None:
+                center = state.ifc_center
+                direction = eye - center
+                eye = center + direction * distance_scale
+
+            state.revit_camera = {
+                "Eye": eye.tolist(),
+                "Forward": forward.tolist(),
+                "Up": up.tolist(),
+                "IsPerspective": cam_data.get("IsPerspective", True),
+                "FieldOfView": cam_data.get("FieldOfView", 0.785),
+                "NearClip": 0.1,
+                "FarClip": state.ifc_size * 10 if state.ifc_size else 1000
+            }
+    except Exception as e:
+        print(f"Camera sync failed: {e}")
+
+    camera = state.revit_camera
+    if not camera:
+        return jsonify({"error": "No camera. Ensure Revit is running."}), 400
+
+    t0 = time.time()
+
+    try:
+        # Extract geometry if not done
+        if state.ifc_renderer.combined_mesh is None:
+            print("Extracting IFC geometry...")
+            state.ifc_renderer.extract_geometry()
+
+        # Render element IDs with distance scale
+        print(f"Rendering element IDs at {resolution} with distance_scale={distance_scale}...")
+        state.element_id_image = state.ifc_renderer.render_element_ids(camera, resolution, distance_scale)
+
+        # Save for reference
+        id_path = state.out_dir / "element_ids.png"
+        state.element_id_image.save(id_path)
+
+        elapsed = time.time() - t0
+        print(f"Element ID pass rendered in {elapsed:.2f}s")
+
+        # Return as base64
+        with open(id_path, 'rb') as f:
+            id_b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "resolution": list(resolution),
+            "elements": len(state.ifc_renderer.elements),
+            "url": "/channel/element_ids",
+            "image": id_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/ifc/mask', methods=['POST'])
+def api_ifc_mask():
+    """
+    Generate a mask image from selected IFC elements.
+
+    This creates a black/white mask where selected elements are white
+    and everything else is black. Can be used for selective AI enhancement.
+
+    POST body:
+        invert: If true, selected elements are black (protected)
+        feather: Blur radius for soft edges (default 0)
+        use_element_ids: If true, use proper element ID pass (requires render_ids first)
+                        If false, falls back to depth threshold
+
+    For true per-element masking, call /api/ifc/render_ids first,
+    then this endpoint with use_element_ids=true.
+    """
+    if not state.ifc_path:
+        return jsonify({"error": "No IFC file loaded"}), 400
+
+    if not state.selected_elements:
+        return jsonify({"error": "No elements selected"}), 400
+
+    data = request.json or {}
+    invert = data.get('invert', False)
+    feather = int(data.get('feather', 5))
+    use_element_ids = data.get('use_element_ids', True)
+
+    t0 = time.time()
+
+    try:
+        from PIL import ImageFilter
+
+        mask_img = None
+
+        # Method 1: Use element ID pass (accurate per-element)
+        if use_element_ids and state.element_id_image is not None and state.ifc_renderer is not None:
+            print(f"Creating mask from element ID pass for {len(state.selected_elements)} elements...")
+
+            mask_img = state.ifc_renderer.create_mask_from_selection(
+                state.element_id_image,
+                state.selected_elements,
+                invert=invert,
+                feather=feather
+            )
+            method = "element_ids"
+
+        # Method 2: Fallback to depth threshold (approximate)
+        else:
+            print("Falling back to depth-based mask (render element IDs for accuracy)")
+            depth_path = state.out_dir / "depth.png"
+            if not depth_path.exists():
+                return jsonify({"error": "No depth channel. Extract channels or render element IDs first."}), 400
+
+            depth_img = Image.open(depth_path).convert('L')
+            depth_np = np.array(depth_img).astype(np.float32) / 255.0
+
+            threshold = float(data.get('threshold', 0.3))
+
+            if invert:
+                mask_np = (depth_np < threshold).astype(np.uint8) * 255
+            else:
+                mask_np = (depth_np > threshold).astype(np.uint8) * 255
+
+            mask_img = Image.fromarray(mask_np, mode='L')
+
+            if feather > 0:
+                mask_img = mask_img.filter(ImageFilter.GaussianBlur(radius=feather))
+
+            method = "depth_threshold"
+
+        # Save mask
+        mask_path = state.out_dir / "element_mask.png"
+        mask_img.save(mask_path)
+
+        elapsed = time.time() - t0
+
+        # Return as base64
+        with open(mask_path, 'rb') as f:
+            mask_b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "method": method,
+            "selected_count": len(state.selected_elements),
+            "mask_url": "/channel/element_mask",
+            "image": mask_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/ifc/sync_camera', methods=['POST'])
+def api_ifc_sync_camera():
+    """
+    Sync camera from Revit for IFC-only workflow.
+
+    This allows camera sync without loading an OBJ mesh.
+    Uses IFC geometry bounds for camera calculations.
+
+    POST body:
+        (optional) - camera will be fetched from Revit automatically
+    """
+    import requests
+
+    if state.ifc_size is None:
+        return jsonify({"error": "No IFC geometry loaded. Load IFC file first."}), 400
+
+    t0 = time.time()
+    result = {"camera": None, "message": ""}
+
+    # Try to get camera from Revit
+    cam_data = None
+    try:
+        resp = requests.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        cam_result = resp.json()
+        if cam_result.get("camera"):
+            cam_data = cam_result["camera"]
+            result["camera"] = "synced from Revit"
+            print(f"Camera synced from Revit: {cam_result.get('viewName', 'unknown')}")
+        elif cam_result.get("status") == "ok":
+            # Old format - look for direct camera data
+            if "Eye" in cam_result:
+                cam_data = cam_result
+                result["camera"] = "synced from Revit (legacy format)"
+    except Exception as e:
+        result["camera"] = f"Revit not available: {e}"
+        print(f"Revit camera sync failed: {e}")
+
+    # Fallback: try to read camera.json
+    if cam_data is None:
+        json_paths = [
+            Path(r"C:\Users\jerro\Desktop\channel_test\camera.json"),
+        ]
+        if state.ifc_path:
+            json_paths.insert(0, Path(state.ifc_path).parent / "camera.json")
+
+        for json_path in json_paths:
+            if json_path.exists():
+                try:
+                    with open(json_path) as f:
+                        cam_data = json.load(f)
+                    result["camera"] = f"loaded from {json_path}"
+                    print(f"Camera loaded from {json_path}")
+                    break
+                except Exception as e:
+                    print(f"Failed to load {json_path}: {e}")
+
+    if cam_data is None:
+        return jsonify({"error": "No camera data available. Ensure Revit is running or camera.json exists."}), 400
+
+    # IFC exported from Revit is in FEET, same as camera - no conversion needed
+    eye = np.array(cam_data["Eye"])
+    forward = np.array(cam_data["Forward"])
+    forward = forward / np.linalg.norm(forward)
+    up = np.array(cam_data.get("Up", [0, 0, 1]))
+    up = up / np.linalg.norm(up)
+
+    # Store camera using IFC size for far clip
+    state.revit_camera = {
+        "Eye": eye.tolist(),
+        "Forward": forward.tolist(),
+        "Up": up.tolist(),
+        "IsPerspective": cam_data.get("IsPerspective", True),
+        "FieldOfView": cam_data.get("FieldOfView", 0.785),
+        "NearClip": 0.1,
+        "FarClip": state.ifc_size * 10
+    }
+
+    elapsed = time.time() - t0
+
+    # Compute UI-friendly values
+    az = float(np.degrees(np.arctan2(-forward[0], forward[1])) % 360)
+    el = float(np.degrees(np.arcsin(np.clip(-forward[2], -1, 1))))
+
+    if state.ifc_center is not None:
+        dist_to_center = np.linalg.norm(eye - state.ifc_center)
+        distance = dist_to_center / state.ifc_size
+    else:
+        distance = 1.5
+
+    print(f"IFC camera set: eye={eye}, forward={forward}")
+
+    return jsonify({
+        "status": "ok",
+        "time": elapsed,
+        "result": result,
+        "camera": {
+            "eye": eye.tolist(),
+            "forward": forward.tolist(),
+            "up": up.tolist(),
+            "fov": cam_data.get("FieldOfView", 0.785),
+            "azimuth": az,
+            "elevation": el,
+            "distance": distance
+        },
+        "ifc_bounds": state.ifc_bounds.tolist() if state.ifc_bounds is not None else None,
+        "ifc_size": state.ifc_size
+    })
+
+
+@app.route('/api/ifc/enhance', methods=['POST'])
+def api_ifc_enhance():
+    """
+    AI enhance only selected IFC elements.
+
+    Uses the element mask to selectively enhance only the selected
+    elements while keeping everything else untouched.
+
+    POST body:
+        prompt: AI prompt for selected elements
+        strength: Enhancement strength (0-1)
+        threshold: Depth threshold for mask generation
+        invert: If true, enhance everything EXCEPT selected elements
+    """
+    if not state.ifc_path:
+        return jsonify({"error": "No IFC file loaded"}), 400
+
+    if not state.selected_elements:
+        return jsonify({"error": "No elements selected. Select elements first."}), 400
+
+    data = request.json or {}
+    prompt = data.get('prompt', 'photorealistic architectural materials, detailed texture, 4K')
+    negative = data.get('negative', 'blurry, low quality, distorted')
+    strength = float(data.get('strength', 0.4))
+    threshold = float(data.get('threshold', 0.3))
+    invert = data.get('invert', False)
+    steps = int(data.get('steps', 30))
+
+    # Get base image
+    base_path = state.out_dir / "base.png"
+    if not base_path.exists():
+        return jsonify({"error": "No base image. Upload first."}), 400
+
+    depth_path = state.out_dir / "depth.png"
+    if not depth_path.exists():
+        return jsonify({"error": "No depth channel. Extract channels first."}), 400
+
+    # Save to history
+    history_save("Before IFC Element Enhance")
+
+    t0 = time.time()
+
+    try:
+        from render.enhance.inpainting import get_inpainter
+        from PIL import ImageFilter
+
+        # Generate mask from selection
+        depth_img = Image.open(depth_path).convert('L')
+        depth_np = np.array(depth_img).astype(np.float32) / 255.0
+
+        if invert:
+            # Enhance everything except selected (building)
+            mask_np = (depth_np < threshold).astype(np.uint8) * 255
+        else:
+            # Enhance only selected (building)
+            mask_np = (depth_np > threshold).astype(np.uint8) * 255
+
+        mask_img = Image.fromarray(mask_np, mode='L')
+        mask_img = mask_img.filter(ImageFilter.GaussianBlur(radius=10))
+
+        # Save mask for reference
+        mask_path = state.out_dir / "element_mask.png"
+        mask_img.save(mask_path)
+
+        # Free other AI models
+        if state.enhancer is not None:
+            state.enhancer = None
+            import gc
+            gc.collect()
+            torch.cuda.empty_cache()
+
+        # Load base image
+        base_img = Image.open(base_path).convert('RGB')
+
+        # Get inpainter
+        inpainter = get_inpainter('sd15')
+
+        # Inpaint selected region
+        result_img = inpainter.inpaint(
+            image=base_img,
+            mask=mask_img,
+            prompt=prompt,
+            negative_prompt=negative,
+            num_inference_steps=steps,
+            guidance_scale=7.5
+        )
+
+        # Save result
+        output_path = state.out_dir / "enhanced.png"
+        result_img.save(output_path)
+
+        # Save original for post-processing
+        original_path = state.out_dir / "enhanced_original.png"
+        result_img.save(original_path)
+
+        elapsed = time.time() - t0
+        print(f"IFC element enhancement complete in {elapsed:.1f}s")
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "selected_count": len(state.selected_elements),
+            "url": "/channel/enhanced",
+            "mask_url": "/channel/element_mask"
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+# ============================================================
+# REVIT ELEMENT ID EXPORT - Same coordinate system as camera
+# ============================================================
+
+@app.route('/api/revit/export_element_ids', methods=['POST'])
+def revit_export_element_ids():
+    """
+    Trigger Revit to export element_ids.obj with unique colors per element.
+    This ensures the geometry is in the same coordinate system as the camera.
+    """
+    import requests as req
+
+    try:
+        print("Requesting element ID export from Revit...")
+        resp = req.get("http://localhost:48884/revit_mcp/export_element_ids/", timeout=60)
+        result = resp.json()
+
+        if result.get("status") == "error":
+            return jsonify({"error": result.get("message", "Revit export failed")}), 500
+
+        # Store the exported paths
+        obj_path = result.get("objPath")
+        mtl_path = result.get("mtlPath")
+        map_path = result.get("mapPath")
+
+        if obj_path and Path(obj_path).exists():
+            # Load the element ID map for later mask generation
+            if map_path and Path(map_path).exists():
+                with open(map_path, 'r') as f:
+                    state.element_id_map = json.load(f)
+
+            # Store path for rendering
+            state.revit_element_obj_path = obj_path
+
+            return jsonify({
+                "status": "ok",
+                "objPath": obj_path,
+                "mtlPath": mtl_path,
+                "mapPath": map_path,
+                "elementCount": result.get("elementCount", 0),
+                "viewName": result.get("viewName", "Unknown")
+            })
+        else:
+            return jsonify({"error": "OBJ file not created"}), 500
+
+    except req.exceptions.ConnectionError:
+        return jsonify({"error": "Cannot connect to RevitMCP. Is Revit running with the plugin loaded?"}), 503
+    except req.exceptions.Timeout:
+        return jsonify({"error": "Revit export timed out (60s)"}), 504
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/revit/render_element_ids', methods=['POST'])
+def revit_render_element_ids():
+    """
+    Render the element ID pass from Revit-exported OBJ.
+    Uses the same coordinate system as camera for perfect alignment.
+    """
+    import requests as req
+
+    try:
+        data = request.get_json() or {}
+        resolution = (data.get("width", 960), data.get("height", 540))
+
+        # Get OBJ path (from previous export or request)
+        obj_path = data.get("objPath") or getattr(state, 'revit_element_obj_path', None)
+        if not obj_path:
+            obj_path = r"C:\Users\jerro\Desktop\channel_test\element_ids.obj"
+
+        if not Path(obj_path).exists():
+            return jsonify({"error": f"Element ID OBJ not found: {obj_path}. Call /api/revit/export_element_ids first."}), 404
+
+        # Sync camera from Revit
+        print("Syncing camera from Revit...")
+        cam_data = None
+        try:
+            resp = req.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+            cam_result = resp.json()
+            cam_data = cam_result.get("camera") or cam_result
+
+            if not all(k in cam_data for k in ["Eye", "Forward", "Up"]):
+                return jsonify({"error": "Invalid camera data from Revit"}), 500
+        except Exception as e:
+            return jsonify({"error": f"Cannot get camera from Revit: {e}"}), 503
+
+        # Load mesh with materials (element colors)
+        print(f"Loading element ID mesh: {obj_path}")
+        mesh = trimesh.load(obj_path, force='mesh')
+
+        # Get camera parameters (in Revit feet coordinates)
+        eye = np.array(cam_data["Eye"], dtype=np.float64)
+        forward = np.array(cam_data["Forward"], dtype=np.float64)
+        up = np.array(cam_data["Up"], dtype=np.float64)
+        fov = cam_data.get("FieldOfView", 0.785)  # radians
+
+        # Normalize vectors
+        forward = forward / np.linalg.norm(forward)
+        up = up / np.linalg.norm(up)
+
+        # Create camera pose (look-at)
+        right = np.cross(forward, up)
+        right = right / np.linalg.norm(right)
+        up = np.cross(right, forward)  # Recalculate for orthogonality
+
+        # Build camera matrix (OpenGL convention: -Z is forward)
+        camera_pose = np.eye(4)
+        camera_pose[:3, 0] = right
+        camera_pose[:3, 1] = up
+        camera_pose[:3, 2] = -forward  # OpenGL looks down -Z
+        camera_pose[:3, 3] = eye
+
+        # Render using pyrender
+        import pyrender
+
+        scene = pyrender.Scene(bg_color=[0, 0, 0, 0])
+
+        # Create mesh for pyrender
+        if hasattr(mesh, 'visual') and hasattr(mesh.visual, 'vertex_colors'):
+            # Has vertex colors from materials
+            py_mesh = pyrender.Mesh.from_trimesh(mesh, smooth=False)
+        else:
+            # No colors - use white
+            py_mesh = pyrender.Mesh.from_trimesh(mesh)
+
+        scene.add(py_mesh)
+
+        # Add camera
+        fov_deg = np.degrees(fov) if fov < np.pi else fov
+        camera = pyrender.PerspectiveCamera(yfov=np.radians(fov_deg))
+        scene.add(camera, pose=camera_pose)
+
+        # Render (no lighting for flat colors)
+        renderer = pyrender.OffscreenRenderer(resolution[0], resolution[1])
+        flags = pyrender.RenderFlags.FLAT | pyrender.RenderFlags.SKIP_CULL_FACES
+        color, depth = renderer.render(scene, flags=flags)
+        renderer.delete()
+
+        # Save element ID pass
+        element_img = Image.fromarray(color)
+        element_path = state.out_dir / "revit_element_ids.png"
+        element_img.save(element_path)
+        state.revit_element_id_image = element_img
+
+        print(f"Rendered element ID pass: {resolution[0]}x{resolution[1]}")
+
+        return jsonify({
+            "status": "ok",
+            "resolution": list(resolution),
+            "url": "/channel/revit_element_ids",
+            "camera": {
+                "eye": eye.tolist(),
+                "forward": forward.tolist(),
+                "fov": fov
+            }
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/revit/element_mask', methods=['POST'])
+def revit_element_mask():
+    """
+    Generate mask from Revit element ID render by selecting specific element colors.
+    """
+    try:
+        data = request.get_json() or {}
+        element_ids = data.get("elementIds", [])  # List of ElementIds to include in mask
+        invert = data.get("invert", False)
+
+        # Load element ID image
+        element_img = getattr(state, 'revit_element_id_image', None)
+        if element_img is None:
+            element_path = state.out_dir / "revit_element_ids.png"
+            if element_path.exists():
+                element_img = Image.open(element_path)
+            else:
+                return jsonify({"error": "No element ID render. Call /api/revit/render_element_ids first."}), 404
+
+        # Load element ID map
+        element_map = getattr(state, 'element_id_map', None)
+        if element_map is None:
+            map_path = r"C:\Users\jerro\Desktop\channel_test\element_id_map.json"
+            if Path(map_path).exists():
+                with open(map_path, 'r') as f:
+                    element_map = json.load(f)
+            else:
+                return jsonify({"error": "No element ID map found"}), 404
+
+        # Get target colors for selected elements
+        target_colors = set()
+        for elem_id in element_ids:
+            key = f"elem_{elem_id}"
+            if key in element_map:
+                color = tuple(element_map[key]["Color"])
+                target_colors.add(color)
+
+        if not target_colors:
+            return jsonify({"error": "No matching elements found in map"}), 400
+
+        # Convert image to array and create mask
+        img_array = np.array(element_img)
+        mask = np.zeros((img_array.shape[0], img_array.shape[1]), dtype=np.uint8)
+
+        for color in target_colors:
+            # Find pixels matching this color
+            matches = np.all(img_array[:, :, :3] == color, axis=2)
+            mask[matches] = 255
+
+        if invert:
+            mask = 255 - mask
+
+        # Apply slight blur for smoother edges
+        from PIL import ImageFilter
+        mask_img = Image.fromarray(mask, mode='L')
+        mask_img = mask_img.filter(ImageFilter.GaussianBlur(radius=2))
+
+        # Save mask
+        mask_path = state.out_dir / "revit_element_mask.png"
+        mask_img.save(mask_path)
+
+        return jsonify({
+            "status": "ok",
+            "url": "/channel/revit_element_mask",
+            "selectedElements": len(element_ids),
+            "matchedColors": len(target_colors)
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/revit/element_map', methods=['GET'])
+def get_revit_element_map():
+    """Return the element ID to color mapping from Revit export."""
+    # First check state
+    element_map = getattr(state, 'element_id_map', None)
+    if element_map:
+        return jsonify(element_map)
+
+    # Try loading from file
+    map_path = Path(r"C:\Users\jerro\Desktop\channel_test\element_id_map.json")
+    if map_path.exists():
+        with open(map_path, 'r') as f:
+            return jsonify(json.load(f))
+
+    return jsonify({"error": "No element map found. Run /api/revit/export_element_ids first."}), 404
+
+
+@app.route('/channel/revit_element_ids')
+def serve_revit_element_ids():
+    """Serve the Revit element ID pass."""
+    path = state.out_dir / "revit_element_ids.png"
+    if path.exists():
+        return send_file(path, mimetype='image/png')
+    return "Not found", 404
+
+
+@app.route('/channel/revit_element_mask')
+def serve_revit_element_mask():
+    """Serve the Revit element mask."""
+    path = state.out_dir / "revit_element_mask.png"
+    if path.exists():
+        return send_file(path, mimetype='image/png')
     return "Not found", 404
 
 
