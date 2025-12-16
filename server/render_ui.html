@@ -1022,11 +1022,8 @@
 
     <!-- IFC ELEMENTS TAB -->
     <div id="tab-ifc" class="tab-content">
-        <div style="display:grid; grid-template-columns:280px 1fr 280px; gap:15px; height:calc(100vh - 80px); padding:15px;">
-            <!-- LEFT PANEL - Data Sources -->
-            <div style="overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
-                <h3 style="margin:0; padding:10px; background:#1a1a2e; border-radius:8px 8px 0 0; position:sticky; top:0; z-index:1;">Data Sources</h3>
-
+        <div class="container">
+            <div class="controls">
                 <div class="panel">
                     <h3>Load IFC</h3>
                     <label for="ifcPath">IFC File Path:</label>
@@ -1037,14 +1034,14 @@
 
                 <div class="panel">
                     <h3>Element Types</h3>
-                    <div id="ifcElements" style="max-height:150px; overflow-y:auto;">
+                    <div id="ifcElements" style="max-height:200px; overflow-y:auto;">
                         <p style="color:#888; font-size:12px;">Load an IFC file to see elements</p>
                     </div>
                 </div>
 
                 <div class="panel">
                     <h3>Materials</h3>
-                    <div id="ifcMaterials" style="max-height:100px; overflow-y:auto;">
+                    <div id="ifcMaterials" style="max-height:150px; overflow-y:auto;">
                         <p style="color:#888; font-size:12px;">Load an IFC file to see materials</p>
                     </div>
                 </div>
@@ -1058,76 +1055,61 @@
                 </div>
 
                 <div class="panel" style="background: linear-gradient(135deg, #1a2a1a 0%, #1a1a2e 100%); border: 1px solid #4a4;">
-                    <h3 style="color:#8f8;">🎯 Capture from Revit</h3>
+                    <h3 style="color:#8f8;">🎯 Capture from Revit (Recommended)</h3>
                     <p style="font-size:11px; color:#afa; margin-bottom:10px;">
-                        Captures the current Revit view directly.
+                        Captures the current Revit view directly. No camera sync issues!
+                        Use IFC for element selection/masking only.
                     </p>
-                    <button class="btn-primary" style="width:100%; background:#4a4;" onclick="captureFromRevit()">Capture View</button>
+                    <button class="btn-primary" style="width:100%; background:#4a4;" onclick="captureFromRevit()">Capture View from Revit</button>
                     <div id="revitCaptureStatus" class="status" style="display:none; margin-top:8px;"></div>
                 </div>
 
                 <div class="panel" style="background: linear-gradient(135deg, #1a1a2e 0%, #2a1a2a 100%); border: 1px solid #8af;">
-                    <h3 style="color:#8af;">🔷 Revit Element Export</h3>
-                    <p style="font-size:10px; color:#aaf; margin-bottom:8px;">
-                        Export geometry with unique colors per element.
+                    <h3 style="color:#8af;">🔷 Revit Element Masking (New!)</h3>
+                    <p style="font-size:11px; color:#aaf; margin-bottom:10px;">
+                        Export geometry directly from Revit with unique colors per element.
+                        Perfect camera alignment guaranteed (same coordinate system).
                     </p>
-                    <div style="display:flex; gap:6px; margin-bottom:8px;">
-                        <button class="btn-primary" style="flex:1; background:#46a; font-size:11px;" onclick="revitExportElementIds()">Export</button>
-                        <button class="btn-secondary" style="flex:1; font-size:11px;" onclick="revitRenderElementIds()">Render</button>
+                    <div style="display:flex; gap:8px; margin-bottom:8px;">
+                        <button class="btn-primary" style="flex:1; background:#46a;" onclick="revitExportElementIds()">1. Export from Revit</button>
+                        <button class="btn-secondary" style="flex:1;" onclick="revitRenderElementIds()">2. Render IDs</button>
                     </div>
                     <div id="revitElementStatus" class="status" style="display:none; margin-top:8px;"></div>
 
-                    <div id="revitElementList" style="display:none; margin-top:8px; max-height:150px; overflow-y:auto; background:#1a1a2e; padding:6px; border-radius:4px;">
-                        <div style="font-size:10px; color:#888; margin-bottom:4px;">Select elements:</div>
+                    <div id="revitElementList" style="display:none; margin-top:10px; max-height:200px; overflow-y:auto; background:#1a1a2e; padding:8px; border-radius:4px;">
+                        <div style="font-size:11px; color:#888; margin-bottom:5px;">Select elements to mask:</div>
                         <div id="revitElementCheckboxes"></div>
                     </div>
 
-                    <div style="display:flex; gap:6px; margin-top:8px;">
-                        <button class="btn-secondary" style="flex:1; font-size:11px;" onclick="revitGenerateMask()">Mask</button>
-                        <button class="btn-secondary" style="flex:1; font-size:11px;" onclick="showRevitElementIdPreview()">Preview</button>
+                    <div style="display:flex; gap:8px; margin-top:8px;">
+                        <button class="btn-secondary" style="flex:1;" onclick="revitGenerateMask()">Generate Mask</button>
+                        <button class="btn-secondary" style="flex:1;" onclick="showRevitElementIdPreview()">Preview IDs</button>
                     </div>
                 </div>
 
-                <div class="panel" style="opacity: 0.6;">
-                    <h3 style="font-size:12px;">IFC Renderer (Experimental)</h3>
+                <div class="panel" style="opacity: 0.7;">
+                    <h3>IFC Renderer (Experimental)</h3>
+                    <p style="font-size:11px; color:#888; margin-bottom:10px;">
+                        Render from IFC geometry. Camera sync may not match Revit exactly.
+                    </p>
                     <div class="slider-row">
-                        <label style="font-size:11px;">Distance</label>
+                        <label>Distance</label>
                         <input type="range" id="ifcZoom" min="0.25" max="1.0" step="0.05" value="1.0" oninput="updateZoomLabel()">
-                        <span class="range-value" id="ifcZoomVal" style="font-size:10px;">1x</span>
+                        <span class="range-value" id="ifcZoomVal">1x (original)</span>
                     </div>
-                    <button class="btn-secondary" style="width:100%; font-size:11px;" onclick="renderIFCChannels()">Render from IFC</button>
-                    <div style="display:flex; gap:6px; margin-top:6px;">
-                        <button class="btn-secondary" style="flex:1; font-size:10px;" onclick="transferToChannels()">→ Channels</button>
-                        <button class="btn-secondary" style="flex:1; font-size:10px;" onclick="goToEnhance()">→ Enhance</button>
+                    <button class="btn-secondary" style="width:100%;" onclick="renderIFCChannels()">Render from IFC</button>
+                    <div style="display:flex; gap:8px; margin-top:8px;">
+                        <button class="btn-secondary" style="flex:1;" onclick="transferToChannels()">→ Channels</button>
+                        <button class="btn-secondary" style="flex:1;" onclick="goToEnhance()">→ Enhance</button>
                     </div>
                     <div id="ifcBaseStatus" class="status" style="display:none; margin-top:8px;"></div>
                 </div>
-            </div>
-
-            <!-- CENTER - Preview -->
-            <div style="display:flex; flex-direction:column; min-height:0;">
-                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; justify-content:center;">
-                    <button class="btn-secondary" onclick="showIFCPreview('base')">Base</button>
-                    <button class="btn-secondary" onclick="showIFCPreview('depth')">Depth</button>
-                    <button class="btn-secondary" onclick="showIFCPreview('element_ids')">Element IDs</button>
-                    <button class="btn-secondary" onclick="showIFCPreview('revit_element_ids')">Revit IDs</button>
-                    <button class="btn-secondary" onclick="showIFCPreview('mask')">Mask</button>
-                    <button class="btn-secondary" onclick="showIFCPreview('result')">Result</button>
-                </div>
-                <div style="flex:1; background:#111; border-radius:8px; display:flex; align-items:center; justify-content:center; min-height:400px;">
-                    <img id="ifcPreview" src="" style="max-width:100%; max-height:100%; object-fit:contain; display:none;">
-                    <span id="ifcPreviewPlaceholder" style="color:#666;">Load data and render to preview</span>
-                </div>
-            </div>
-
-            <!-- RIGHT PANEL - Processing -->
-            <div style="overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
-                <h3 style="margin:0; padding:10px; background:#1a1a2e; border-radius:8px 8px 0 0; position:sticky; top:0; z-index:1;">Processing</h3>
 
                 <div class="panel">
                     <h3>Render Element IDs</h3>
-                    <p style="font-size:10px; color:#888; margin-bottom:8px;">
-                        Renders IFC geometry with per-element colors.
+                    <p style="font-size:11px; color:#888; margin-bottom:10px;">
+                        Renders IFC geometry with per-element colors for accurate masking.
+                        Sync camera first for correct alignment.
                     </p>
                     <button class="btn-secondary" style="width:100%;" onclick="renderElementIds()">Render Element IDs</button>
                     <div id="elementIdStatus" class="status" style="display:none; margin-top:8px;"></div>
@@ -1145,29 +1127,38 @@
                         <input type="range" id="ifcFeather" min="0" max="30" step="1" value="10" oninput="document.getElementById('ifcFeatherVal').textContent=this.value">
                         <span class="range-value" id="ifcFeatherVal">10</span>
                     </div>
-                    <label style="display:flex; align-items:center; gap:8px; margin:10px 0; font-size:12px;">
-                        <input type="checkbox" id="ifcInvert"> Invert mask
+                    <label style="display:flex; align-items:center; gap:8px; margin:10px 0;">
+                        <input type="checkbox" id="ifcInvert"> Invert (enhance environment instead)
                     </label>
                     <button class="btn-secondary" style="width:100%;" onclick="generateIFCMask()">Preview Mask</button>
                 </div>
 
                 <div class="panel">
                     <h3>AI Enhancement</h3>
-                    <label style="font-size:12px;">Prompt:</label>
-                    <textarea id="ifcPrompt" rows="3" style="font-size:11px;">photorealistic brick texture, detailed mortar joints, weathered, 4K quality</textarea>
+                    <label>Prompt for selected elements:</label>
+                    <textarea id="ifcPrompt" rows="2">photorealistic brick texture, detailed mortar joints, weathered, 4K quality</textarea>
                     <div class="slider-row" style="margin-top:10px;">
                         <label>Steps</label>
                         <input type="range" id="ifcSteps" min="15" max="50" step="5" value="30" oninput="document.getElementById('ifcStepsVal').textContent=this.value">
                         <span class="range-value" id="ifcStepsVal">30</span>
                     </div>
-                    <button class="btn-primary" style="width:100%; margin-top:10px;" onclick="enhanceIFCElements()">Enhance Elements</button>
+                    <button class="btn-primary" style="width:100%; margin-top:10px;" onclick="enhanceIFCElements()">Enhance Selected Elements</button>
                 </div>
+            </div>
 
-                <div class="panel">
-                    <h3>Post-Process</h3>
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        <button class="btn-secondary" style="flex:1; min-width:80px; font-size:11px;" onclick="goToEnhance()">→ Enhance Tab</button>
-                        <button class="btn-secondary" style="flex:1; min-width:80px; font-size:11px;" onclick="transferToChannels()">→ Channels</button>
+            <div class="results">
+                <div class="preview-container">
+                    <h3 style="margin-bottom:10px;">Preview</h3>
+                    <div style="display:flex; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
+                        <button class="btn-secondary" onclick="showIFCPreview('base')">Base</button>
+                        <button class="btn-secondary" onclick="showIFCPreview('depth')">Depth</button>
+                        <button class="btn-secondary" onclick="showIFCPreview('element_ids')">Element IDs</button>
+                        <button class="btn-secondary" onclick="showIFCPreview('mask')">Mask</button>
+                        <button class="btn-secondary" onclick="showIFCPreview('result')">Result</button>
+                    </div>
+                    <div class="preview-main" style="background:#111; border-radius:8px; padding:10px; min-height:400px; display:flex; align-items:center; justify-content:center;">
+                        <img id="ifcPreview" src="" style="max-width:100%; max-height:500px; display:none;">
+                        <span id="ifcPreviewPlaceholder" style="color:#666;">Load IFC and generate mask to preview</span>
                     </div>
                 </div>
             </div>
@@ -2633,9 +2624,7 @@
                 case 'base': url = '/channel/base?t=' + t; break;
                 case 'depth': url = '/channel/depth?t=' + t; break;
                 case 'element_ids': url = '/channel/element_ids?t=' + t; break;
-                case 'revit_element_ids': url = '/channel/revit_element_ids?t=' + t; break;
                 case 'mask': url = '/channel/element_mask?t=' + t; break;
-                case 'revit_mask': url = '/channel/revit_element_mask?t=' + t; break;
                 case 'result': url = '/channel/enhanced?t=' + t; break;
             }
 

@@ -639,6 +639,9 @@ class PlanExecutor:
                 "details": [
                     "create_assembly_wall", "create_explosion_view", "generate_section_detail",
                     "list_construction_assemblies", "get_assembly_info"
+                ],
+                "configuration": [
+                    "configure_models", "test_models"
                 ]
             }
             return {
@@ -646,6 +649,15 @@ class PlanExecutor:
                 "categories": tools_info,
                 "total_tools": sum(len(v) for v in tools_info.values())
             }
+
+        # --- MODEL CONFIGURATION ---
+        if tool_name == "configure_models":
+            print(f"   ⚙️ Model configuration: {args.get('mode', 'show')}")
+            try:
+                from model_config_tool import configure_models_tool
+                return configure_models_tool(**args)
+            except ImportError:
+                return {"status": "error", "message": "Model config tool not available"}
 
         # --- CONSTRUCTION DETAIL TOOLS ---
         if tool_name == "list_construction_assemblies":
@@ -905,10 +917,40 @@ class PlanExecutor:
             payload = args.get("placements", [])
         
         elif tool_name == "create_tags_batch":
-            payload = args
+            payload = args.copy()
             print(f"   🔍 Tagging payload: {payload}")
             element_ids = payload.get("element_ids", [])
             view_id = payload.get("view_id")
+            skip_existing = payload.pop("skip_existing", False)
+            existing_tags = payload.pop("existing_tags", [])
+
+            # Filter out already-tagged elements if skip_existing is True
+            if skip_existing and existing_tags:
+                # Extract host element IDs from existing tags
+                tagged_element_ids = set()
+                for tag in existing_tags:
+                    if isinstance(tag, dict):
+                        # Tags usually have a host_id or element_id field
+                        host_id = tag.get("host_id") or tag.get("element_id") or tag.get("tagged_element_id")
+                        if host_id:
+                            tagged_element_ids.add(str(host_id))
+
+                # Filter element_ids to exclude already-tagged elements
+                original_count = len(element_ids)
+                element_ids = [eid for eid in element_ids if str(eid) not in tagged_element_ids]
+                filtered_count = original_count - len(element_ids)
+
+                if filtered_count > 0:
+                    print(f"   🔍 Skipped {filtered_count} already-tagged elements")
+
+                # Update payload with filtered element_ids
+                payload["element_ids"] = element_ids
+
+                # If no elements left to tag, return early
+                if not element_ids:
+                    print(f"   ✅ All elements already tagged - skipping")
+                    return {"status": "success", "message": "All elements already tagged", "skipped": original_count}
+
             print(f"   🏷️ Tagging {len(element_ids)} elements in view {view_id}")
         
         
