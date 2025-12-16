@@ -65,15 +65,17 @@ CRITICAL RULES:
         # Ensure Counter-Clockwise (Fixes Auto-Flip)
         ordered_corners = self._ensure_ccw(normalized_corners)
         
-        # 3. MANHATTAN REGULARIZATION (The New Fix)
-        # This replaces the old loop. We perform global alignment instead.
-        
+        # 3. MANHATTAN REGULARIZATION
+        # Reduced thresholds to preserve more detail from the sketch
+
         # A. First, merge points that are super close (Double-taps)
-        merged_corners = self._merge_close_points(ordered_corners, threshold=40.0)
-        
+        # Reduced from 40.0 to 10.0 to preserve detail
+        merged_corners = self._merge_close_points(ordered_corners, threshold=10.0)
+
         # B. Align to Major Axes (Fixes rotation/slanted drawings)
-        aligned_corners = self._align_to_grid(merged_corners, snap_threshold=20.0)
-        
+        # Reduced from 20.0 to 5.0 to preserve detail
+        aligned_corners = self._align_to_grid(merged_corners, snap_threshold=5.0)
+
         # C. Remove collinear/useless points created by the snap
         clean_corners = self._prune_collinear(aligned_corners)
         
