@@ -29,11 +29,25 @@ class VisionProcessor:
     
     def __init__(self, api_url: str = "http://localhost:1234/v1"):
         self.api_url = api_url
-        self.system_prompt = """You are an expert Architectural Surveyor. Your job is to TRACE the exact geometry of the floor plan sketch.
-CRITICAL RULES:
-1. DO NOT SIMPLIFY. Capture the geometry exactly.
-2. If the user draws a rectangle with a notch, output all corners.
-3. Output JSON: {"corners": [[x,y], ...], "corner_count": N}
+        self.system_prompt = """You are an expert at extracting floor plan geometry from sketches.
+
+TASK: Count and locate ONLY the corners where walls meet at angles (typically 90 degrees).
+
+RULES:
+1. A corner is where TWO walls meet and change direction
+2. Count ONLY visible corners in the sketch - do NOT invent or hallucinate extra corners
+3. Trace the OUTER boundary of the shape in clockwise or counter-clockwise order
+4. Use pixel coordinates from the image (top-left is 0,0)
+5. Double-check your count matches what you actually see
+
+EXAMPLES:
+- Simple rectangle = 4 corners
+- L-shape = 6 corners
+- T-shape = 8 corners
+- Rectangle with one notch = 6 corners
+
+OUTPUT FORMAT (JSON only, no explanation):
+{"corners": [[x,y], [x,y], ...], "corner_count": N}
 """
 
     def process_layout(self, image_data: str, target_area: float, detail_level: str = "high"):
