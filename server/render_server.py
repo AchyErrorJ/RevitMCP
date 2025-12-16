@@ -3022,6 +3022,7 @@ def revit_enhance_with_mask():
 
     try:
         import torch
+        import numpy as np
 
         if mode == 'inpaint':
             if model == 'sdxl':

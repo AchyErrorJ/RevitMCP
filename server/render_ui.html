@@ -1246,12 +1246,21 @@
                 <div class="panel">
                     <h3>AI Enhancement</h3>
 
-                    <div class="slider-row" style="margin-bottom:8px;">
-                        <label style="font-size:11px;">Mode</label>
-                        <select id="revitEnhanceMode" style="flex:1; font-size:11px;" onchange="toggleRevitEnhanceMode()">
-                            <option value="inpaint">Inpaint (replace masked area)</option>
-                            <option value="img2img">Img2Img (blend enhancement)</option>
-                        </select>
+                    <div style="display:flex; gap:8px; margin-bottom:8px;">
+                        <div style="flex:1;">
+                            <label style="font-size:10px; color:#888;">Mode</label>
+                            <select id="revitEnhanceMode" style="width:100%; font-size:11px;" onchange="toggleRevitEnhanceMode()">
+                                <option value="inpaint">Inpaint</option>
+                                <option value="img2img">Img2Img</option>
+                            </select>
+                        </div>
+                        <div style="flex:1;">
+                            <label style="font-size:10px; color:#888;">Model</label>
+                            <select id="revitModel" style="width:100%; font-size:11px;">
+                                <option value="sd15">SD 1.5 (Fast)</option>
+                                <option value="sdxl">SDXL (Quality)</option>
+                            </select>
+                        </div>
                     </div>
 
                     <label style="font-size:12px;">Prompt:</label>
@@ -1282,7 +1291,11 @@
                     <p style="font-size:10px; color:#aa8; margin-bottom:8px;">
                         After enhancing, set result as new base to continue with different elements.
                     </p>
-                    <button class="btn-primary" style="width:100%; background:#a84;" onclick="setResultAsBase()">Set Result → New Base</button>
+                    <div style="display:flex; gap:6px; margin-bottom:6px;">
+                        <button class="btn-primary" style="flex:1; background:#a84; font-size:11px;" onclick="setResultAsBase()">Result → Base</button>
+                        <button class="btn-secondary" style="flex:1; font-size:11px;" onclick="document.getElementById('baseImageUpload').click()">📁 Upload Base</button>
+                    </div>
+                    <input type="file" id="baseImageUpload" accept="image/*" style="display:none;" onchange="uploadBaseImage(this)">
                     <div id="setBaseStatus" class="status" style="display:none; margin-top:8px;"></div>
                 </div>
 
@@ -2827,7 +2840,9 @@
             status.className = 'status loading';
 
             const mode = document.getElementById('revitEnhanceMode').value;
-            status.textContent = mode === 'inpaint' ? 'Inpainting masked elements...' : 'Enhancing with img2img...';
+            const model = document.getElementById('revitModel').value;
+            const modelName = model === 'sdxl' ? 'SDXL' : 'SD 1.5';
+            status.textContent = `${mode === 'inpaint' ? 'Inpainting' : 'Enhancing'} with ${modelName}...`;
 
             try {
                 const resp = await fetch('/api/revit/enhance_with_mask', {
@@ -2835,6 +2850,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         mode: mode,
+                        model: model,
                         prompt: document.getElementById('ifcPrompt').value,
                         steps: parseInt(document.getElementById('ifcSteps').value),
                         strength: parseFloat(document.getElementById('revitStrength')?.value || 0.75),
@@ -2853,7 +2869,7 @@
 
                 const timeStr = data.time > 60 ? `${(data.time/60).toFixed(1)}min` : `${data.time.toFixed(1)}s`;
                 status.className = 'status success';
-                status.textContent = `Enhanced in ${timeStr} (${mode})`;
+                status.textContent = `Enhanced in ${timeStr} (${modelName})`;
 
                 // Show result
                 showIFCPreview('result');
@@ -2889,6 +2905,46 @@
 
                 // Refresh base preview
                 showIFCPreview('base');
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function uploadBaseImage(input) {
+            if (!input.files || !input.files[0]) return;
+
+            const status = document.getElementById('setBaseStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Uploading base image...';
+
+            try {
+                const formData = new FormData();
+                formData.append('file', input.files[0]);
+
+                const resp = await fetch('/api/upload_base', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                status.className = 'status success';
+                status.textContent = `Base image replaced (${data.size[0]}x${data.size[1]})`;
+
+                // Refresh base preview
+                showIFCPreview('base');
+
+                // Clear input for next upload
+                input.value = '';
 
             } catch (e) {
                 status.className = 'status error';
