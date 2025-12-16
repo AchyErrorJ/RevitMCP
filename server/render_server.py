@@ -2649,7 +2649,38 @@ def revit_render_element_ids():
 
         # Load mesh with materials (element colors)
         print(f"Loading element ID mesh: {obj_path}")
-        mesh = trimesh.load(obj_path, force='mesh')
+
+        # Load as scene to preserve materials, then combine
+        scene_or_mesh = trimesh.load(obj_path)
+
+        if isinstance(scene_or_mesh, trimesh.Scene):
+            # Combine all geometries and assign vertex colors from materials
+            meshes = []
+            mesh_colors = {}  # Store colors for each submesh for pyrender
+            for name, geom in scene_or_mesh.geometry.items():
+                if isinstance(geom, trimesh.Trimesh):
+                    # Get material color if available
+                    if hasattr(geom.visual, 'material') and geom.visual.material is not None:
+                        mat = geom.visual.material
+                        if hasattr(mat, 'diffuse'):
+                            color = list(mat.diffuse[:3])
+                        elif hasattr(mat, 'main_color'):
+                            color = list(mat.main_color[:3])
+                        else:
+                            color = [128, 128, 128]
+                    else:
+                        color = [128, 128, 128]
+
+                    # Store color for this geometry
+                    mesh_colors[name] = color
+                    meshes.append((name, geom, color))
+
+            # We'll render each submesh separately with its own unlit material
+            combined_meshes = meshes
+            mesh = None  # Don't combine - render separately
+        else:
+            mesh = scene_or_mesh
+            combined_meshes = None
 
         # Get camera parameters (in Revit feet coordinates)
         eye = np.array(cam_data["Eye"], dtype=np.float64)
@@ -2678,26 +2709,66 @@ def revit_render_element_ids():
 
         scene = pyrender.Scene(bg_color=[0, 0, 0, 0])
 
-        # Create mesh for pyrender
-        if hasattr(mesh, 'visual') and hasattr(mesh.visual, 'vertex_colors'):
-            # Has vertex colors from materials
+        # Add meshes to scene with unlit materials for exact colors
+        if combined_meshes:
+            # Add each submesh with its own unlit material
+            for name, geom, color in combined_meshes:
+                # Create unlit material with exact color (emissive = color, no lighting effect)
+                material = pyrender.MetallicRoughnessMaterial(
+                    baseColorFactor=[color[0]/255.0, color[1]/255.0, color[2]/255.0, 1.0],
+                    metallicFactor=0.0,
+                    roughnessFactor=1.0,
+                    emissiveFactor=[color[0]/255.0, color[1]/255.0, color[2]/255.0]
+                )
+                py_submesh = pyrender.Mesh.from_trimesh(geom, material=material, smooth=False)
+                scene.add(py_submesh)
+        elif mesh is not None:
+            # Single mesh - add with default material
             py_mesh = pyrender.Mesh.from_trimesh(mesh, smooth=False)
+            scene.add(py_mesh)
+
+        # Add camera - check if perspective or orthographic
+        is_perspective = cam_data.get("IsPerspective", True)
+        aspect_ratio = resolution[0] / resolution[1]
+
+        # Calculate reasonable near/far planes based on model bounds
+        if combined_meshes:
+            # Get bounds from all submeshes
+            all_vertices = np.vstack([geom.vertices for _, geom, _ in combined_meshes])
+            model_center = all_vertices.mean(axis=0)
+            model_min = all_vertices.min(axis=0)
+            model_max = all_vertices.max(axis=0)
+            model_size = np.linalg.norm(model_max - model_min)
         else:
-            # No colors - use white
-            py_mesh = pyrender.Mesh.from_trimesh(mesh)
+            model_center = mesh.centroid
+            model_size = np.linalg.norm(mesh.bounds[1] - mesh.bounds[0])
+        dist_to_model = np.linalg.norm(eye - model_center)
 
-        scene.add(py_mesh)
+        znear = max(0.1, dist_to_model - model_size * 2)
+        zfar = dist_to_model + model_size * 2
 
-        # Add camera
-        fov_deg = np.degrees(fov) if fov < np.pi else fov
-        camera = pyrender.PerspectiveCamera(yfov=np.radians(fov_deg))
+        print(f"Camera: eye={eye}, dist_to_model={dist_to_model:.1f}, model_size={model_size:.1f}")
+        print(f"Clipping: znear={znear:.1f}, zfar={zfar:.1f}, FOV={np.degrees(fov):.1f}°")
+
+        if is_perspective:
+            camera = pyrender.PerspectiveCamera(yfov=fov, aspectRatio=aspect_ratio, znear=znear, zfar=zfar)
+        else:
+            # Orthographic - use model size for scale
+            xmag = model_size / 2
+            ymag = xmag / aspect_ratio
+            camera = pyrender.OrthographicCamera(xmag=xmag, ymag=ymag, znear=znear, zfar=zfar)
+
         scene.add(camera, pose=camera_pose)
 
-        # Render (no lighting for flat colors)
+        # Render with FLAT flag and VERTEX_COLORS to get exact colors
         renderer = pyrender.OffscreenRenderer(resolution[0], resolution[1])
-        flags = pyrender.RenderFlags.FLAT | pyrender.RenderFlags.SKIP_CULL_FACES
+        flags = pyrender.RenderFlags.FLAT | pyrender.RenderFlags.SKIP_CULL_FACES | pyrender.RenderFlags.RGBA
         color, depth = renderer.render(scene, flags=flags)
         renderer.delete()
+
+        # Convert to RGB if RGBA
+        if color.shape[-1] == 4:
+            color = color[:, :, :3]
 
         # Save element ID pass
         element_img = Image.fromarray(color)
@@ -2754,12 +2825,16 @@ def revit_element_mask():
                 return jsonify({"error": "No element ID map found"}), 404
 
         # Get target colors for selected elements
-        target_colors = set()
+        target_colors = []
+        print(f"Mask request for {len(element_ids)} elements: {element_ids[:5]}...")
         for elem_id in element_ids:
             key = f"elem_{elem_id}"
             if key in element_map:
                 color = tuple(element_map[key]["Color"])
-                target_colors.add(color)
+                target_colors.append(color)
+                print(f"  {key}: color {color}")
+            else:
+                print(f"  {key}: NOT FOUND in map")
 
         if not target_colors:
             return jsonify({"error": "No matching elements found in map"}), 400
@@ -2768,10 +2843,19 @@ def revit_element_mask():
         img_array = np.array(element_img)
         mask = np.zeros((img_array.shape[0], img_array.shape[1]), dtype=np.uint8)
 
+        total_matches = 0
+        tolerance = 5  # Allow small color differences due to rendering
         for color in target_colors:
-            # Find pixels matching this color
-            matches = np.all(img_array[:, :, :3] == color, axis=2)
+            # Find pixels matching this color (with tolerance)
+            color_arr = np.array(color)
+            diff = np.abs(img_array[:, :, :3].astype(int) - color_arr.astype(int))
+            matches = np.all(diff <= tolerance, axis=2)
+            match_count = np.sum(matches)
+            total_matches += match_count
             mask[matches] = 255
+            print(f"  Color {color}: {match_count} pixels matched")
+
+        print(f"Total pixels matched: {total_matches}")
 
         if invert:
             mask = 255 - mask
