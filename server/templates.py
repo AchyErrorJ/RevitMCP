@@ -30,6 +30,11 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
+    # Construction detail templates
+    template = detect_detail_template(query_lower, variables)
+    if template:
+        return template
+
     # Check for geometry discovery templates
     template = detect_geometry_discovery_template(query_lower, variables)
     if template:
@@ -1150,6 +1155,145 @@ def detect_help_template(query_lower: str, variables: Dict = None) -> Optional[D
 
 
 # =============================================================================
+# CONSTRUCTION DETAIL TEMPLATES
+# =============================================================================
+
+def detect_detail_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect construction detail and assembly queries"""
+
+    # List assemblies
+    if any(t in query_lower for t in ["list assemblies", "available assemblies",
+                                       "show assemblies", "construction assemblies",
+                                       "wall assemblies", "assembly types"]):
+        print(f"   🎯 Detail Template: List Assemblies")
+        return {
+            "name": "List Construction Assemblies",
+            "plan": [{"tool": "list_construction_assemblies", "args": {}}],
+            "display_in_chat": True,
+        }
+
+    # Explosion view
+    if any(t in query_lower for t in ["explosion view", "explode wall", "exploded view",
+                                       "show layers", "layer breakdown", "explode assembly"]):
+        # Try to detect which assembly
+        assembly_key = None
+        if "exterior" in query_lower or "ext" in query_lower:
+            assembly_key = "ext_wall_2x6"
+        elif "interior" in query_lower or "int" in query_lower or "partition" in query_lower:
+            assembly_key = "int_wall_2x4"
+        elif "floor" in query_lower:
+            assembly_key = "floor_wood"
+        elif "roof" in query_lower:
+            assembly_key = "roof_shingle"
+
+        if assembly_key:
+            print(f"   🎯 Detail Template: Explosion View - {assembly_key}")
+            return {
+                "name": f"Assembly Explosion View - {assembly_key}",
+                "plan": [{
+                    "tool": "create_explosion_view",
+                    "args": {
+                        "assembly_key": assembly_key,
+                        "start_point": [0, 0, 0],
+                        "end_point": [10, 0, 0],
+                        "height": 10.0,
+                        "separation": 0.5
+                    }
+                }],
+                "display_in_chat": True,
+            }
+        else:
+            print(f"   🎯 Detail Template: Explosion View - needs input")
+            return {
+                "name": "Assembly Explosion View",
+                "needs_input": True,
+                "question": "Which assembly would you like to explode?",
+                "options": [
+                    "Exterior Wall (2x6 frame with rain screen)",
+                    "Interior Partition (2x4 frame)",
+                    "Wood Floor Assembly",
+                    "Shingle Roof Assembly"
+                ],
+                "plan": [],
+            }
+
+    # Section detail
+    if any(t in query_lower for t in ["section detail", "wall section", "assembly detail",
+                                       "construction detail", "detail section"]):
+        assembly_key = None
+        if "exterior" in query_lower or "ext" in query_lower:
+            assembly_key = "ext_wall_2x6"
+        elif "interior" in query_lower or "int" in query_lower:
+            assembly_key = "int_wall_2x4"
+        elif "floor" in query_lower:
+            assembly_key = "floor_wood"
+        elif "roof" in query_lower:
+            assembly_key = "roof_shingle"
+
+        if assembly_key:
+            print(f"   🎯 Detail Template: Section Detail - {assembly_key}")
+            return {
+                "name": f"Section Detail - {assembly_key}",
+                "plan": [{
+                    "tool": "generate_section_detail",
+                    "args": {
+                        "assembly_key": assembly_key,
+                        "include_dimensions": True,
+                        "include_labels": True
+                    }
+                }],
+                "display_in_chat": True,
+            }
+        else:
+            print(f"   🎯 Detail Template: Section Detail - needs input")
+            return {
+                "name": "Generate Section Detail",
+                "needs_input": True,
+                "question": "Which assembly do you want a section detail for?",
+                "options": [
+                    "Exterior Wall (2x6 frame)",
+                    "Interior Partition (2x4)",
+                    "Wood Floor",
+                    "Shingle Roof"
+                ],
+                "plan": [],
+            }
+
+    # Assembly info
+    if "assembly info" in query_lower or ("info" in query_lower and "assembly" in query_lower):
+        print(f"   🎯 Detail Template: Assembly Info")
+        return {
+            "name": "Assembly Information",
+            "needs_input": True,
+            "question": "Which assembly do you want information about?",
+            "options": [
+                "ext_wall_2x6 - Exterior 2x6 Frame",
+                "int_wall_2x4 - Interior Partition",
+                "floor_wood - Wood Floor",
+                "roof_shingle - Shingle Roof"
+            ],
+            "plan": [],
+        }
+
+    # Create assembly wall
+    if any(t in query_lower for t in ["assembly wall", "detailed wall", "layered wall",
+                                       "wall with layers", "construction wall"]):
+        print(f"   🎯 Detail Template: Create Assembly Wall")
+        return {
+            "name": "Create Assembly Wall",
+            "needs_input": True,
+            "question": "Which wall assembly type?",
+            "options": [
+                "Exterior Wall (2x6 frame with rain screen)",
+                "Interior Partition (2x4 frame)"
+            ],
+            "plan": [],
+        }
+
+    return None
+
+
+# =============================================================================
 # ENHANCED WINDOW GEOMETRY TEMPLATE
 # =============================================================================
 
@@ -1634,5 +1778,10 @@ def get_template_names() -> List[str]:
         "Partition Existing (e.g., 'subdivide existing shell 2 bed 1 bath')",
         "Room Layout (e.g., '35x25 interior partitions 2 bed 1 bath')",
         "Help/Tools (e.g., 'what can you do', 'list tools', 'help')",
-        "QBD - Question Based Design (e.g., 'help me design', 'start design', 'design wizard')"
+        "QBD - Question Based Design (e.g., 'help me design', 'start design', 'design wizard')",
+        # Construction Detail Tools
+        "List Assemblies (e.g., 'list assemblies', 'show construction assemblies')",
+        "Explosion View (e.g., 'explode exterior wall', 'show layers', 'layer breakdown')",
+        "Section Detail (e.g., 'wall section detail', 'construction detail')",
+        "Assembly Info (e.g., 'assembly info', 'wall assembly details')",
     ]

@@ -27,6 +27,19 @@ except ImportError:
     QBD_AVAILABLE = False
     print("⚠️ QBD session module not available")
 
+# Construction Detail Tools
+try:
+    from detail_tools import (
+        create_assembly_wall, create_assembly_wall_batch,
+        create_explosion_view, generate_section_detail,
+        get_available_assemblies, get_assembly_info,
+        detect_detail_template
+    )
+    DETAIL_TOOLS_AVAILABLE = True
+except ImportError:
+    DETAIL_TOOLS_AVAILABLE = False
+    print("⚠️ Detail tools module not available")
+
 try:
     from floor_plan_tool import generate_floor_plan_walls
 except ImportError:
@@ -622,6 +635,10 @@ class PlanExecutor:
                 ],
                 "deletion": [
                     "delete_element", "delete_elements"
+                ],
+                "details": [
+                    "create_assembly_wall", "create_explosion_view", "generate_section_detail",
+                    "list_construction_assemblies", "get_assembly_info"
                 ]
             }
             return {
@@ -629,6 +646,63 @@ class PlanExecutor:
                 "categories": tools_info,
                 "total_tools": sum(len(v) for v in tools_info.values())
             }
+
+        # --- CONSTRUCTION DETAIL TOOLS ---
+        if tool_name == "list_construction_assemblies":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return get_available_assemblies()
+
+        if tool_name == "get_assembly_info":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            assembly_key = args.get("assembly_key", args.get("assembly", ""))
+            return get_assembly_info(assembly_key)
+
+        if tool_name == "create_assembly_wall":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return create_assembly_wall(
+                assembly_key=args.get("assembly_key", "ext_wall_2x6"),
+                start_point=args.get("start_point", [0, 0, 0]),
+                end_point=args.get("end_point", [20, 0, 0]),
+                height=args.get("height", 10.0),
+                level_name=args.get("level_name", "${base_level_name}"),
+                core_location=args.get("core_location", "center")
+            )
+
+        if tool_name == "create_assembly_wall_batch":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return create_assembly_wall_batch(
+                assembly_key=args.get("assembly_key", "ext_wall_2x6"),
+                wall_segments=args.get("walls", args.get("segments", [])),
+                height=args.get("height", 10.0),
+                level_name=args.get("level_name", "${base_level_name}")
+            )
+
+        if tool_name == "create_explosion_view":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return create_explosion_view(
+                assembly_key=args.get("assembly_key", "ext_wall_2x6"),
+                start_point=args.get("start_point", [0, 0, 0]),
+                end_point=args.get("end_point", [10, 0, 0]),
+                height=args.get("height", 10.0),
+                level_name=args.get("level_name", "${base_level_name}"),
+                separation=args.get("separation", 0.5)
+            )
+
+        if tool_name == "generate_section_detail":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return generate_section_detail(
+                assembly_key=args.get("assembly_key", "ext_wall_2x6"),
+                height=args.get("height", 10.0),
+                detail_width=args.get("detail_width", 2.0),
+                include_dimensions=args.get("include_dimensions", True),
+                include_labels=args.get("include_labels", True)
+            )
 
         # --- SEARCH: Family library search ---
         if tool_name in ["search_family_library", "search_families", "search_library", "find_family"]:

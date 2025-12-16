@@ -1,0 +1,77 @@
+{
+  "assemblies": [
+    {
+      "key": "ext_brick_2x6",
+      "name": "Exterior Wall - Brick Veneer",
+      "type": "wall",
+      "is_exterior": true,
+      "is_load_bearing": true,
+      "r_value": 21,
+      "fire_rating": "1-hour",
+      "layers": [
+        {"name": "Brick Veneer", "thickness": 4.0, "type": "cladding", "material": "masonry", "color": [180, 80, 60]},
+        {"name": "Air Cavity", "thickness": 1.0, "type": "air_gap", "material": "air"},
+        {"name": "Weather Resistive Barrier", "thickness": 0.01, "type": "membrane", "material": "wrb", "wraps": true},
+        {"name": "Exterior Sheathing", "thickness": 0.5, "type": "sheathing", "material": "plywood", "structural": true},
+        {"name": "2x6 Stud Cavity", "thickness": 5.5, "type": "structure", "material": "lumber", "spacing": 16, "cavity_fill": "R-21 Batt"},
+        {"name": "Vapor Retarder", "thickness": 0.006, "type": "membrane", "material": "poly"},
+        {"name": "Gypsum Board", "thickness": 0.625, "type": "finish", "material": "gypsum"}
+      ]
+    },
+    {
+      "key": "ext_stucco_2x4",
+      "name": "Exterior Wall - Stucco",
+      "type": "wall",
+      "is_exterior": true,
+      "is_load_bearing": true,
+      "r_value": 13,
+      "layers": [
+        {"name": "Stucco", "thickness": 0.875, "type": "cladding", "material": "cement", "color": [220, 210, 190]},
+        {"name": "Wire Lath", "thickness": 0.125, "type": "substrate", "material": "metal"},
+        {"name": "Building Paper", "thickness": 0.01, "type": "membrane", "material": "membrane"},
+        {"name": "Exterior Sheathing", "thickness": 0.5, "type": "sheathing", "material": "plywood"},
+        {"name": "2x4 Stud Cavity", "thickness": 3.5, "type": "structure", "material": "lumber", "spacing": 16, "cavity_fill": "R-13 Batt"},
+        {"name": "Gypsum Board", "thickness": 0.5, "type": "finish", "material": "gypsum"}
+      ]
+    },
+    {
+      "key": "int_plumbing",
+      "name": "Interior Wall - Plumbing",
+      "type": "wall",
+      "is_exterior": false,
+      "is_load_bearing": false,
+      "r_value": 0,
+      "layers": [
+        {"name": "Cement Board", "thickness": 0.5, "type": "substrate", "material": "cement"},
+        {"name": "2x6 Stud Cavity", "thickness": 5.5, "type": "structure", "material": "lumber", "spacing": 16},
+        {"name": "Gypsum Board", "thickness": 0.625, "type": "finish", "material": "gypsum"}
+      ]
+    },
+    {
+      "key": "floor_concrete",
+      "name": "Concrete Slab on Grade",
+      "type": "floor",
+      "r_value": 10,
+      "layers": [
+        {"name": "Floor Finish", "thickness": 0.375, "type": "finish", "material": "wood", "color": [180, 140, 100]},
+        {"name": "Concrete Slab", "thickness": 4.0, "type": "structure", "material": "concrete", "structural": true, "color": [180, 180, 180]},
+        {"name": "Vapor Barrier", "thickness": 0.01, "type": "membrane", "material": "poly"},
+        {"name": "Rigid Insulation", "thickness": 2.0, "type": "insulation", "material": "foam", "color": [200, 200, 255]},
+        {"name": "Gravel Base", "thickness": 4.0, "type": "substrate", "material": "gravel", "color": [160, 160, 160]}
+      ]
+    },
+    {
+      "key": "roof_flat",
+      "name": "Flat Roof - TPO",
+      "type": "roof",
+      "r_value": 30,
+      "layers": [
+        {"name": "TPO Membrane", "thickness": 0.06, "type": "membrane", "material": "plastic", "color": [240, 240, 240]},
+        {"name": "Cover Board", "thickness": 0.5, "type": "sheathing", "material": "gypsum"},
+        {"name": "Rigid Insulation", "thickness": 4.5, "type": "insulation", "material": "foam", "color": [255, 230, 200]},
+        {"name": "Vapor Retarder", "thickness": 0.01, "type": "membrane", "material": "poly"},
+        {"name": "Metal Deck", "thickness": 1.5, "type": "structure", "material": "steel", "structural": true, "color": [200, 200, 200]}
+      ]
+    }
+  ]
+}
