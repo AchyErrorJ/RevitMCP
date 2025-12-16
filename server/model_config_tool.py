@@ -230,6 +230,171 @@ def set_all_same_server(api_url: str, vision_model: str, text_model: str) -> boo
 
 
 # =============================================================================
+# LM STUDIO INTEGRATION
+# =============================================================================
+
+def discover_lm_studio(port: int = 1234) -> Dict[str, Any]:
+    """
+    Discover LM Studio and list loaded models.
+
+    Args:
+        port: LM Studio port (default 1234)
+
+    Returns:
+        Dict with status and available models
+    """
+    url = f"http://localhost:{port}/v1"
+
+    try:
+        response = requests.get(f"{url}/models", timeout=5)
+        if response.status_code == 200:
+            data = response.json()
+            models = data.get("data", [])
+
+            # Extract model info
+            model_list = []
+            for m in models:
+                model_id = m.get("id", "unknown")
+                model_list.append({
+                    "id": model_id,
+                    "owned_by": m.get("owned_by", ""),
+                    # Try to detect if it's a vision model
+                    "is_vision": any(v in model_id.lower() for v in ["vl", "vision", "llava", "qwen-vl"])
+                })
+
+            return {
+                "success": True,
+                "status": "online",
+                "url": url,
+                "port": port,
+                "models": model_list,
+                "model_count": len(model_list)
+            }
+        else:
+            return {
+                "success": False,
+                "status": "error",
+                "error": f"HTTP {response.status_code}"
+            }
+    except requests.exceptions.ConnectionError:
+        return {
+            "success": False,
+            "status": "offline",
+            "port": port,
+            "error": "LM Studio not running or not on this port"
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "status": "error",
+            "error": str(e)
+        }
+
+
+def auto_configure_from_lm_studio(port: int = 1234) -> Dict[str, Any]:
+    """
+    Auto-configure models based on what's loaded in LM Studio.
+
+    Args:
+        port: LM Studio port
+
+    Returns:
+        Configuration result
+    """
+    print(f"\n🔍 Discovering LM Studio on port {port}...")
+
+    discovery = discover_lm_studio(port)
+
+    if not discovery.get("success"):
+        print(f"❌ {discovery.get('error', 'Could not connect to LM Studio')}")
+        return discovery
+
+    models = discovery.get("models", [])
+
+    if not models:
+        print("⚠️  LM Studio is running but no models are loaded.")
+        print("   Load a model in LM Studio first, then run this again.")
+        return {
+            "success": False,
+            "error": "No models loaded in LM Studio"
+        }
+
+    print(f"\n📦 Found {len(models)} model(s) in LM Studio:")
+    for i, m in enumerate(models):
+        vision_tag = " 👁️ [VISION]" if m.get("is_vision") else ""
+        print(f"   {i+1}. {m['id']}{vision_tag}")
+
+    # Try to find vision and text models
+    vision_models = [m for m in models if m.get("is_vision")]
+    text_models = [m for m in models if not m.get("is_vision")]
+
+    # Auto-select
+    if vision_models:
+        vision_model_id = vision_models[0]["id"]
+        print(f"\n✅ Auto-selected vision model: {vision_model_id}")
+    else:
+        # Use first available for vision (user may have a vision model not detected)
+        vision_model_id = models[0]["id"]
+        print(f"\n⚠️  No vision model detected, using: {vision_model_id}")
+
+    if text_models:
+        text_model_id = text_models[0]["id"]
+        print(f"✅ Auto-selected text model: {text_model_id}")
+    elif len(models) > 1:
+        # Use second model for text
+        text_model_id = models[1]["id"]
+        print(f"✅ Using second model for text: {text_model_id}")
+    else:
+        # Same model for both
+        text_model_id = vision_model_id
+        print(f"⚠️  Only one model loaded, using for both vision and text")
+
+    # Configure
+    url = f"http://localhost:{port}/v1"
+    success = set_all_same_server(url, vision_model_id, text_model_id)
+
+    if success:
+        return {
+            "success": True,
+            "url": url,
+            "vision_model": vision_model_id,
+            "text_model": text_model_id,
+            "models_found": len(models)
+        }
+    else:
+        return {
+            "success": False,
+            "error": "Failed to save configuration"
+        }
+
+
+def scan_lm_studio_ports() -> Dict[str, Any]:
+    """Scan common ports for LM Studio instances"""
+    common_ports = [1234, 1235, 8080, 8000, 5000]
+    found = []
+
+    print("\n🔍 Scanning for LM Studio instances...")
+
+    for port in common_ports:
+        result = discover_lm_studio(port)
+        if result.get("success"):
+            found.append({
+                "port": port,
+                "models": result.get("models", []),
+                "model_count": result.get("model_count", 0)
+            })
+            print(f"   ✅ Port {port}: {result.get('model_count', 0)} model(s)")
+        else:
+            print(f"   ⬚  Port {port}: not active")
+
+    return {
+        "success": True,
+        "instances_found": len(found),
+        "instances": found
+    }
+
+
+# =============================================================================
 # TESTING
 # =============================================================================
 
@@ -373,32 +538,32 @@ def show_quick_setup():
 ║              QUICK SETUP GUIDE                               ║
 ╠══════════════════════════════════════════════════════════════╣
 ║                                                              ║
-║  OPTION 1: Same server for all models (LM Studio)            ║
+║  EASIEST: Auto-detect from LM Studio                         ║
+║  ─────────────────────────────────────────────────────────── ║
+║  1. Load your models in LM Studio                            ║
+║  2. Run:  python model_config_tool.py lmstudio               ║
+║     (Auto-detects and configures everything!)                ║
+║                                                              ║
+║  OPTION 2: Manual same-server setup                          ║
 ║  ─────────────────────────────────────────────────────────── ║
 ║  python model_config_tool.py same-server \\                   ║
 ║      http://localhost:1234 \\                                 ║
 ║      qwen-3-vl-4b \\                                          ║
 ║      qwen-0.5b                                               ║
 ║                                                              ║
-║  OPTION 2: Configure individual models                       ║
+║  OPTION 3: Configure individual models                       ║
 ║  ─────────────────────────────────────────────────────────── ║
 ║  python model_config_tool.py set vision1 \\                   ║
 ║      http://localhost:1234/v1 qwen-3-vl-4b                   ║
 ║                                                              ║
-║  python model_config_tool.py set text1 \\                     ║
-║      http://localhost:1235/v1 qwen-0.5b                      ║
-║                                                              ║
-║  OPTION 3: Interactive setup                                 ║
-║  ─────────────────────────────────────────────────────────── ║
-║  python model_config_tool.py setup                           ║
-║                                                              ║
 ║  OTHER COMMANDS                                              ║
 ║  ─────────────────────────────────────────────────────────── ║
-║  show     - Display current configuration                    ║
-║  test     - Test all model endpoints                         ║
-║  reset    - Reset to default configuration                   ║
-║  disable  - Disable a model slot (e.g., disable text3)       ║
-║  enable   - Enable a model slot                              ║
+║  lmstudio  - Auto-detect models from LM Studio (easiest!)    ║
+║  scan      - Scan for LM Studio on multiple ports            ║
+║  show      - Display current configuration                   ║
+║  test      - Test all model endpoints                        ║
+║  setup     - Interactive setup wizard                        ║
+║  reset     - Reset to default configuration                  ║
 ║                                                              ║
 ╚══════════════════════════════════════════════════════════════╝
 """)
@@ -566,11 +731,22 @@ def configure_models_tool(
         save_config(config)
         return {"success": True, "message": "Reset to defaults"}
 
+    elif mode == "lmstudio":
+        port = kwargs.get("port", 1234)
+        return auto_configure_from_lm_studio(port)
+
+    elif mode == "discover":
+        port = kwargs.get("port", 1234)
+        return discover_lm_studio(port)
+
+    elif mode == "scan":
+        return scan_lm_studio_ports()
+
     else:
         return {
             "success": False,
             "error": f"Unknown mode: {mode}",
-            "available_modes": ["show", "set", "same-server", "test", "reset"]
+            "available_modes": ["show", "set", "same-server", "test", "reset", "lmstudio", "discover", "scan"]
         }
 
 
@@ -632,6 +808,20 @@ def main():
         config[key]["enabled"] = (command == "enable")
         save_config(config)
         print(f"{'✅ Enabled' if command == 'enable' else '⏸️ Disabled'}: {slot}")
+
+    elif command == "lmstudio":
+        # Auto-detect and configure from LM Studio
+        port = 1234
+        if len(sys.argv) > 2:
+            try:
+                port = int(sys.argv[2])
+            except ValueError:
+                pass
+        auto_configure_from_lm_studio(port)
+
+    elif command == "scan":
+        # Scan for LM Studio instances
+        scan_lm_studio_ports()
 
     elif command == "help":
         show_quick_setup()

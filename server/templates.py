@@ -1295,6 +1295,29 @@ def detect_model_config_template(query_lower: str, variables: Dict = None) -> Op
             ]
         }
 
+    # LM Studio auto-detect
+    if any(t in query_lower for t in ["detect lm studio", "lm studio", "auto detect models",
+                                       "find models", "discover models", "detect models"]):
+        print(f"   🎯 Model Config Template: LM Studio Auto-Detect")
+        return {
+            "name": "Auto-Detect LM Studio Models",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "configure_models", "args": {"mode": "lmstudio"}}
+            ]
+        }
+
+    # Scan for model servers
+    if any(t in query_lower for t in ["scan for models", "scan ports", "find servers"]):
+        print(f"   🎯 Model Config Template: Scan Ports")
+        return {
+            "name": "Scan for Model Servers",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "configure_models", "args": {"mode": "scan"}}
+            ]
+        }
+
     # Configure models - needs input
     if any(t in query_lower for t in ["configure models", "setup models", "set models",
                                        "model setup", "configure vision"]):
