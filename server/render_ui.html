@@ -3257,21 +3257,22 @@
 
             let html = '';
             for (const [cat, elements] of Object.entries(categories).sort()) {
+                const safeCat = cat.replace(/[^a-zA-Z]/g, '');
                 html += `<div style="margin-bottom:8px;">
                     <div style="font-weight:bold; color:#8af; margin-bottom:4px;">
-                        <input type="checkbox" onchange="toggleRevitCategory('${cat}', this.checked)"> ${cat} (${elements.length})
-                    </div>`;
-                for (const elem of elements.slice(0, 10)) { // Show first 10 per category
+                        <input type="checkbox" class="cat-cb-${safeCat}" onchange="toggleRevitCategory('${cat}', this.checked)"> ${cat} (${elements.length})
+                    </div>
+                    <div style="max-height:120px; overflow-y:auto;">`;
+                // Show ALL elements
+                for (const elem of elements) {
                     const colorStr = elem.color ? `rgb(${elem.color[0]},${elem.color[1]},${elem.color[2]})` : '#888';
                     html += `<label style="display:flex; align-items:center; gap:4px; padding:2px 0; font-size:11px;">
-                        <input type="checkbox" class="revit-element-cb" data-id="${elem.id}" data-category="${cat}">
+                        <input type="checkbox" class="revit-element-cb revit-cat-${safeCat}" data-id="${elem.id}" data-category="${cat}">
                         <span style="width:12px; height:12px; background:${colorStr}; border-radius:2px;"></span>
                         <span style="color:#aaa;">${elem.id}</span>
                     </label>`;
                 }
-                if (elements.length > 10) {
-                    html += `<div style="font-size:10px; color:#666;">...and ${elements.length - 10} more</div>`;
-                }
+                html += '</div>';
                 html += '</div>';
             }
 
@@ -3280,7 +3281,8 @@
         }
 
         function toggleRevitCategory(cat, checked) {
-            document.querySelectorAll(`.revit-element-cb[data-category="${cat}"]`).forEach(cb => {
+            const safeCat = cat.replace(/[^a-zA-Z]/g, '');
+            document.querySelectorAll(`.revit-cat-${safeCat}`).forEach(cb => {
                 cb.checked = checked;
             });
         }
