@@ -1,9 +1,25 @@
 ﻿import json
 import math
+import os
 import re
 import requests
 import statistics
+from pathlib import Path
 from typing import List, Dict, Any
+
+
+def _get_vision_model_from_config() -> str:
+    """Load vision model name from config file"""
+    config_path = Path(os.getenv('APPDATA', os.path.expanduser('~'))) / 'RevitMCP' / 'models' / 'multi_model_config.json'
+    if config_path.exists():
+        try:
+            with open(config_path) as f:
+                config = json.load(f)
+            return config.get("vision_primary", {}).get("model_id", "qwen/qwen3-vl-4b")
+        except:
+            pass
+    return "qwen/qwen3-vl-4b"
+
 
 class VisionProcessor:
     """
@@ -232,8 +248,10 @@ CRITICAL RULES:
 
     def _query_vision_model(self, b64_image: str) -> Dict:
         if "," in b64_image: b64_image = b64_image.split(",")[1]
+        vision_model = _get_vision_model_from_config()
+        print(f"   [*] Using vision model: {vision_model}")
         payload = {
-            "model": "qwen-vl-chat", 
+            "model": vision_model,
             "messages": [{"role": "user", "content": [{"type": "text", "text": self.system_prompt}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_image}"}}]}],
             "temperature": 0.1, "max_tokens": 1000
         }
