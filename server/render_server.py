@@ -3078,6 +3078,227 @@ def revit_enhance_with_mask():
         return jsonify({"error": str(e)}), 500
 
 
+def color_match_histogram(source_img, target_img, mask_img=None):
+    """
+    Match the color distribution of source_img to target_img.
+    If mask provided, only match colors in masked region.
+    Uses histogram matching for better color consistency.
+    """
+    import cv2
+
+    source = np.array(source_img).astype(np.float32)
+    target = np.array(target_img).astype(np.float32)
+
+    if mask_img is not None:
+        mask = np.array(mask_img)
+        if len(mask.shape) == 2:
+            mask = mask[:, :, np.newaxis]
+        mask = mask / 255.0
+    else:
+        mask = np.ones_like(source[:, :, :1])
+
+    result = source.copy()
+
+    # Match each channel
+    for c in range(3):
+        # Get pixels in masked region from source
+        src_pixels = source[:, :, c][mask[:, :, 0] > 0.5]
+        # Get pixels from target (use whole image as reference)
+        tgt_pixels = target[:, :, c].flatten()
+
+        if len(src_pixels) == 0:
+            continue
+
+        # Calculate mean and std
+        src_mean, src_std = src_pixels.mean(), src_pixels.std() + 1e-6
+        tgt_mean, tgt_std = tgt_pixels.mean(), tgt_pixels.std() + 1e-6
+
+        # Normalize and rescale
+        normalized = (source[:, :, c] - src_mean) / src_std
+        matched = normalized * tgt_std + tgt_mean
+
+        # Only apply to masked region
+        result[:, :, c] = source[:, :, c] * (1 - mask[:, :, 0]) + matched * mask[:, :, 0]
+
+    result = np.clip(result, 0, 255).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+@app.route('/api/color_match', methods=['POST'])
+def api_color_match():
+    """
+    Apply color matching to blend enhanced areas with the base image.
+    """
+    data = request.json or {}
+    strength = data.get('strength', 1.0)  # 0-1, how much to apply color match
+
+    t0 = time.time()
+
+    # Load images
+    base_path = state.out_dir / "base.png"
+    enhanced_path = state.out_dir / "enhanced.png"
+    mask_path = state.out_dir / "revit_element_mask.png"
+
+    if not enhanced_path.exists():
+        return jsonify({"error": "No enhanced image found"}), 404
+    if not base_path.exists():
+        return jsonify({"error": "No base image found"}), 404
+
+    enhanced = Image.open(enhanced_path).convert("RGB")
+    base = Image.open(base_path).convert("RGB")
+
+    mask = None
+    if mask_path.exists():
+        mask = Image.open(mask_path).convert("L")
+
+    # Apply color matching
+    matched = color_match_histogram(enhanced, base, mask)
+
+    # Blend based on strength
+    if strength < 1.0:
+        enhanced_arr = np.array(enhanced).astype(np.float32)
+        matched_arr = np.array(matched).astype(np.float32)
+        blended = enhanced_arr * (1 - strength) + matched_arr * strength
+        matched = Image.fromarray(blended.astype(np.uint8))
+
+    # Save result
+    matched.save(enhanced_path)
+
+    elapsed = time.time() - t0
+
+    # Return base64
+    buffered = io.BytesIO()
+    matched.save(buffered, format="PNG")
+    img_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+    return jsonify({
+        "status": "ok",
+        "time": elapsed,
+        "strength": strength,
+        "image": img_b64
+    })
+
+
+@app.route('/api/revit/extract_channels', methods=['POST'])
+def revit_extract_channels():
+    """
+    Extract depth, normals, and element IDs from Revit-exported OBJ.
+    Uses the camera from Revit's camera.json for perfect alignment.
+    """
+    data = request.json or {}
+    width = data.get('width', 960)
+    height = data.get('height', 540)
+
+    t0 = time.time()
+
+    # Load Revit OBJ
+    obj_path = Path(r"C:\Users\jerro\Desktop\channel_test\element_ids.obj")
+    cam_path = Path(r"C:\Users\jerro\Desktop\channel_test\camera.json")
+
+    if not obj_path.exists():
+        return jsonify({"error": f"Revit OBJ not found: {obj_path}. Export from Revit first."}), 404
+
+    try:
+        import pyrender
+        import trimesh
+
+        # Load mesh
+        print(f"Loading Revit OBJ: {obj_path}")
+        scene_or_mesh = trimesh.load(str(obj_path), process=False)
+
+        if isinstance(scene_or_mesh, trimesh.Scene):
+            meshes = list(scene_or_mesh.geometry.values())
+            combined = trimesh.util.concatenate(meshes)
+        else:
+            combined = scene_or_mesh
+
+        # Load camera
+        cam_data = None
+        if cam_path.exists():
+            with open(cam_path, 'r') as f:
+                cam_data = json.load(f)
+            print(f"Loaded camera from {cam_path}")
+
+        # Setup pyrender scene
+        render_scene = pyrender.Scene(bg_color=[0, 0, 0, 0])
+
+        # Add mesh with default material for depth/normals
+        mesh = pyrender.Mesh.from_trimesh(combined)
+        render_scene.add(mesh)
+
+        # Setup camera
+        if cam_data and cam_data.get('IsPerspective', True):
+            fov = cam_data.get('FieldOfView', 0.785)
+            camera = pyrender.PerspectiveCamera(yfov=fov, aspectRatio=width/height)
+
+            eye = np.array(cam_data['Eye'])
+            forward = np.array(cam_data['Forward'])
+            up = np.array(cam_data['Up'])
+
+            # Build camera matrix
+            forward = forward / np.linalg.norm(forward)
+            right = np.cross(forward, up)
+            right = right / np.linalg.norm(right)
+            up = np.cross(right, forward)
+
+            camera_pose = np.eye(4)
+            camera_pose[:3, 0] = right
+            camera_pose[:3, 1] = up
+            camera_pose[:3, 2] = -forward
+            camera_pose[:3, 3] = eye
+        else:
+            # Fallback to auto camera
+            bounds = combined.bounds
+            center = (bounds[0] + bounds[1]) / 2
+            size = np.linalg.norm(bounds[1] - bounds[0])
+
+            camera = pyrender.PerspectiveCamera(yfov=np.pi/4, aspectRatio=width/height)
+            camera_pose = np.eye(4)
+            camera_pose[:3, 3] = center + np.array([0, 0, size])
+
+        render_scene.add(camera, pose=camera_pose)
+
+        # Add light
+        light = pyrender.DirectionalLight(color=[1.0, 1.0, 1.0], intensity=3.0)
+        render_scene.add(light, pose=camera_pose)
+
+        # Render depth
+        renderer = pyrender.OffscreenRenderer(width, height)
+        _, depth = renderer.render(render_scene)
+
+        # Normalize depth
+        valid_depth = depth[depth > 0]
+        if len(valid_depth) > 0:
+            d_min, d_max = valid_depth.min(), valid_depth.max()
+            depth_normalized = np.zeros_like(depth)
+            mask = depth > 0
+            depth_normalized[mask] = 1.0 - (depth[mask] - d_min) / (d_max - d_min + 1e-6)
+            depth_img = (depth_normalized * 255).astype(np.uint8)
+        else:
+            depth_img = np.zeros((height, width), dtype=np.uint8)
+
+        # Save depth
+        depth_pil = Image.fromarray(depth_img)
+        depth_path = state.out_dir / "depth.png"
+        depth_pil.save(depth_path)
+
+        renderer.delete()
+
+        elapsed = time.time() - t0
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "channels": ["depth"],
+            "resolution": [width, height]
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
 # Pre-load default mesh
 DEFAULT_MESH = "C:\\Users\\jerro\\Desktop\\channel_test\\Small gothic cottage JR 3D View.obj"
 if Path(DEFAULT_MESH).exists():

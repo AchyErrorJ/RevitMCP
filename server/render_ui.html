@@ -1000,6 +1000,66 @@
                 <p style="font-size:10px; color:#666; margin-top:5px;">Use AI to estimate depth/normals from uploaded image - no OBJ needed!</p>
                 <button class="btn-secondary" id="reextractBtn" onclick="reextractChannels()" style="width:100%; margin-top:8px;">🔄 Re-extract from Mesh</button>
                 <p style="font-size:10px; color:#666; margin-top:5px;">Re-render from 3D mesh with current camera</p>
+
+                <!-- Revit Element Tools -->
+                <h3 style="margin-top:15px; color:#8af;">🔷 Revit Elements</h3>
+
+                <details open>
+                    <summary>Export from Revit</summary>
+                    <div style="display:flex; gap:6px; margin:8px 0;">
+                        <button class="btn-primary" style="flex:1; font-size:11px; background:#46a;" onclick="revitExportElementIdsEnhance()">Export IDs</button>
+                        <button class="btn-primary" style="flex:1; font-size:11px; background:#4a4;" onclick="captureRevitViewEnhance()">Capture View</button>
+                    </div>
+                    <button class="btn-secondary" style="width:100%; font-size:11px;" onclick="revitExtractChannelsEnhance()">Extract Channels from OBJ</button>
+                    <div id="revitExportStatusEnhance" class="status" style="display:none; margin-top:6px;"></div>
+                </details>
+
+                <details>
+                    <summary>Element Selection</summary>
+                    <div id="revitElementListEnhance" style="max-height:120px; overflow-y:auto; background:#1a1a2e; padding:6px; border-radius:4px; margin:8px 0;">
+                        <p style="color:#888; font-size:11px;">Export from Revit to see elements</p>
+                    </div>
+                    <div style="display:flex; gap:6px;">
+                        <button class="btn-secondary" style="flex:1; font-size:11px;" onclick="revitRenderElementIdsEnhance()">Render IDs</button>
+                        <button class="btn-secondary" style="flex:1; font-size:11px;" onclick="revitGenerateMaskEnhance()">Gen Mask</button>
+                    </div>
+                </details>
+
+                <details>
+                    <summary>Element Enhancement</summary>
+                    <select id="revitEnhanceModeEnhance" style="width:100%; font-size:11px; margin:8px 0;">
+                        <option value="inpaint">Inpaint (replace masked)</option>
+                        <option value="img2img">Img2Img (blend)</option>
+                    </select>
+                    <textarea id="revitPromptEnhance" rows="2" style="font-size:11px; width:100%;">photorealistic, detailed textures, 4K quality</textarea>
+                    <div class="slider-row" style="margin-top:6px;">
+                        <label style="font-size:11px;">Steps</label>
+                        <input type="range" id="revitStepsEnhance" min="20" max="50" step="5" value="30" oninput="document.getElementById('revitStepsValEnhance').textContent=this.value">
+                        <span class="range-value" id="revitStepsValEnhance">30</span>
+                    </div>
+                    <label style="display:flex; align-items:center; gap:6px; margin:6px 0; font-size:11px;">
+                        <input type="checkbox" id="revitInvertMaskEnhance"> Invert mask
+                    </label>
+                    <button class="btn-primary" style="width:100%; font-size:11px;" onclick="enhanceWithRevitMaskEnhance()">🎨 Enhance Elements</button>
+                </details>
+
+                <details>
+                    <summary>Color Matching</summary>
+                    <p style="font-size:10px; color:#888; margin:6px 0;">Match enhanced areas to base image colors</p>
+                    <div class="slider-row">
+                        <label style="font-size:11px;">Strength</label>
+                        <input type="range" id="colorMatchStrength" min="0" max="1" step="0.1" value="0.8" oninput="document.getElementById('colorMatchStrengthVal').textContent=this.value">
+                        <span class="range-value" id="colorMatchStrengthVal">0.8</span>
+                    </div>
+                    <button class="btn-secondary" style="width:100%; font-size:11px;" onclick="applyColorMatch()">🎨 Apply Color Match</button>
+                </details>
+
+                <details>
+                    <summary>Iterative Workflow</summary>
+                    <p style="font-size:10px; color:#aa8; margin:6px 0;">Set result as new base to continue enhancing different elements</p>
+                    <button class="btn-warning" style="width:100%; font-size:11px;" onclick="setResultAsBaseEnhance()">Set Result → New Base</button>
+                    <div id="setBaseStatusEnhance" class="status" style="display:none; margin-top:6px;"></div>
+                </details>
             </div>
 
             <!-- BOTTOM: Channels in horizontal scroll -->
@@ -2798,6 +2858,310 @@
                 // Refresh base preview
                 showIFCPreview('base');
 
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        // ============================================================
+        // ENHANCE TAB - REVIT ELEMENT TOOLS
+        // ============================================================
+
+        let revitElementMapEnhance = null;
+        let revitSelectedElementsEnhance = [];
+
+        async function revitExportElementIdsEnhance() {
+            const status = document.getElementById('revitExportStatusEnhance');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Exporting from Revit...';
+
+            try {
+                const resp = await fetch('/api/revit/export_element_ids', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({})
+                });
+                const data = await resp.json();
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+                status.className = 'status success';
+                status.textContent = `Exported ${data.elementCount} elements`;
+                await loadRevitElementMapEnhance();
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function captureRevitViewEnhance() {
+            const status = document.getElementById('revitExportStatusEnhance');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Capturing Revit view...';
+
+            try {
+                const resp = await fetch('/api/ifc/capture_from_revit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ width: 960, height: 540 })
+                });
+                const data = await resp.json();
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+                status.className = 'status success';
+                status.textContent = `Captured in ${data.time.toFixed(1)}s`;
+                // Update base image in Enhance tab
+                document.getElementById('ai-base').src = '/channel/base?t=' + Date.now();
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function revitExtractChannelsEnhance() {
+            const status = document.getElementById('revitExportStatusEnhance');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Extracting channels from OBJ...';
+
+            try {
+                const resp = await fetch('/api/revit/extract_channels', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ width: 960, height: 540 })
+                });
+                const data = await resp.json();
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+                status.className = 'status success';
+                status.textContent = `Extracted: ${data.channels.join(', ')}`;
+                // Refresh depth thumbnail
+                document.getElementById('ai-depth').src = '/channel/depth?t=' + Date.now();
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function loadRevitElementMapEnhance() {
+            try {
+                const resp = await fetch('/api/revit/element_map');
+                if (resp.ok) {
+                    revitElementMapEnhance = await resp.json();
+                    populateRevitElementListEnhance();
+                }
+            } catch (e) {
+                console.error('Failed to load element map:', e);
+            }
+        }
+
+        function populateRevitElementListEnhance() {
+            const container = document.getElementById('revitElementListEnhance');
+            if (!revitElementMapEnhance || Object.keys(revitElementMapEnhance).length === 0) {
+                container.innerHTML = '<p style="color:#888; font-size:11px;">No elements found</p>';
+                return;
+            }
+
+            // Group by category
+            const byCategory = {};
+            for (const [key, elem] of Object.entries(revitElementMapEnhance)) {
+                const cat = elem.Category || 'Other';
+                if (!byCategory[cat]) byCategory[cat] = [];
+                byCategory[cat].push({ key, ...elem });
+            }
+
+            let html = '';
+            for (const [cat, elements] of Object.entries(byCategory)) {
+                html += `<div style="margin-bottom:6px;">
+                    <label style="display:flex; align-items:center; gap:4px; font-size:11px; color:#8af; cursor:pointer;">
+                        <input type="checkbox" onchange="toggleCategoryEnhance('${cat}', this.checked)">
+                        <strong>${cat}</strong> (${elements.length})
+                    </label>
+                    <div style="margin-left:16px;">`;
+                for (const elem of elements.slice(0, 5)) {
+                    const color = elem.Color || [128, 128, 128];
+                    html += `<label style="display:flex; align-items:center; gap:4px; font-size:10px; cursor:pointer;">
+                        <input type="checkbox" class="elem-cb-enhance elem-cat-${cat.replace(/[^a-zA-Z]/g, '')}"
+                               data-key="${elem.key}" onchange="updateRevitSelectionEnhance()">
+                        <span style="width:10px; height:10px; background:rgb(${color.join(',')}); border-radius:2px;"></span>
+                        ${elem.Name || elem.key}
+                    </label>`;
+                }
+                if (elements.length > 5) {
+                    html += `<span style="font-size:9px; color:#666;">...and ${elements.length - 5} more</span>`;
+                }
+                html += '</div></div>';
+            }
+            container.innerHTML = html;
+        }
+
+        function toggleCategoryEnhance(category, checked) {
+            const safeCat = category.replace(/[^a-zA-Z]/g, '');
+            document.querySelectorAll(`.elem-cat-${safeCat}`).forEach(cb => cb.checked = checked);
+            updateRevitSelectionEnhance();
+        }
+
+        function updateRevitSelectionEnhance() {
+            revitSelectedElementsEnhance = [];
+            document.querySelectorAll('.elem-cb-enhance:checked').forEach(cb => {
+                revitSelectedElementsEnhance.push(cb.dataset.key);
+            });
+        }
+
+        async function revitRenderElementIdsEnhance() {
+            const status = document.getElementById('revitExportStatusEnhance');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Rendering element IDs...';
+
+            try {
+                const resp = await fetch('/api/revit/render_element_ids', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({})
+                });
+                const data = await resp.json();
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+                status.className = 'status success';
+                status.textContent = 'Element IDs rendered';
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function revitGenerateMaskEnhance() {
+            if (revitSelectedElementsEnhance.length === 0) {
+                alert('Select elements first');
+                return;
+            }
+
+            const status = document.getElementById('revitExportStatusEnhance');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Generating mask...';
+
+            try {
+                const resp = await fetch('/api/revit/element_mask', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ elements: revitSelectedElementsEnhance })
+                });
+                const data = await resp.json();
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+                status.className = 'status success';
+                status.textContent = `Mask: ${data.matchedPixels} pixels`;
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function enhanceWithRevitMaskEnhance() {
+            const status = document.getElementById('revitExportStatusEnhance');
+            status.style.display = 'block';
+            status.className = 'status loading';
+
+            const mode = document.getElementById('revitEnhanceModeEnhance').value;
+            status.textContent = mode === 'inpaint' ? 'Inpainting...' : 'Enhancing...';
+
+            try {
+                const resp = await fetch('/api/revit/enhance_with_mask', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        mode: mode,
+                        prompt: document.getElementById('revitPromptEnhance').value,
+                        steps: parseInt(document.getElementById('revitStepsEnhance').value),
+                        invert: document.getElementById('revitInvertMaskEnhance').checked,
+                        guidance: 7.5
+                    })
+                });
+                const data = await resp.json();
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+                const timeStr = data.time > 60 ? `${(data.time/60).toFixed(1)}min` : `${data.time.toFixed(1)}s`;
+                status.className = 'status success';
+                status.textContent = `Enhanced in ${timeStr}`;
+                // Update result in Enhance tab
+                document.getElementById('ai-result').src = '/channel/enhanced?t=' + Date.now();
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function applyColorMatch() {
+            const status = document.getElementById('revitExportStatusEnhance');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Applying color match...';
+
+            try {
+                const resp = await fetch('/api/color_match', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        strength: parseFloat(document.getElementById('colorMatchStrength').value)
+                    })
+                });
+                const data = await resp.json();
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+                status.className = 'status success';
+                status.textContent = `Color matched (${data.strength})`;
+                document.getElementById('ai-result').src = '/channel/enhanced?t=' + Date.now();
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function setResultAsBaseEnhance() {
+            const status = document.getElementById('setBaseStatusEnhance');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Setting as base...';
+
+            try {
+                const resp = await fetch('/api/set_result_as_base', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                const data = await resp.json();
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+                status.className = 'status success';
+                status.textContent = 'Done! Select new elements.';
+                document.getElementById('ai-base').src = '/channel/base?t=' + Date.now();
             } catch (e) {
                 status.className = 'status error';
                 status.textContent = 'Error: ' + e.message;
