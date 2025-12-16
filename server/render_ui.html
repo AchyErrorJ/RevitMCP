@@ -1278,17 +1278,23 @@
                             <div style="flex:1;">
                                 <label style="font-size:10px; color:#4a8;">Control Type</label>
                                 <select id="controlnetType" style="width:100%; font-size:11px;">
-                                    <option value="depth">Depth</option>
-                                    <option value="canny">Canny Edges</option>
+                                    <option value="depth">Depth (structure)</option>
+                                    <option value="canny">Canny (hard edges)</option>
+                                    <option value="softedge">Softedge/HED (soft edges)</option>
+                                    <option value="lineart">Lineart (clean lines)</option>
+                                    <option value="mlsd">MLSD (straight lines)</option>
+                                    <option value="tile">Tile (detail preserve)</option>
                                     <option value="depth+canny">Depth + Canny</option>
+                                    <option value="depth+softedge">Depth + Softedge</option>
                                 </select>
                             </div>
                         </div>
                         <div class="slider-row">
                             <label style="font-size:10px; color:#4a8;">Scale</label>
-                            <input type="range" id="controlnetScale" min="0.3" max="0.99" step="0.1" value="0.8" oninput="document.getElementById('controlnetScaleVal').textContent=this.value">
-                            <span class="range-value" id="controlnetScaleVal">0.8</span>
+                            <input type="range" id="controlnetScale" min="0.2" max="0.99" step="0.05" value="0.5" oninput="document.getElementById('controlnetScaleVal').textContent=this.value">
+                            <span class="range-value" id="controlnetScaleVal">0.5</span>
                         </div>
+                        <p style="font-size:9px; color:#a86; margin:4px 0 0 0;">Lower scale = more change. Try 0.3-0.5 if enhancement isn't visible.</p>
                         <p style="font-size:9px; color:#6a6; margin:4px 0 0 0;">Uses depth/edge maps from 3D geometry to preserve structure</p>
                     </div>
 

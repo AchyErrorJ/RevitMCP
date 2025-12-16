@@ -3167,6 +3167,66 @@ def revit_enhance_with_mask():
                 )
                 controlnets.append(controlnet_canny)
 
+            if 'softedge' in controlnet_type:
+                # Softedge/HED - softer edge detection, more creative freedom
+                from controlnet_aux import HEDdetector
+                hed = HEDdetector.from_pretrained('lllyasviel/Annotators')
+                softedge_img = hed(base_img)
+                control_images.append(softedge_img)
+
+                softedge_img.save(state.out_dir / "softedge.png")
+
+                print("Loading ControlNet softedge model...")
+                controlnet_softedge = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-hed",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_softedge)
+
+            if controlnet_type == 'lineart':
+                # Lineart - clean line extraction
+                from controlnet_aux import LineartDetector
+                lineart = LineartDetector.from_pretrained('lllyasviel/Annotators')
+                lineart_img = lineart(base_img)
+                control_images.append(lineart_img)
+
+                lineart_img.save(state.out_dir / "lineart.png")
+
+                print("Loading ControlNet lineart model...")
+                controlnet_lineart = ControlNetModel.from_pretrained(
+                    "lllyasviel/control_v11p_sd15_lineart",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_lineart)
+
+            if controlnet_type == 'mlsd':
+                # MLSD - straight line detection, great for architecture
+                from controlnet_aux import MLSDdetector
+                mlsd = MLSDdetector.from_pretrained('lllyasviel/Annotators')
+                mlsd_img = mlsd(base_img)
+                control_images.append(mlsd_img)
+
+                mlsd_img.save(state.out_dir / "mlsd.png")
+
+                print("Loading ControlNet MLSD model...")
+                controlnet_mlsd = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-mlsd",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_mlsd)
+
+            if controlnet_type == 'tile':
+                # Tile - preserves details while allowing texture changes
+                # For tile, we use the base image directly as control
+                control_images.append(base_img)
+
+                print("Loading ControlNet tile model...")
+                controlnet_tile = ControlNetModel.from_pretrained(
+                    "lllyasviel/control_v11f1e_sd15_tile",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_tile)
+
             if not controlnets:
                 return jsonify({"error": "No valid controlnet type specified"}), 400
 
