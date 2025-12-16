@@ -59,9 +59,9 @@ async def handle_lmstudio_chat(
     model_dict = clients.get("model", {})
     
     if isinstance(model_dict, dict):
-        model_name = model_dict.get("id", "local-model")
+        model_name = model_dict.get("id", "qwen2.5-0.5b-instruct")
     else:
-        model_name = str(model_dict)
+        model_name = str(model_dict) if model_dict else "qwen2.5-0.5b-instruct"
     
     # Build messages with system prompt
     messages = [
