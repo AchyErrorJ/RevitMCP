@@ -2844,7 +2844,7 @@ def revit_element_mask():
         mask = np.zeros((img_array.shape[0], img_array.shape[1]), dtype=np.uint8)
 
         total_matches = 0
-        tolerance = 5  # Allow small color differences due to rendering
+        tolerance = 10  # Allow color differences due to rendering variations
         for color in target_colors:
             # Find pixels matching this color (with tolerance)
             color_arr = np.array(color)
@@ -2915,6 +2915,166 @@ def serve_revit_element_mask():
     if path.exists():
         return send_file(path, mimetype='image/png')
     return "Not found", 404
+
+
+@app.route('/api/set_result_as_base', methods=['POST'])
+def set_result_as_base():
+    """
+    Copy the enhanced result to become the new base image.
+    This enables iterative enhancement workflows.
+    """
+    import shutil
+
+    enhanced_path = state.out_dir / "enhanced.png"
+    base_path = state.out_dir / "base.png"
+
+    if not enhanced_path.exists():
+        return jsonify({"error": "No enhanced result found. Run enhancement first."}), 404
+
+    try:
+        # Backup old base if it exists
+        if base_path.exists():
+            backup_path = state.out_dir / f"base_backup_{int(time.time())}.png"
+            shutil.copy(base_path, backup_path)
+            print(f"Backed up old base to {backup_path}")
+
+        # Copy enhanced to base
+        shutil.copy(enhanced_path, base_path)
+        print(f"Set enhanced result as new base image")
+
+        return jsonify({
+            "status": "ok",
+            "message": "Enhanced result is now the base image",
+            "base_path": str(base_path)
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/revit/enhance_with_mask', methods=['POST'])
+def revit_enhance_with_mask():
+    """
+    Enhance the base image using the Revit element mask.
+    Supports multiple enhancement modes: inpaint, img2img, etc.
+    """
+    data = request.json or {}
+    mode = data.get('mode', 'inpaint')
+    prompt = data.get('prompt', 'photorealistic, high quality, 4K')
+    steps = data.get('steps', 30)
+    strength = data.get('strength', 0.75)
+    guidance = data.get('guidance', 7.5)
+    invert_mask = data.get('invert', False)
+
+    t0 = time.time()
+
+    # Load base image
+    base_path = state.out_dir / "base.png"
+    if not base_path.exists():
+        return jsonify({"error": "No base image. Capture view from Revit first."}), 404
+
+    base_img = Image.open(base_path).convert("RGB")
+
+    # Load mask
+    mask_path = state.out_dir / "revit_element_mask.png"
+    if not mask_path.exists():
+        return jsonify({"error": "No element mask. Generate mask first."}), 404
+
+    mask_img = Image.open(mask_path).convert("L")
+
+    # Invert mask if requested (white = area to modify)
+    if invert_mask:
+        mask_img = Image.eval(mask_img, lambda x: 255 - x)
+
+    try:
+        if mode == 'inpaint':
+            # Use inpainting pipeline
+            from diffusers import StableDiffusionInpaintPipeline
+            import torch
+
+            pipe = StableDiffusionInpaintPipeline.from_pretrained(
+                "runwayml/stable-diffusion-inpainting",
+                torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+            )
+            if torch.cuda.is_available():
+                pipe = pipe.to("cuda")
+
+            # Resize for SD
+            target_size = (512, 512)
+            base_resized = base_img.resize(target_size, Image.LANCZOS)
+            mask_resized = mask_img.resize(target_size, Image.LANCZOS)
+
+            result = pipe(
+                prompt=prompt,
+                image=base_resized,
+                mask_image=mask_resized,
+                num_inference_steps=steps,
+                guidance_scale=guidance
+            ).images[0]
+
+            # Resize back
+            result = result.resize(base_img.size, Image.LANCZOS)
+
+        elif mode == 'img2img':
+            # Use img2img with mask blending
+            from diffusers import StableDiffusionImg2ImgPipeline
+            import torch
+            import numpy as np
+
+            pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
+                "runwayml/stable-diffusion-v1-5",
+                torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+            )
+            if torch.cuda.is_available():
+                pipe = pipe.to("cuda")
+
+            target_size = (512, 512)
+            base_resized = base_img.resize(target_size, Image.LANCZOS)
+
+            enhanced = pipe(
+                prompt=prompt,
+                image=base_resized,
+                strength=strength,
+                num_inference_steps=steps,
+                guidance_scale=guidance
+            ).images[0]
+
+            enhanced = enhanced.resize(base_img.size, Image.LANCZOS)
+
+            # Blend using mask
+            mask_array = np.array(mask_img) / 255.0
+            mask_array = mask_array[:, :, np.newaxis]
+
+            base_array = np.array(base_img)
+            enhanced_array = np.array(enhanced)
+
+            result_array = (enhanced_array * mask_array + base_array * (1 - mask_array)).astype(np.uint8)
+            result = Image.fromarray(result_array)
+
+        else:
+            return jsonify({"error": f"Unknown mode: {mode}"}), 400
+
+        # Save result
+        result_path = state.out_dir / "enhanced.png"
+        result.save(result_path)
+
+        elapsed = time.time() - t0
+
+        # Return base64
+        buffered = io.BytesIO()
+        result.save(buffered, format="PNG")
+        img_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "mode": mode,
+            "image": img_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
 
 
 # Pre-load default mesh
