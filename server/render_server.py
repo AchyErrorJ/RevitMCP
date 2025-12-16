@@ -2985,11 +2985,14 @@ def revit_enhance_with_mask():
     """
     data = request.json or {}
     mode = data.get('mode', 'inpaint')
+    model = data.get('model', 'sd15')  # sd15 or sdxl
     prompt = data.get('prompt', 'photorealistic, high quality, 4K')
     steps = data.get('steps', 30)
     strength = data.get('strength', 0.75)
     guidance = data.get('guidance', 7.5)
     invert_mask = data.get('invert', False)
+    feather = data.get('feather', 15)  # Edge feathering in pixels
+    color_match = data.get('color_match', True)  # Auto color matching
 
     t0 = time.time()
 
@@ -2999,6 +3002,7 @@ def revit_enhance_with_mask():
         return jsonify({"error": "No base image. Capture view from Revit first."}), 404
 
     base_img = Image.open(base_path).convert("RGB")
+    original_size = base_img.size
 
     # Load mask
     mask_path = state.out_dir / "revit_element_mask.png"
@@ -3011,34 +3015,79 @@ def revit_enhance_with_mask():
     if invert_mask:
         mask_img = Image.eval(mask_img, lambda x: 255 - x)
 
+    # Apply feathering to mask edges for smoother blending
+    if feather > 0:
+        from PIL import ImageFilter
+        mask_img = mask_img.filter(ImageFilter.GaussianBlur(radius=feather))
+
     try:
+        import torch
+
         if mode == 'inpaint':
-            # Use inpainting pipeline
-            from diffusers import StableDiffusionInpaintPipeline
-            import torch
+            if model == 'sdxl':
+                # SDXL Inpainting - higher quality
+                from diffusers import StableDiffusionXLInpaintPipeline
+                print("Loading SDXL inpainting model (first time may download ~6GB)...")
 
-            pipe = StableDiffusionInpaintPipeline.from_pretrained(
-                "runwayml/stable-diffusion-inpainting",
-                torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
-            )
-            if torch.cuda.is_available():
-                pipe = pipe.to("cuda")
+                pipe = StableDiffusionXLInpaintPipeline.from_pretrained(
+                    "diffusers/stable-diffusion-xl-1.0-inpainting-0.1",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+                    variant="fp16" if torch.cuda.is_available() else None
+                )
+                if torch.cuda.is_available():
+                    pipe = pipe.to("cuda")
+                    pipe.enable_model_cpu_offload()
 
-            # Resize for SD
-            target_size = (512, 512)
-            base_resized = base_img.resize(target_size, Image.LANCZOS)
-            mask_resized = mask_img.resize(target_size, Image.LANCZOS)
+                # SDXL uses 1024x1024
+                target_size = (1024, 1024)
+                base_resized = base_img.resize(target_size, Image.LANCZOS)
+                mask_resized = mask_img.resize(target_size, Image.LANCZOS)
 
-            result = pipe(
-                prompt=prompt,
-                image=base_resized,
-                mask_image=mask_resized,
-                num_inference_steps=steps,
-                guidance_scale=guidance
-            ).images[0]
+                result = pipe(
+                    prompt=prompt,
+                    image=base_resized,
+                    mask_image=mask_resized,
+                    num_inference_steps=steps,
+                    guidance_scale=guidance,
+                    strength=0.99
+                ).images[0]
 
-            # Resize back
-            result = result.resize(base_img.size, Image.LANCZOS)
+            else:
+                # SD 1.5 Inpainting - faster
+                from diffusers import StableDiffusionInpaintPipeline
+
+                pipe = StableDiffusionInpaintPipeline.from_pretrained(
+                    "runwayml/stable-diffusion-inpainting",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                if torch.cuda.is_available():
+                    pipe = pipe.to("cuda")
+
+                # SD 1.5 uses 512x512
+                target_size = (512, 512)
+                base_resized = base_img.resize(target_size, Image.LANCZOS)
+                mask_resized = mask_img.resize(target_size, Image.LANCZOS)
+
+                result = pipe(
+                    prompt=prompt,
+                    image=base_resized,
+                    mask_image=mask_resized,
+                    num_inference_steps=steps,
+                    guidance_scale=guidance
+                ).images[0]
+
+            # Resize back to original
+            result = result.resize(original_size, Image.LANCZOS)
+
+            # Blend result with original using feathered mask for smooth edges
+            result_array = np.array(result).astype(np.float32)
+            base_array = np.array(base_img).astype(np.float32)
+            mask_array = np.array(mask_img.resize(original_size, Image.LANCZOS)).astype(np.float32) / 255.0
+            mask_array = mask_array[:, :, np.newaxis]
+
+            # Blend: result where mask is white, base where mask is black
+            blended = result_array * mask_array + base_array * (1 - mask_array)
+            result = Image.fromarray(blended.astype(np.uint8))
 
         elif mode == 'img2img':
             # Use img2img with mask blending
@@ -3078,6 +3127,11 @@ def revit_enhance_with_mask():
 
         else:
             return jsonify({"error": f"Unknown mode: {mode}"}), 400
+
+        # Auto color matching if enabled
+        if color_match:
+            print("Applying automatic color matching...")
+            result = color_match_histogram(result, base_img, mask_img.resize(original_size, Image.LANCZOS))
 
         # Save result
         result_path = state.out_dir / "enhanced.png"
