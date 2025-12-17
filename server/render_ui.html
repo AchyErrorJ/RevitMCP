@@ -1286,17 +1286,26 @@
                             <div style="flex:1;">
                                 <label style="font-size:10px; color:#4a8;">Control Type</label>
                                 <select id="controlnetType" style="width:100%; font-size:11px;">
-                                    <option value="depth">Depth (structure)</option>
-                                    <option value="normal">Normal (surface direction)</option>
-                                    <option value="canny">Canny (hard edges)</option>
-                                    <option value="softedge">Softedge/HED (soft edges)</option>
-                                    <option value="lineart">Lineart (clean lines)</option>
-                                    <option value="mlsd">MLSD (straight lines)</option>
-                                    <option value="tile">Tile (detail preserve)</option>
-                                    <option value="depth+canny">Depth + Canny</option>
-                                    <option value="depth+softedge">Depth + Softedge</option>
-                                    <option value="depth+normal">Depth + Normal</option>
-                                    <option value="normal+softedge">Normal + Softedge</option>
+                                    <optgroup label="Single Control">
+                                        <option value="depth">Depth (structure)</option>
+                                        <option value="normal">Normal (surface direction)</option>
+                                        <option value="mlsd">MLSD (straight lines) - Best for architecture</option>
+                                        <option value="lineart">Lineart (clean lines)</option>
+                                        <option value="canny">Canny (hard edges)</option>
+                                        <option value="softedge">Softedge/HED (soft edges)</option>
+                                        <option value="tile">Tile (detail preserve)</option>
+                                    </optgroup>
+                                    <optgroup label="Architecture Combos (Recommended)">
+                                        <option value="depth+mlsd">Depth + MLSD (structure + straight lines)</option>
+                                        <option value="depth+normal">Depth + Normal (structure + surface)</option>
+                                        <option value="depth+lineart">Depth + Lineart (structure + clean lines)</option>
+                                        <option value="mlsd+tile">MLSD + Tile (lines + detail)</option>
+                                    </optgroup>
+                                    <optgroup label="Other Combos">
+                                        <option value="depth+canny">Depth + Canny</option>
+                                        <option value="depth+softedge">Depth + Softedge</option>
+                                        <option value="normal+softedge">Normal + Softedge</option>
+                                    </optgroup>
                                 </select>
                             </div>
                         </div>
@@ -1309,8 +1318,37 @@
                         <p style="font-size:9px; color:#6a6; margin:4px 0 0 0;">Depth=structure, Normal=surface direction (roof angles), Edges=outlines</p>
                     </div>
 
-                    <label style="font-size:12px;">Prompt:</label>
-                    <textarea id="ifcPrompt" rows="2" style="font-size:11px;">photorealistic brick texture, detailed mortar joints, weathered, 4K quality</textarea>
+                    <div style="display:flex; gap:6px; align-items:center; margin-bottom:4px;">
+                        <label style="font-size:12px;">Prompt:</label>
+                        <select id="promptPreset" style="font-size:10px; flex:1;" onchange="applyPromptPreset()">
+                            <option value="">-- Presets --</option>
+                            <optgroup label="Building Materials">
+                                <option value="brick">Brick Wall</option>
+                                <option value="stone">Stone Wall</option>
+                                <option value="stucco">Stucco/Render</option>
+                                <option value="concrete">Concrete</option>
+                                <option value="wood_siding">Wood Siding</option>
+                            </optgroup>
+                            <optgroup label="Roofing">
+                                <option value="slate">Slate Roof</option>
+                                <option value="clay_tiles">Clay Tiles</option>
+                                <option value="metal_roof">Metal Roof</option>
+                                <option value="shingles">Asphalt Shingles</option>
+                            </optgroup>
+                            <optgroup label="Landscaping">
+                                <option value="garden">Garden Landscaping</option>
+                                <option value="lawn">Lawn & Grass</option>
+                                <option value="trees">Trees & Foliage</option>
+                                <option value="paving">Paving & Hardscape</option>
+                            </optgroup>
+                            <optgroup label="Style">
+                                <option value="photoreal">Photorealistic</option>
+                                <option value="archviz">Archviz Studio</option>
+                                <option value="evening">Evening/Dusk</option>
+                            </optgroup>
+                        </select>
+                    </div>
+                    <textarea id="ifcPrompt" rows="2" style="font-size:11px;">photorealistic architectural visualization, high quality materials, professional photography, 8K</textarea>
 
                     <div class="slider-row" style="margin-top:8px;">
                         <label>Steps</label>
@@ -2830,6 +2868,37 @@
             } catch (e) {
                 status.className = 'status error';
                 status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        // Architectural prompt presets
+        const promptPresets = {
+            // Building Materials
+            brick: "photorealistic red brick wall, detailed mortar joints, weathered texture, natural lighting, architectural photography, 8K",
+            stone: "natural stone wall, rough hewn texture, varied stone sizes, moss details, photorealistic, architectural detail, 8K",
+            stucco: "smooth white stucco render, clean modern finish, subtle texture, Mediterranean style, photorealistic, 8K",
+            concrete: "exposed concrete, brutalist texture, form tie holes, raw industrial finish, photorealistic architecture, 8K",
+            wood_siding: "horizontal wood clapboard siding, natural wood grain, weathered cedar, painted white trim, architectural detail, 8K",
+            // Roofing
+            slate: "natural slate roof tiles, dark gray blue, overlapping pattern, weathered texture, photorealistic, architectural, 8K",
+            clay_tiles: "terracotta clay roof tiles, warm orange red, Spanish colonial style, detailed texture, photorealistic, 8K",
+            metal_roof: "standing seam metal roof, zinc gray finish, clean modern lines, reflective surface, architectural photography, 8K",
+            shingles: "asphalt roof shingles, dimensional texture, dark charcoal gray, residential roofing, photorealistic, 8K",
+            // Landscaping
+            garden: "lush garden landscaping, flowering shrubs, ornamental grasses, garden beds, professional landscape design, photorealistic, 8K",
+            lawn: "manicured green lawn, healthy grass, residential yard, soft natural lighting, photorealistic landscape, 8K",
+            trees: "mature deciduous trees, lush green foliage, dappled sunlight, landscaped garden, photorealistic nature, 8K",
+            paving: "natural stone paving, flagstone pathway, garden hardscape, clean joints, photorealistic landscape design, 8K",
+            // Styles
+            photoreal: "photorealistic architectural visualization, high quality materials, professional photography, natural lighting, 8K UHD",
+            archviz: "architectural visualization, studio lighting, clean render, professional archviz, vray quality, 8K",
+            evening: "golden hour lighting, warm evening glow, dramatic shadows, architectural photography, dusk atmosphere, 8K"
+        };
+
+        function applyPromptPreset() {
+            const preset = document.getElementById('promptPreset').value;
+            if (preset && promptPresets[preset]) {
+                document.getElementById('ifcPrompt').value = promptPresets[preset];
             }
         }
 

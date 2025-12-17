@@ -3256,7 +3256,7 @@ def revit_enhance_with_mask():
                 )
                 controlnets.append(controlnet_softedge)
 
-            if controlnet_type == 'lineart':
+            if 'lineart' in controlnet_type:
                 # Lineart - clean line extraction
                 from controlnet_aux import LineartDetector
                 lineart = LineartDetector.from_pretrained('lllyasviel/Annotators')
@@ -3272,7 +3272,7 @@ def revit_enhance_with_mask():
                 )
                 controlnets.append(controlnet_lineart)
 
-            if controlnet_type == 'mlsd':
+            if 'mlsd' in controlnet_type:
                 # MLSD - straight line detection, great for architecture
                 from controlnet_aux import MLSDdetector
                 mlsd = MLSDdetector.from_pretrained('lllyasviel/Annotators')
@@ -3288,7 +3288,7 @@ def revit_enhance_with_mask():
                 )
                 controlnets.append(controlnet_mlsd)
 
-            if controlnet_type == 'tile':
+            if 'tile' in controlnet_type:
                 # Tile - preserves details while allowing texture changes
                 # For tile, we use the base image directly as control
                 control_images.append(base_img)
@@ -3322,15 +3322,40 @@ def revit_enhance_with_mask():
                 pipe = pipe.to("cuda")
                 pipe.enable_model_cpu_offload()
 
-            # Resize for SD 1.5
-            target_size = (512, 512)
+            # Use larger resolution while maintaining aspect ratio (768 max dimension)
+            # This significantly improves quality over fixed 512x512
+            max_dim = 768
+            w, h = original_size
+            if w > h:
+                target_w = max_dim
+                target_h = int(h * max_dim / w)
+                # Ensure divisible by 8 for SD
+                target_h = (target_h // 8) * 8
+            else:
+                target_h = max_dim
+                target_w = int(w * max_dim / h)
+                target_w = (target_w // 8) * 8
+            target_size = (target_w, target_h)
+            print(f"Processing at {target_w}x{target_h} (original: {w}x{h})")
+
             base_resized = base_img.resize(target_size, Image.LANCZOS)
             mask_resized = mask_img.resize(target_size, Image.LANCZOS)
 
             if isinstance(control_image, list):
                 control_resized = [img.resize(target_size, Image.LANCZOS) for img in control_image]
+                # Per-controlnet scales for multi-controlnet (distribute around the base scale)
+                # More controlnets = slightly lower individual scales to avoid over-control
+                n_controls = len(control_resized)
+                if n_controls > 1:
+                    # Distribute scale: e.g., 0.6 with 2 controls -> [0.55, 0.55]
+                    per_scale = controlnet_scale * 0.9  # Slightly reduce for multi
+                    controlnet_scales = [per_scale] * n_controls
+                    print(f"Multi-ControlNet: {n_controls} controls at scale {per_scale:.2f} each")
+                else:
+                    controlnet_scales = controlnet_scale
             else:
                 control_resized = control_image.resize(target_size, Image.LANCZOS)
+                controlnet_scales = controlnet_scale
 
             # Generate with ControlNet guidance
             result = pipe(
@@ -3340,7 +3365,7 @@ def revit_enhance_with_mask():
                 control_image=control_resized,
                 num_inference_steps=steps,
                 guidance_scale=guidance,
-                controlnet_conditioning_scale=controlnet_scale
+                controlnet_conditioning_scale=controlnet_scales
             ).images[0]
 
             # Resize back and blend
