@@ -18,30 +18,80 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     Returns template dict with 'name' and 'plan', or None if no match.
     """
     query_lower = user_query.lower()
-    
+
     # Try each template detector in order (most specific first)
+
+    # Help / Tool Discovery - check first for meta queries
+    template = detect_help_template(query_lower, variables)
+    if template:
+        return template
+
+    # Model configuration
+    template = detect_model_config_template(query_lower, variables)
+    if template:
+        return template
+
     template = detect_status_template(query_lower, variables)
     if template:
         return template
+
+    # Construction detail templates
+    template = detect_detail_template(query_lower, variables)
+    if template:
+        return template
+
+    # Check for geometry discovery templates
+    template = detect_geometry_discovery_template(query_lower, variables)
+    if template:
+        return template
+
+    # Enhanced window geometry (more detailed than window discovery)
+    template = detect_window_geometry_template(query_lower, variables)
+    if template:
+        return template
+
+    template = detect_window_discovery_template(query_lower, variables)
+    if template:
+        return template
+
+    template = detect_door_discovery_template(query_lower, variables)
+    if template:
+        return template
+
+    # Check for sketch/image to walls (vision processing)
+    template = detect_sketch_to_walls_template(query_lower, variables)
+    if template:
+        return template
+
+    # Check for elevation dimensioning
+    template = detect_elevation_dimension_template(query_lower, variables)
+    if template:
+        return template
+
+    # Check for room layout first (handles "X bed Y bath" patterns)
+    template = detect_room_layout_template(query_lower, variables)
+    if template:
+        return template
+
     template = detect_floor_plan_template(query_lower, variables)
     if template:
         return template
     template = detect_house_template(query_lower, variables)
     if template:
         return template
-    
+
     template = detect_dimension_template(query_lower, variables)
     if template:
         return template
-    
+
     template = detect_tagging_template(query_lower, variables)
     if template:
         return template
-    
+
     template = detect_annotation_template(query_lower, variables)
     if template:
         return template
-    
+
     return None
 
 
@@ -224,18 +274,453 @@ def build_house_plan(width: int, depth: int, wall_height: int, stories: int) -> 
     })
     
     return plan
+def detect_geometry_discovery_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to discover/analyze existing geometry - useful for LLMs to understand the model"""
+
+    triggers = ["analyze geometry", "discover geometry", "find geometry",
+                "what geometry", "existing geometry", "model bounds",
+                "footprint size", "building footprint", "existing walls"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Geometry Discovery Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get all walls in the model",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate bounding box from walls",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        }
+    ]
+
+    return {
+        "name": "Geometry Discovery",
+        "plan": plan
+    }
+
+
+def detect_window_discovery_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to find windows for dimensioning - groups wall + window data"""
+
+    triggers = ["find windows", "window locations", "list windows",
+                "discover windows", "window positions", "windows for dimension",
+                "dimension windows", "window discovery"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Window Discovery Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get all walls to identify hosts",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "list_window_ids",
+            "description": "Get all window IDs and locations",
+            "args": {},
+            "extract": "window_data"
+        },
+        {
+            "step": 3,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate building bounds for reference",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        }
+    ]
+
+    return {
+        "name": "Window Discovery",
+        "plan": plan
+    }
+
+
+def detect_door_discovery_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to find doors for dimensioning"""
+
+    triggers = ["find doors", "door locations", "list doors",
+                "discover doors", "door positions", "doors for dimension",
+                "dimension doors", "door discovery"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Door Discovery Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get all walls to identify hosts",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "list_door_ids",
+            "description": "Get all door IDs and locations",
+            "args": {},
+            "extract": "door_data"
+        },
+        {
+            "step": 3,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate building bounds for reference",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        }
+    ]
+
+    return {
+        "name": "Door Discovery",
+        "plan": plan
+    }
+
+
+def detect_partition_within_existing_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to create partitions within existing geometry"""
+
+    # Triggers: "partition existing", "within existing walls", "inside current", "subdivide"
+    triggers = ["within existing", "inside existing", "partition existing",
+                "subdivide", "within current", "inside current", "within the"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Must have bed/bath to know what rooms to create
+    bed_match = re.search(r'(\d+)\s*(?:bed|bedroom|br)', query_lower)
+    bath_match = re.search(r'(\d+)\s*(?:bath|bathroom|ba)', query_lower)
+
+    if not bed_match and not bath_match:
+        return None
+
+    bedrooms = int(bed_match.group(1)) if bed_match else 1
+    bathrooms = int(bath_match.group(1)) if bath_match else 1
+
+    print(f"   🎯 Partition Within Existing: {bedrooms} bed, {bathrooms} bath")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get existing walls to find bounding geometry",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate bounding box from walls",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        },
+        {
+            "step": 3,
+            "tool": "generate_floor_plan_walls",
+            "description": "Generate interior partitions within bounds",
+            "args": {
+                "width": "${bounds.width}",
+                "depth": "${bounds.depth}",
+                "rooms": [
+                    {"type": "bedroom", "count": bedrooms},
+                    {"type": "bathroom", "count": bathrooms}
+                ],
+                "level_name": "${base_level_name}",
+                "wall_height": 10.0,
+                "interior_wall_type": "${default_interior_wall_type}",
+                "wet_wall_type": "${default_wet_wall_type}",
+                "interior_only": True,
+                "origin_x": "${bounds.min_x}",
+                "origin_y": "${bounds.min_y}"
+            }
+        }
+    ]
+
+    return {
+        "name": f"Partition existing geometry: {bedrooms} bed {bathrooms} bath",
+        "plan": plan
+    }
+
+
+def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect room layout commands - supports both detailed and simple 'X bed Y bath' format"""
+
+    print(f"   🔍 Room layout detection checking: '{query_lower[:50]}...'")
+
+    # First check for "within existing" pattern
+    existing_template = detect_partition_within_existing_template(query_lower, variables)
+    if existing_template:
+        return existing_template
+
+    # Parse dimensions first
+    size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
+    if size_match:
+        width = int(size_match.group(1))
+        depth = int(size_match.group(2))
+        print(f"   📐 Found dimensions: {width}x{depth}")
+    else:
+        width, depth = 40, 30
+        print(f"   📐 Using default dimensions: {width}x{depth}")
+
+    # Check for interior-only mode
+    interior_only_triggers = ["interior only", "partition only", "partitions only",
+                              "within existing", "inside existing", "interior partitions",
+                              "partitions with"]
+    interior_only = any(t in query_lower for t in interior_only_triggers)
+
+    rooms = []
+
+    # Method 1: Detailed room list "room layout: entry (40 sqft), ..."
+    if "room layout:" in query_lower or "with rooms:" in query_lower:
+        print(f"   📋 Trying detailed room parsing...")
+        rooms = parse_detailed_rooms(query_lower)
+        print(f"   📋 Detailed parsing found {len(rooms)} rooms")
+
+    # Method 2: Simple "X bed Y bath" format
+    if not rooms:
+        print(f"   📋 Trying smart room generation...")
+        rooms = generate_smart_rooms(query_lower, width, depth)
+        print(f"   📋 Smart generation found {len(rooms)} rooms")
+
+    if not rooms:
+        print(f"   ❌ No rooms detected - template not matched")
+        return None
+
+    wall_height = 10.0
+
+    mode_str = "INTERIOR ONLY" if interior_only else "Full"
+    print(f"   🎯 Room Layout Template: {width}x{depth}, {len(rooms)} rooms [{mode_str}]")
+    for r in rooms:
+        print(f"      - {r.get('name', r['type'])}: {r['min_area']} sqft")
+
+    if interior_only:
+        plan = build_interior_only_plan(width, depth, rooms, wall_height)
+    else:
+        plan = build_floor_plan_plan(width, depth, rooms, wall_height)
+
+    return {
+        "name": f"{width}x{depth} {'interior partitions' if interior_only else 'room layout'} with {len(rooms)} rooms",
+        "plan": plan
+    }
+
+
+def generate_smart_rooms(query_lower: str, width: float, depth: float) -> List[Dict]:
+    """Generate room list from simple 'X bed Y bath' style input with smart defaults"""
+
+    # Parse bedroom count
+    bed_match = re.search(r'(\d+)\s*(?:bed|bedroom|br)', query_lower)
+    bedrooms = int(bed_match.group(1)) if bed_match else 0
+
+    # Parse bathroom count
+    bath_match = re.search(r'(\d+)\s*(?:bath|bathroom|ba)', query_lower)
+    bathrooms = int(bath_match.group(1)) if bath_match else 0
+
+    # Must have at least bedrooms or bathrooms mentioned to use this
+    if bedrooms == 0 and bathrooms == 0:
+        return []
+
+    # Calculate total area and allocate rooms proportionally
+    total_area = width * depth
+    rooms = []
+
+    # === ALWAYS PRESENT: Core rooms ===
+    # Entry: ~5% of area, min 30 sqft
+    entry_area = max(30, int(total_area * 0.05))
+    rooms.append({"type": "entry", "min_area": entry_area})
+
+    # Living: ~20% of area
+    living_area = max(120, int(total_area * 0.20))
+    rooms.append({"type": "living", "min_area": living_area})
+
+    # Kitchen: ~10% of area
+    kitchen_area = max(60, int(total_area * 0.10))
+    rooms.append({"type": "kitchen", "min_area": kitchen_area})
+
+    # Dining: ~8% of area (skip for very small units)
+    if total_area > 600:
+        dining_area = max(50, int(total_area * 0.08))
+        rooms.append({"type": "dining", "min_area": dining_area})
+
+    # Hallway: ~5% of area (skip for studios)
+    if bedrooms > 0:
+        hallway_area = max(30, int(total_area * 0.05))
+        rooms.append({"type": "hallway", "min_area": hallway_area})
+
+    # === BEDROOMS ===
+    if bedrooms > 0:
+        # Primary bedroom: ~15% of area
+        primary_area = max(100, int(total_area * 0.15))
+        rooms.append({"type": "primary_bedroom", "min_area": primary_area})
+
+        # Additional bedrooms: ~10% each
+        for i in range(bedrooms - 1):
+            bed_area = max(80, int(total_area * 0.10))
+            rooms.append({"type": "bedroom", "min_area": bed_area, "name": f"Bedroom {i+2}"})
+
+    # === BATHROOMS ===
+    if bathrooms > 0:
+        # Primary bath (if has bedroom): ~5% of area
+        if bedrooms > 0:
+            bath_area = max(40, int(total_area * 0.05))
+            rooms.append({"type": "primary_bath", "min_area": bath_area})
+            bathrooms -= 1
+
+        # Additional bathrooms
+        for i in range(bathrooms):
+            bath_area = max(35, int(total_area * 0.04))
+            name = f"Bathroom {i+2}" if bedrooms > 0 else "Bathroom"
+            rooms.append({"type": "bathroom", "min_area": bath_area, "name": name})
+
+    # === UTILITY ROOMS ===
+    # For small units (<800 sqft): combine laundry with mechanical
+    # For larger units: separate laundry
+    if total_area < 800:
+        # Combined mechanical/laundry
+        mech_area = max(25, int(total_area * 0.04))
+        rooms.append({"type": "mechanical", "min_area": mech_area, "name": "Utility"})
+    else:
+        # Separate laundry and mechanical
+        laundry_area = max(25, int(total_area * 0.03))
+        rooms.append({"type": "laundry", "min_area": laundry_area})
+        mech_area = max(20, int(total_area * 0.02))
+        rooms.append({"type": "mechanical", "min_area": mech_area})
+
+    # Closets: one per bedroom
+    for i in range(bedrooms):
+        closet_area = max(15, int(total_area * 0.02))
+        rooms.append({"type": "closet", "min_area": closet_area})
+
+    return rooms
+
+
+def build_interior_only_plan(width: int, depth: int, rooms: List[Dict], wall_height: float) -> List[Dict]:
+    """Build execution plan for interior partitions only (within existing geometry)"""
+    return [
+        {
+            "tool": "generate_floor_plan_walls",
+            "args": {
+                "width": width,
+                "depth": depth,
+                "rooms": rooms,
+                "level_name": "${base_level_name}",
+                "wall_height": wall_height,
+                "exterior_wall_type": "${default_exterior_wall_type}",
+                "interior_wall_type": "${default_interior_wall_type}",
+                "wet_wall_type": "${default_wet_wall_type}",
+                "interior_only": True,
+                "origin_x": 0.0,
+                "origin_y": 0.0
+            }
+        }
+        # No levels, floor, or roof creation - just interior partitions
+    ]
+
+
+def parse_detailed_rooms(query_lower: str) -> List[Dict]:
+    """Parse detailed room specifications like 'Entry (50 sqft), Living Room (200 sqft)'"""
+    rooms = []
+
+    # Find the room list portion after "room layout:" or "with rooms:"
+    room_section = ""
+    for marker in ["room layout:", "with rooms:"]:
+        if marker in query_lower:
+            room_section = query_lower.split(marker, 1)[1]
+            break
+
+    if not room_section:
+        return rooms
+
+    # Room type mapping (case-insensitive) - includes underscore variants
+    type_mapping = {
+        'entry': 'entry',
+        'living room': 'living', 'living': 'living',
+        'dining room': 'dining', 'dining': 'dining',
+        'kitchen': 'kitchen',
+        'primary bedroom': 'primary_bedroom', 'primary_bedroom': 'primary_bedroom',
+        'master bedroom': 'primary_bedroom',
+        'bedroom': 'bedroom',
+        'bathroom': 'bathroom', 'bath': 'bathroom',
+        'primary bath': 'primary_bath', 'primary_bath': 'primary_bath',
+        'master bath': 'primary_bath',
+        'hallway': 'hallway', 'hall': 'hallway',
+        'closet': 'closet',
+        'laundry': 'laundry',
+        'office': 'office', 'study': 'office',
+        'mechanical': 'mechanical', 'utility': 'mechanical',
+        'garage': 'garage'
+    }
+
+    # Parse each room entry - allow letters, spaces, underscores, and trailing numbers
+    # e.g., "entry (40 sqft)", "primary_bedroom (140 sqft)", "Bedroom 2 (100 sqft)"
+    pattern = r'([a-z_\s]+\d*)\s*\((\d+)\s*(?:sqft|sq\s*ft|sf)?\)'
+    matches = re.findall(pattern, room_section)
+
+    for name_raw, area_str in matches:
+        name = name_raw.strip()
+        area = int(area_str)
+
+        # Normalize underscores to spaces for lookup, but keep original for type match
+        name_normalized = name.replace('_', ' ')
+        name_base = re.sub(r'\s*\d+$', '', name_normalized)  # Remove trailing number
+
+        # Find the room type
+        room_type = None
+        for key, value in type_mapping.items():
+            if name_base == key or name == key or name_normalized == key:
+                room_type = value
+                break
+
+        if room_type:
+            room = {"type": room_type, "min_area": area}
+            # Add custom name if it's numbered (e.g., "Bedroom 2")
+            if re.search(r'\d+$', name):
+                room["name"] = name.replace('_', ' ').title()
+            rooms.append(room)
+
+    return rooms
+
+
 def detect_floor_plan_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """Detect and build floor plan template with room layouts"""
-    
+
+    # First check for detailed room layout from UI
+    detailed = detect_room_layout_template(query_lower, variables)
+    if detailed:
+        return detailed
+
     if "floor plan" not in query_lower:
         return None
-    
+
     # Must mention rooms to differentiate from view creation
-    room_keywords = ["room", "bedroom", "bathroom", "kitchen", "living", "dining", 
+    room_keywords = ["room", "bedroom", "bathroom", "kitchen", "living", "dining",
                      "entry", "laundry", "office", "garage", "mechanical"]
     if not any(r in query_lower for r in room_keywords):
         return None
-    
+
     # Parse dimensions
     size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
     if size_match:
@@ -243,14 +728,14 @@ def detect_floor_plan_template(query_lower: str, variables: Dict = None) -> Opti
         depth = int(size_match.group(2))
     else:
         width, depth = 40, 30
-    
+
     rooms = parse_rooms_from_query(query_lower)
     wall_height = 10.0
-    
+
     print(f"   🎯 Floor Plan Template: {width}x{depth}, {len(rooms)} rooms")
-    
+
     plan = build_floor_plan_plan(width, depth, rooms, wall_height)
-    
+
     return {
         "name": f"{width}x{depth} floor plan with {len(rooms)} rooms",
         "plan": plan
@@ -343,9 +828,14 @@ def build_floor_plan_plan(width: int, depth: int, rooms: List[Dict], wall_height
 def detect_tagging_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """
     Detects requests like "Tag everything on Level 0" or "Annotate Ground Floor".
+    Now checks for existing tags to avoid duplicates.
     """
-    triggers = ["tag", "annotate", "label", "dimension"]
+    triggers = ["tag", "annotate", "label"]
     if not any(t in query_lower for t in triggers):
+        return None
+
+    # Don't trigger on "dimension" - that's a different template
+    if "dimension" in query_lower and "tag" not in query_lower:
         return None
 
     # 1. Extract Level Name (Defaults to 'Level 0' if not found)
@@ -353,63 +843,163 @@ def detect_tagging_template(query_lower: str, variables: Dict = None) -> Optiona
     # Simple regex to catch "Level 1", "Ground Floor", etc.
     match = re.search(r'(?:on|for)\s+(?:level\s+)?["\']?([^"\']+)', query_lower)
     if match:
-        level_name = match.group(1).strip().title() # Capitalize "level 0" -> "Level 0"
+        level_name = match.group(1).strip().title()
+
+    # 2. Check for specific element types to tag
+    tag_walls = "wall" in query_lower or "all" in query_lower or not any(x in query_lower for x in ["door", "window", "room"])
+    tag_doors = "door" in query_lower or "all" in query_lower
+    tag_windows = "window" in query_lower or "all" in query_lower
+    tag_rooms = "room" in query_lower or "all" in query_lower
+
+    # 3. Check for "force" or "retag" to skip existing check
+    force_retag = any(x in query_lower for x in ["force", "retag", "again", "redo"])
 
     print(f"   🎯 Template Detected: Auto-Tagging for {level_name}")
+    print(f"      Walls: {tag_walls}, Doors: {tag_doors}, Windows: {tag_windows}, Rooms: {tag_rooms}")
+    print(f"      Skip existing tags: {not force_retag}")
+
+    plan = [
+        # STEP 1: Find the Floor Plan View
+        {
+            "step": 1,
+            "tool": "list_views",
+            "description": f"Find floor plan view for {level_name}",
+            "args": {
+                "level_name": level_name,
+                "view_type": "FloorPlan"
+            },
+            "extract": "views"
+        },
+        # STEP 2: Get existing tags in this view (to avoid duplicates)
+        {
+            "step": 2,
+            "tool": "list_elements",
+            "description": "Get existing tags to check for duplicates",
+            "args": {
+                "category_name": "Tags",
+                "view_id": "${view_0_id}"
+            },
+            "extract": "existing_tags"
+        },
+    ]
+
+    step_num = 3
+
+    # STEP 3+: Get element IDs for each category
+    if tag_walls:
+        plan.append({
+            "step": step_num,
+            "tool": "list_wall_ids",
+            "description": "Get wall IDs to tag",
+            "args": {"level_name": level_name},
+            "extract": "wall_ids"
+        })
+        step_num += 1
+
+    if tag_doors:
+        plan.append({
+            "step": step_num,
+            "tool": "list_door_ids",
+            "description": "Get door IDs to tag",
+            "args": {"level_name": level_name},
+            "extract": "door_ids"
+        })
+        step_num += 1
+
+    if tag_windows:
+        plan.append({
+            "step": step_num,
+            "tool": "list_window_ids",
+            "description": "Get window IDs to tag",
+            "args": {"level_name": level_name},
+            "extract": "window_ids"
+        })
+        step_num += 1
+
+    if tag_rooms:
+        plan.append({
+            "step": step_num,
+            "tool": "list_elements",
+            "description": "Get room IDs to tag",
+            "args": {
+                "category_name": "Rooms",
+                "level_name": level_name
+            },
+            "extract": "room_ids"
+        })
+        step_num += 1
+
+    # STEP N: Execute batch tagging with skip_existing flag
+    if tag_walls:
+        plan.append({
+            "step": step_num,
+            "tool": "create_tags_batch",
+            "description": "Tag walls",
+            "args": {
+                "view_id": "${view_0_id}",
+                "element_ids": "${all_wall_ids}",
+                "tag_orientation": "Horizontal",
+                "skip_existing": not force_retag,
+                "existing_tags": "${existing_tags}"
+            }
+        })
+        step_num += 1
+
+    if tag_doors:
+        plan.append({
+            "step": step_num,
+            "tool": "create_tags_batch",
+            "description": "Tag doors",
+            "args": {
+                "view_id": "${view_0_id}",
+                "element_ids": "${all_door_ids}",
+                "tag_orientation": "Horizontal",
+                "skip_existing": not force_retag,
+                "existing_tags": "${existing_tags}"
+            }
+        })
+        step_num += 1
+
+    if tag_windows:
+        plan.append({
+            "step": step_num,
+            "tool": "create_tags_batch",
+            "description": "Tag windows",
+            "args": {
+                "view_id": "${view_0_id}",
+                "element_ids": "${all_window_ids}",
+                "tag_orientation": "Horizontal",
+                "skip_existing": not force_retag,
+                "existing_tags": "${existing_tags}"
+            }
+        })
+        step_num += 1
+
+    if tag_rooms:
+        plan.append({
+            "step": step_num,
+            "tool": "create_tags_batch",
+            "description": "Tag rooms",
+            "args": {
+                "view_id": "${view_0_id}",
+                "element_ids": "${all_room_ids}",
+                "tag_orientation": "Horizontal",
+                "tag_type": "Room Tag",
+                "skip_existing": not force_retag,
+                "existing_tags": "${existing_tags}"
+            }
+        })
+
+    elements_to_tag = []
+    if tag_walls: elements_to_tag.append("walls")
+    if tag_doors: elements_to_tag.append("doors")
+    if tag_windows: elements_to_tag.append("windows")
+    if tag_rooms: elements_to_tag.append("rooms")
 
     return {
-        "name": f"Auto-Tag All Elements on {level_name}",
-        "plan": [
-            # STEP 1: Find the Floor Plan View (We need this to place tags)
-            {
-                "tool": "list_views",
-                "args": {
-                    "level_name": level_name,
-                    "view_type": "FloorPlan"
-                }
-            },
-            # STEP 2: Find Elements to Tag (Walls, Doors, Windows, Rooms)
-            # The system will store these IDs in variables like ${all_wall_ids}
-            {
-                "tool": "list_wall_ids",
-                "args": {"level_name": level_name}
-            },
-            {
-                "tool": "list_door_ids",
-                "args": {"level_name": level_name}
-            },
-            {
-                "tool": "list_window_ids",
-                "args": {"level_name": level_name}
-            },
-            # STEP 3: Execute Batch Tagging
-            # We use the variable ${view_0_id} found in Step 1
-            # We use the ID lists found in Step 2
-            {
-                "tool": "create_tags_batch",
-                "args": {
-                    "view_id": "${view_0_id}", 
-                    "element_ids": "${all_wall_ids}",
-                    "tag_orientation": "Horizontal"
-                }
-            },
-            {
-                "tool": "create_tags_batch",
-                "args": {
-                    "view_id": "${view_0_id}",
-                    "element_ids": "${all_door_ids}",
-                    "tag_orientation": "Horizontal"
-                }
-            },
-            {
-                "tool": "create_tags_batch",
-                "args": {
-                    "view_id": "${view_0_id}",
-                    "element_ids": "${all_window_ids}",
-                    "tag_orientation": "Horizontal"
-                }
-            }
-        ]
+        "name": f"Auto-Tag {', '.join(elements_to_tag)} on {level_name}",
+        "plan": plan,
+        "skip_existing": not force_retag
     }
 
 # =============================================================================
@@ -640,9 +1230,9 @@ def detect_dimension_template(query_lower: str, variables: Dict = None) -> Optio
     }
 def detect_status_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """Detect status/info queries"""
-    
+
     status_triggers = ["status", "info", "model info", "revit status", "connection", "health", "check"]
-    
+
     if any(t in query_lower for t in status_triggers):
         print(f"   🎯 Status Template: Revit connection check")
         return {
@@ -651,8 +1241,474 @@ def detect_status_template(query_lower: str, variables: Dict = None) -> Optional
                 {"tool": "get_revit_status", "args": {}}
             ]
         }
-    
+
     return None
+
+
+# =============================================================================
+# HELP / TOOL DISCOVERY TEMPLATE
+# =============================================================================
+
+def detect_help_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect help/capabilities queries"""
+
+    help_triggers = ["what can you do", "list tools", "available tools", "help",
+                     "capabilities", "what tools", "show tools", "list commands",
+                     "available commands", "what commands"]
+
+    if any(t in query_lower for t in help_triggers):
+        print(f"   🎯 Help Template: Tool Discovery")
+        return {
+            "name": "Tool Discovery",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "list_available_tools", "args": {}}
+            ]
+        }
+
+    return None
+
+
+# =============================================================================
+# MODEL CONFIGURATION TEMPLATE
+# =============================================================================
+
+def detect_model_config_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect model configuration queries"""
+
+    # Show current config
+    if any(t in query_lower for t in ["show models", "model config", "model configuration",
+                                       "configured models", "vision models", "list models"]):
+        print(f"   🎯 Model Config Template: Show Configuration")
+        return {
+            "name": "Show Model Configuration",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "configure_models", "args": {"mode": "show"}}
+            ]
+        }
+
+    # Test models
+    if any(t in query_lower for t in ["test models", "check models", "model status",
+                                       "are models online", "model health"]):
+        print(f"   🎯 Model Config Template: Test Models")
+        return {
+            "name": "Test Model Endpoints",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "configure_models", "args": {"mode": "test"}}
+            ]
+        }
+
+    # LM Studio auto-detect
+    if any(t in query_lower for t in ["detect lm studio", "lm studio", "auto detect models",
+                                       "find models", "discover models", "detect models"]):
+        print(f"   🎯 Model Config Template: LM Studio Auto-Detect")
+        return {
+            "name": "Auto-Detect LM Studio Models",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "configure_models", "args": {"mode": "lmstudio"}}
+            ]
+        }
+
+    # Scan for model servers
+    if any(t in query_lower for t in ["scan for models", "scan ports", "find servers"]):
+        print(f"   🎯 Model Config Template: Scan Ports")
+        return {
+            "name": "Scan for Model Servers",
+            "display_in_chat": True,
+            "plan": [
+                {"tool": "configure_models", "args": {"mode": "scan"}}
+            ]
+        }
+
+    # Configure models - needs input
+    if any(t in query_lower for t in ["configure models", "setup models", "set models",
+                                       "model setup", "configure vision"]):
+        print(f"   🎯 Model Config Template: Configure Models")
+
+        # Check if using same server pattern
+        if "same server" in query_lower or "single server" in query_lower:
+            return {
+                "name": "Configure Models (Same Server)",
+                "needs_input": True,
+                "question": "Please provide the server details:",
+                "inputs": [
+                    {"name": "api_url", "prompt": "Server URL (e.g., http://localhost:1234)"},
+                    {"name": "vision_model", "prompt": "Vision model ID (e.g., qwen-3-vl-4b)"},
+                    {"name": "text_model", "prompt": "Text model ID (e.g., qwen-0.5b)"}
+                ],
+                "plan": []  # Will be built after input
+            }
+
+        return {
+            "name": "Model Configuration",
+            "needs_input": True,
+            "question": "How would you like to configure the models?",
+            "options": [
+                "Same server for all models (easiest)",
+                "Show current configuration",
+                "Test model endpoints",
+                "Reset to defaults"
+            ],
+            "plan": []
+        }
+
+    return None
+
+
+# =============================================================================
+# SKETCH TO WALLS TEMPLATE (Vision Processing)
+# =============================================================================
+
+def detect_sketch_to_walls_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """
+    Detect requests to create walls from a sketch/image.
+    Triggers the vision processor to analyze the image.
+    """
+    # Check for sketch/image + walls keywords
+    has_image_keyword = any(t in query_lower for t in [
+        "sketch", "image", "drawing", "photo", "picture", "draw", "traced"
+    ])
+    has_wall_keyword = any(t in query_lower for t in [
+        "wall", "layout", "floor plan", "floorplan", "outline", "boundary"
+    ])
+    has_create_keyword = any(t in query_lower for t in [
+        "create", "make", "build", "generate", "from", "trace"
+    ])
+
+    if has_image_keyword and (has_wall_keyword or has_create_keyword):
+        # Check if we have an uploaded image
+        has_image = variables and variables.get("uploaded_image")
+
+        if not has_image:
+            print(f"   [!] Sketch template matched but no image uploaded")
+            return None
+
+        print(f"   [OK] Sketch-to-Walls Template: Processing image with vision model")
+
+        # Extract target area if mentioned
+        target_area = 500  # Default
+        import re
+        area_match = re.search(r'(\d+)\s*(?:sq\s*ft|sqft|square feet)', query_lower)
+        if area_match:
+            target_area = int(area_match.group(1))
+
+        return {
+            "name": "Sketch to Walls (Vision Processing)",
+            "plan": [
+                {
+                    "tool": "generate_layout_from_image",
+                    "args": {
+                        "image_base64": "${uploaded_image}",
+                        "target_area": target_area
+                    }
+                }
+            ],
+            "display_in_chat": True,
+        }
+
+    return None
+
+
+# =============================================================================
+# CONSTRUCTION DETAIL TEMPLATES
+# =============================================================================
+
+def detect_detail_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect construction detail and assembly queries"""
+
+    # List assemblies
+    if any(t in query_lower for t in ["list assemblies", "available assemblies",
+                                       "show assemblies", "construction assemblies",
+                                       "wall assemblies", "assembly types"]):
+        print(f"   🎯 Detail Template: List Assemblies")
+        return {
+            "name": "List Construction Assemblies",
+            "plan": [{"tool": "list_construction_assemblies", "args": {}}],
+            "display_in_chat": True,
+        }
+
+    # Explosion view
+    if any(t in query_lower for t in ["explosion view", "explode wall", "exploded view",
+                                       "show layers", "layer breakdown", "explode assembly"]):
+        # Try to detect which assembly
+        assembly_key = None
+        if "exterior" in query_lower or "ext" in query_lower:
+            assembly_key = "ext_wall_2x6"
+        elif "interior" in query_lower or "int" in query_lower or "partition" in query_lower:
+            assembly_key = "int_wall_2x4"
+        elif "floor" in query_lower:
+            assembly_key = "floor_wood"
+        elif "roof" in query_lower:
+            assembly_key = "roof_shingle"
+
+        if assembly_key:
+            print(f"   🎯 Detail Template: Explosion View - {assembly_key}")
+            return {
+                "name": f"Assembly Explosion View - {assembly_key}",
+                "plan": [{
+                    "tool": "create_explosion_view",
+                    "args": {
+                        "assembly_key": assembly_key,
+                        "start_point": [0, 0, 0],
+                        "end_point": [10, 0, 0],
+                        "height": 10.0,
+                        "separation": 0.5
+                    }
+                }],
+                "display_in_chat": True,
+            }
+        else:
+            print(f"   🎯 Detail Template: Explosion View - needs input")
+            return {
+                "name": "Assembly Explosion View",
+                "needs_input": True,
+                "question": "Which assembly would you like to explode?",
+                "options": [
+                    "Exterior Wall (2x6 frame with rain screen)",
+                    "Interior Partition (2x4 frame)",
+                    "Wood Floor Assembly",
+                    "Shingle Roof Assembly"
+                ],
+                "plan": [],
+            }
+
+    # Section detail
+    if any(t in query_lower for t in ["section detail", "wall section", "assembly detail",
+                                       "construction detail", "detail section"]):
+        assembly_key = None
+        if "exterior" in query_lower or "ext" in query_lower:
+            assembly_key = "ext_wall_2x6"
+        elif "interior" in query_lower or "int" in query_lower:
+            assembly_key = "int_wall_2x4"
+        elif "floor" in query_lower:
+            assembly_key = "floor_wood"
+        elif "roof" in query_lower:
+            assembly_key = "roof_shingle"
+
+        if assembly_key:
+            print(f"   🎯 Detail Template: Section Detail - {assembly_key}")
+            return {
+                "name": f"Section Detail - {assembly_key}",
+                "plan": [{
+                    "tool": "generate_section_detail",
+                    "args": {
+                        "assembly_key": assembly_key,
+                        "include_dimensions": True,
+                        "include_labels": True
+                    }
+                }],
+                "display_in_chat": True,
+            }
+        else:
+            print(f"   🎯 Detail Template: Section Detail - needs input")
+            return {
+                "name": "Generate Section Detail",
+                "needs_input": True,
+                "question": "Which assembly do you want a section detail for?",
+                "options": [
+                    "Exterior Wall (2x6 frame)",
+                    "Interior Partition (2x4)",
+                    "Wood Floor",
+                    "Shingle Roof"
+                ],
+                "plan": [],
+            }
+
+    # Assembly info
+    if "assembly info" in query_lower or ("info" in query_lower and "assembly" in query_lower):
+        print(f"   🎯 Detail Template: Assembly Info")
+        return {
+            "name": "Assembly Information",
+            "needs_input": True,
+            "question": "Which assembly do you want information about?",
+            "options": [
+                "ext_wall_2x6 - Exterior 2x6 Frame",
+                "int_wall_2x4 - Interior Partition",
+                "floor_wood - Wood Floor",
+                "roof_shingle - Shingle Roof"
+            ],
+            "plan": [],
+        }
+
+    # Create assembly wall
+    if any(t in query_lower for t in ["assembly wall", "detailed wall", "layered wall",
+                                       "wall with layers", "construction wall"]):
+        print(f"   🎯 Detail Template: Create Assembly Wall")
+        return {
+            "name": "Create Assembly Wall",
+            "needs_input": True,
+            "question": "Which wall assembly type?",
+            "options": [
+                "Exterior Wall (2x6 frame with rain screen)",
+                "Interior Partition (2x4 frame)"
+            ],
+            "plan": [],
+        }
+
+    return None
+
+
+# =============================================================================
+# ENHANCED WINDOW GEOMETRY TEMPLATE
+# =============================================================================
+
+def detect_window_geometry_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests for detailed window geometry - more comprehensive than basic discovery"""
+
+    # More specific triggers than basic window discovery
+    triggers = ["window geometry", "window details", "detailed windows",
+                "window sill", "window head", "window heights",
+                "window dimensions for", "measure windows"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Enhanced Window Geometry Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get all walls to identify host walls",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "list_window_ids",
+            "description": "Get all window IDs",
+            "args": {},
+            "extract": "window_ids"
+        },
+        {
+            "step": 3,
+            "tool": "list_elements",
+            "description": "Get detailed window data including geometry",
+            "args": {
+                "category_name": "Windows",
+                "include_geometry": True
+            },
+            "extract": "window_geometry"
+        },
+        {
+            "step": 4,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate building bounds for reference",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        }
+    ]
+
+    return {
+        "name": "Enhanced Window Geometry Discovery",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+# =============================================================================
+# ELEVATION DIMENSIONING TEMPLATE
+# =============================================================================
+
+def detect_elevation_dimension_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests for elevation/vertical dimensioning"""
+
+    triggers = ["dimension elevation", "vertical dimensions", "elevation dims",
+                "height dimensions", "dimension the elevation", "elevation dimension",
+                "dim elevation", "add elevation dims"]
+
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Try to extract which elevation from query
+    elevation = None
+    for direction in ["north", "south", "east", "west"]:
+        if direction in query_lower:
+            elevation = direction.title()
+            break
+
+    if not elevation:
+        # Return a "needs_input" response to ask user
+        print(f"   🎯 Elevation Dimension Template - needs user input")
+        return {
+            "name": "Elevation Dimensioning",
+            "needs_input": True,
+            "question": "Which elevation would you like to dimension?",
+            "options": ["North", "South", "East", "West", "All"],
+            "plan": []  # Plan will be built after user selection
+        }
+
+    print(f"   🎯 Elevation Dimension Template: {elevation}")
+    return build_elevation_dimension_plan(elevation)
+
+
+def build_elevation_dimension_plan(elevation: str) -> Dict:
+    """Build the execution plan for elevation dimensioning"""
+
+    # Determine view name pattern based on elevation
+    view_name_pattern = f"{elevation}" if elevation != "All" else ""
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_views",
+            "description": f"Find {elevation} elevation view(s)",
+            "args": {
+                "view_type": "Elevation"
+            },
+            "extract": "elevation_views"
+        },
+        {
+            "step": 2,
+            "tool": "list_levels",
+            "description": "Get all levels for floor-to-floor dimensions",
+            "args": {},
+            "extract": "levels_data"
+        },
+        {
+            "step": 3,
+            "tool": "list_elements",
+            "description": "Get windows for sill/head dimensions",
+            "args": {
+                "category_name": "Windows"
+            },
+            "extract": "window_elements"
+        },
+        {
+            "step": 4,
+            "tool": "list_elements",
+            "description": "Get doors for head dimensions",
+            "args": {
+                "category_name": "Doors"
+            },
+            "extract": "door_elements"
+        }
+    ]
+
+    # Add dimension creation steps
+    # Floor-to-floor dimensions using levels
+    plan.append({
+        "step": 5,
+        "tool": "create_dimensions_batch",
+        "description": "Create floor-to-floor vertical dimensions",
+        "args": {
+            "view_id": "${elevation_view_0_id}",
+            "element_ids": "${level_ids}",
+            "dimension_type": "vertical",
+            "offset": -3.0  # Offset left of building
+        }
+    })
+
+    return {
+        "name": f"Elevation Dimensioning - {elevation}",
+        "plan": plan,
+        "elevation": elevation
+    }
 
 def build_dimension_plan_for_house(width: float, depth: float, variables: Dict) -> List[Dict]:
     """
@@ -971,5 +2027,19 @@ def get_template_names() -> List[str]:
     return [
         "House/Room (e.g., 'create a 40x40 house')",
         "Floor Plan Documentation (e.g., 'create floor plan for Ground Floor')",
-        "Dimensions (e.g., 'dimension the walls')"
+        "Dimensions (e.g., 'dimension the walls')",
+        "Elevation Dimensions (e.g., 'dimension north elevation', 'vertical dimensions')",
+        "Geometry Discovery (e.g., 'analyze existing geometry', 'find building footprint')",
+        "Window Geometry (e.g., 'window geometry', 'window sill heights', 'detailed windows')",
+        "Window Discovery (e.g., 'find windows', 'window locations for dimensioning')",
+        "Door Discovery (e.g., 'find doors', 'door locations')",
+        "Partition Existing (e.g., 'subdivide existing shell 2 bed 1 bath')",
+        "Room Layout (e.g., '35x25 interior partitions 2 bed 1 bath')",
+        "Help/Tools (e.g., 'what can you do', 'list tools', 'help')",
+        "QBD - Question Based Design (e.g., 'help me design', 'start design', 'design wizard')",
+        # Construction Detail Tools
+        "List Assemblies (e.g., 'list assemblies', 'show construction assemblies')",
+        "Explosion View (e.g., 'explode exterior wall', 'show layers', 'layer breakdown')",
+        "Section Detail (e.g., 'wall section detail', 'construction detail')",
+        "Assembly Info (e.g., 'assembly info', 'wall assembly details')",
     ]

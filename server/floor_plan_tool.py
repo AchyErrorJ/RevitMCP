@@ -27,13 +27,16 @@ def generate_floor_plan_walls(
     interior_wall_type: str = None,
     wet_wall_type: str = None,
     entry_x: Optional[float] = None,
-    entry_y: float = 0
+    entry_y: float = 0,
+    interior_only: bool = False,
+    origin_x: float = 0.0,
+    origin_y: float = 0.0
 ) -> Dict[str, Any]:
     """
     Generate a floor plan and format wall data for create_walls_batch.
-    
+
     This is the main MCP tool function.
-    
+
     Args:
         width: Footprint width in feet
         depth: Footprint depth in feet
@@ -45,7 +48,10 @@ def generate_floor_plan_walls(
         wet_wall_type: Revit wall type name for plumbing walls (thicker)
         entry_x: X position of entry (default: center)
         entry_y: Y position of entry (default: 0 = south)
-        
+        interior_only: If True, only generate interior partition walls (no exterior)
+        origin_x: X offset for placing layout within existing geometry
+        origin_y: Y offset for placing layout within existing geometry
+
     Returns:
         Dict with:
             - success: bool
@@ -91,24 +97,27 @@ def generate_floor_plan_walls(
         
         # 5. Format for create_walls_batch endpoint
         walls_batch = []
-        
-        # Exterior walls
-        for wall in wall_data["walls"]["exterior"]:
-            walls_batch.append({
-                "start": [wall["start"]["x"], wall["start"]["y"]],
-                "end": [wall["end"]["x"], wall["end"]["y"]],
-                "level_name": level_name,
-                "height": wall_height,
-                "wall_type": exterior_wall_type,
-                "category": "exterior",
-                "notes": wall.get("notes", "")
-            })
-        
+        exterior_count = 0
+
+        # Exterior walls (skip if interior_only mode)
+        if not interior_only:
+            for wall in wall_data["walls"]["exterior"]:
+                walls_batch.append({
+                    "start": [wall["start"]["x"] + origin_x, wall["start"]["y"] + origin_y],
+                    "end": [wall["end"]["x"] + origin_x, wall["end"]["y"] + origin_y],
+                    "level_name": level_name,
+                    "height": wall_height,
+                    "wall_type": exterior_wall_type,
+                    "category": "exterior",
+                    "notes": wall.get("notes", "")
+                })
+                exterior_count += 1
+
         # Interior walls (standard partition)
         for wall in wall_data["walls"]["interior"]:
             walls_batch.append({
-                "start": [wall["start"]["x"], wall["start"]["y"]],
-                "end": [wall["end"]["x"], wall["end"]["y"]],
+                "start": [wall["start"]["x"] + origin_x, wall["start"]["y"] + origin_y],
+                "end": [wall["end"]["x"] + origin_x, wall["end"]["y"] + origin_y],
                 "level_name": level_name,
                 "height": wall_height,
                 "wall_type": interior_wall_type,
@@ -116,12 +125,12 @@ def generate_floor_plan_walls(
                 "rooms": wall.get("rooms", []),
                 "has_door": wall.get("has_door", False)
             })
-        
+
         # Wet walls (thicker partition for plumbing)
         for wall in wall_data["walls"]["wet_wall"]:
             walls_batch.append({
-                "start": [wall["start"]["x"], wall["start"]["y"]],
-                "end": [wall["end"]["x"], wall["end"]["y"]],
+                "start": [wall["start"]["x"] + origin_x, wall["start"]["y"] + origin_y],
+                "end": [wall["end"]["x"] + origin_x, wall["end"]["y"] + origin_y],
                 "level_name": level_name,
                 "height": wall_height,
                 "wall_type": wet_wall_type or interior_wall_type,  # Fallback to interior
@@ -137,16 +146,18 @@ def generate_floor_plan_walls(
             "walls_batch": walls_batch,
             "rooms": wall_data["rooms"],
             "doors": wall_data["doors"],
+            "interior_only": interior_only,
+            "origin": {"x": origin_x, "y": origin_y},
             "summary": {
                 "total_walls": len(walls_batch),
-                "exterior_walls": len(wall_data["walls"]["exterior"]),
+                "exterior_walls": exterior_count,
                 "interior_walls": len(wall_data["walls"]["interior"]),
                 "wet_walls": len(wall_data["walls"]["wet_wall"]),
                 "doors": len(wall_data["doors"]),
                 "rooms": len(wall_data["rooms"])
             },
             "wall_type_requirements": {
-                "exterior": "Requires exterior wall type",
+                "exterior": "Requires exterior wall type" if not interior_only else "Skipped (interior_only mode)",
                 "interior": "Standard interior partition (4-5\")",
                 "wet_wall": "Thicker partition for plumbing (6\"+)"
             }
