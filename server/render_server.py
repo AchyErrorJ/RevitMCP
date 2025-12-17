@@ -3644,6 +3644,229 @@ def revit_extract_channels():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route('/api/revit/render_mask', methods=['POST'])
+def revit_render_mask_from_geometry():
+    """
+    Render a mask from 3D geometry using the current camera.
+    This ensures masks are always accurate regardless of view changes.
+
+    POST body:
+        element_ids: list of element IDs to include in mask (optional)
+        categories: list of categories to include, e.g. ["Walls", "Roofs"] (optional)
+        invert: bool - invert the mask (optional)
+        feather: int - feather radius in pixels (optional)
+        width/height: resolution (optional)
+
+    If neither element_ids nor categories specified, uses element_id_map.json selection.
+    """
+    data = request.json or {}
+    element_ids = data.get('element_ids', [])
+    categories = data.get('categories', [])
+    invert = data.get('invert', False)
+    feather = data.get('feather', 0)
+    width = data.get('width', 960)
+    height = data.get('height', 540)
+
+    t0 = time.time()
+
+    obj_path = Path(r"C:\Users\jerro\Desktop\channel_test\element_ids.obj")
+    mtl_path = Path(r"C:\Users\jerro\Desktop\channel_test\element_ids.mtl")
+    map_path = Path(r"C:\Users\jerro\Desktop\channel_test\element_id_map.json")
+    cam_path = Path(r"C:\Users\jerro\Desktop\channel_test\camera.json")
+
+    if not obj_path.exists():
+        return jsonify({"error": "element_ids.obj not found. Export from Revit first."}), 404
+
+    try:
+        import pyrender
+        import trimesh
+
+        # Load element ID map
+        element_map = {}
+        if map_path.exists():
+            with open(map_path, 'r') as f:
+                element_map = json.load(f)
+
+        # Determine which elements to include in mask
+        target_element_ids = set()
+
+        if element_ids:
+            target_element_ids = set(element_ids)
+        elif categories:
+            # Find all elements matching the categories
+            for key, info in element_map.items():
+                if info.get('Category') in categories:
+                    target_element_ids.add(info.get('ElementId'))
+
+        if not target_element_ids:
+            return jsonify({"error": "No elements specified. Provide element_ids or categories."}), 400
+
+        print(f"Rendering mask for {len(target_element_ids)} elements: {list(target_element_ids)[:5]}...")
+
+        # Load OBJ with materials to get per-element meshes
+        scene_or_mesh = trimesh.load(str(obj_path), process=False)
+
+        # Build a mesh containing only target elements
+        target_meshes = []
+
+        if isinstance(scene_or_mesh, trimesh.Scene):
+            for name, geom in scene_or_mesh.geometry.items():
+                # Extract element ID from mesh name (format: elem_XXXXX or similar)
+                elem_id = None
+                if name.startswith('elem_'):
+                    try:
+                        elem_id = int(name.split('_')[1])
+                    except:
+                        pass
+
+                # Also check by material color matching
+                if elem_id is None and hasattr(geom, 'visual') and hasattr(geom.visual, 'material'):
+                    mat = geom.visual.material
+                    if hasattr(mat, 'diffuse'):
+                        color = mat.diffuse[:3]
+                        # Find matching element by color
+                        for key, info in element_map.items():
+                            if info.get('Color') == list(color):
+                                elem_id = info.get('ElementId')
+                                break
+
+                if elem_id in target_element_ids:
+                    target_meshes.append(geom)
+        else:
+            # Single mesh - need to filter by vertex colors or materials
+            target_meshes = [scene_or_mesh]
+
+        if not target_meshes:
+            return jsonify({"error": "No matching geometry found for specified elements."}), 404
+
+        # Combine target meshes
+        combined = trimesh.util.concatenate(target_meshes) if len(target_meshes) > 1 else target_meshes[0]
+
+        # Load camera
+        cam_data = None
+        if cam_path.exists():
+            with open(cam_path, 'r') as f:
+                cam_data = json.load(f)
+
+        # Setup pyrender scene - white material on black background for mask
+        render_scene = pyrender.Scene(bg_color=[0, 0, 0, 255])
+
+        # Create white material for mask
+        white_material = pyrender.MetallicRoughnessMaterial(
+            baseColorFactor=[1.0, 1.0, 1.0, 1.0],
+            metallicFactor=0.0,
+            roughnessFactor=1.0
+        )
+
+        mesh = pyrender.Mesh.from_trimesh(combined, material=white_material)
+        render_scene.add(mesh)
+
+        # Setup camera from Revit
+        if cam_data and cam_data.get('IsPerspective', True):
+            fov = cam_data.get('FieldOfView', 0.785)
+            camera = pyrender.PerspectiveCamera(yfov=fov, aspectRatio=width/height)
+
+            eye = np.array(cam_data['Eye'])
+            forward = np.array(cam_data['Forward'])
+            up = np.array(cam_data['Up'])
+
+            forward = forward / np.linalg.norm(forward)
+            right = np.cross(forward, up)
+            right = right / np.linalg.norm(right)
+            up = np.cross(right, forward)
+
+            camera_pose = np.eye(4)
+            camera_pose[:3, 0] = right
+            camera_pose[:3, 1] = up
+            camera_pose[:3, 2] = -forward
+            camera_pose[:3, 3] = eye
+        else:
+            bounds = combined.bounds
+            center = (bounds[0] + bounds[1]) / 2
+            size = np.linalg.norm(bounds[1] - bounds[0])
+            camera = pyrender.PerspectiveCamera(yfov=np.pi/4, aspectRatio=width/height)
+            camera_pose = np.eye(4)
+            camera_pose[:3, 3] = center + np.array([0, 0, size])
+
+        render_scene.add(camera, pose=camera_pose)
+
+        # Add strong ambient light for flat mask
+        light = pyrender.DirectionalLight(color=[1.0, 1.0, 1.0], intensity=5.0)
+        render_scene.add(light, pose=camera_pose)
+
+        # Render
+        renderer = pyrender.OffscreenRenderer(width, height)
+        color, _ = renderer.render(render_scene)
+        renderer.delete()
+
+        # Convert to grayscale mask
+        mask = np.mean(color[:, :, :3], axis=2).astype(np.uint8)
+
+        # Invert if requested
+        if invert:
+            mask = 255 - mask
+
+        # Feather if requested
+        if feather > 0:
+            from scipy.ndimage import gaussian_filter
+            mask = gaussian_filter(mask.astype(float), sigma=feather).astype(np.uint8)
+
+        # Save mask (use element_mask.png so UI can display it)
+        mask_img = Image.fromarray(mask)
+        mask_path = state.out_dir / "element_mask.png"
+        mask_img.save(mask_path)
+
+        # Also save as geometry_mask for reference
+        geometry_mask_path = state.out_dir / "geometry_mask.png"
+        mask_img.save(geometry_mask_path)
+
+        elapsed = time.time() - t0
+
+        # Return base64
+        buffered = io.BytesIO()
+        mask_img.save(buffered, format="PNG")
+        mask_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "element_count": len(target_element_ids),
+            "categories": categories,
+            "resolution": [width, height],
+            "mask": mask_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/revit/sync_camera', methods=['POST'])
+def revit_sync_camera():
+    """
+    Update the camera.json from current Revit view.
+    Call this before rendering masks to ensure camera alignment.
+    """
+    # This endpoint would be called from Revit via the MCP
+    # For now, just return the current camera state
+    cam_path = Path(r"C:\Users\jerro\Desktop\channel_test\camera.json")
+
+    if cam_path.exists():
+        with open(cam_path, 'r') as f:
+            cam_data = json.load(f)
+        return jsonify({
+            "status": "ok",
+            "camera": cam_data,
+            "message": "Camera loaded. Export new camera.json from Revit to update."
+        })
+    else:
+        return jsonify({
+            "status": "no_camera",
+            "message": "No camera.json found. Export from Revit first."
+        })
+
+
 # Pre-load default mesh
 DEFAULT_MESH = "C:\\Users\\jerro\\Desktop\\channel_test\\Small gothic cottage JR 3D View.obj"
 if Path(DEFAULT_MESH).exists():

@@ -1016,7 +1016,11 @@
 
                 <details open>
                     <summary>Quick Mask</summary>
-                    <p style="font-size:10px; color:#888; margin:4px 0;">One-click select + mask:</p>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:10px; color:#8af; margin:4px 0;">
+                        <input type="checkbox" id="useGeometryMask" checked>
+                        <span>Use 3D Geometry (camera-accurate)</span>
+                    </label>
+                    <p style="font-size:9px; color:#666; margin:2px 0 6px 0;">Geometry masks re-render from OBJ, always match current camera</p>
                     <div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px;">
                         <button class="btn-secondary" style="flex:1; min-width:60px; font-size:10px; padding:4px;" onclick="quickMask('Walls')">🧱 Walls</button>
                         <button class="btn-secondary" style="flex:1; min-width:60px; font-size:10px; padding:4px;" onclick="quickMask('Roofs')">🏠 Roofs</button>
@@ -1026,6 +1030,10 @@
                         <button class="btn-secondary" style="flex:1; min-width:60px; font-size:10px; padding:4px;" onclick="quickMask('Windows')">🪟 Windows</button>
                         <button class="btn-secondary" style="flex:1; min-width:60px; font-size:10px; padding:4px;" onclick="quickMask('Doors')">🚪 Doors</button>
                         <button class="btn-secondary" style="flex:1; min-width:60px; font-size:10px; padding:4px;" onclick="quickMaskInvert()">🔄 Invert</button>
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">
+                        <button class="btn-secondary" style="flex:1; min-width:80px; font-size:10px; padding:4px; background:#264;" onclick="quickMask('Landscape')">🌳 Landscape</button>
+                        <button class="btn-secondary" style="flex:1; min-width:80px; font-size:10px; padding:4px; background:#246;" onclick="quickMaskExterior()">🏞️ Exterior Only</button>
                     </div>
                     <div id="quickMaskStatus" class="status" style="display:none; margin-top:6px;"></div>
                 </details>
@@ -3490,7 +3498,40 @@
             status.className = 'status loading';
             status.textContent = `Masking ${category}...`;
 
-            // Find all elements in this category from the map
+            const useGeometry = document.getElementById('useGeometryMask')?.checked ?? true;
+
+            if (useGeometry) {
+                // Geometry-based mask - renders from OBJ with current camera
+                status.textContent = `Rendering ${category} from 3D geometry...`;
+                try {
+                    const resp = await fetch('/api/revit/render_mask', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            categories: [category],
+                            feather: parseInt(document.getElementById('ifcFeather')?.value || 5),
+                            width: 960,
+                            height: 540
+                        })
+                    });
+                    const data = await resp.json();
+                    if (data.error) {
+                        status.className = 'status error';
+                        status.textContent = 'Error: ' + data.error;
+                        return;
+                    }
+                    status.className = 'status success';
+                    status.textContent = `Geometry mask: ${data.element_count} elements (${data.time.toFixed(1)}s)`;
+                    showIFCPreview('mask');
+                    return;
+                } catch (e) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + e.message;
+                    return;
+                }
+            }
+
+            // Image-based mask (legacy) - uses pre-rendered object_id.png
             if (!revitElementMapEnhance) {
                 status.className = 'status error';
                 status.textContent = 'Export from Revit first';
@@ -3562,6 +3603,48 @@
             } catch (e) {
                 status.className = 'status error';
                 status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        // Mask exterior only (everything NOT the building) - for landscaping
+        async function quickMaskExterior() {
+            const status = document.getElementById('quickMaskStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Creating exterior mask (inverting building)...';
+
+            const useGeometry = document.getElementById('useGeometryMask')?.checked ?? true;
+
+            if (useGeometry) {
+                // Render all building elements, then invert to get exterior
+                try {
+                    const resp = await fetch('/api/revit/render_mask', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            categories: ['Walls', 'Roofs', 'Floors', 'Windows', 'Doors'],
+                            invert: true,
+                            feather: parseInt(document.getElementById('ifcFeather')?.value || 10),
+                            width: 960,
+                            height: 540
+                        })
+                    });
+                    const data = await resp.json();
+                    if (data.error) {
+                        status.className = 'status error';
+                        status.textContent = 'Error: ' + data.error;
+                        return;
+                    }
+                    status.className = 'status success';
+                    status.textContent = `Exterior mask ready (${data.time.toFixed(1)}s) - use for landscaping`;
+                    showIFCPreview('mask');
+                } catch (e) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + e.message;
+                }
+            } else {
+                status.className = 'status error';
+                status.textContent = 'Enable geometry masks for exterior masking';
             }
         }
 
