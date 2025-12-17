@@ -428,14 +428,33 @@
         /* === NEW LAYOUT: Result Center, Sidebar Right, Channels Bottom === */
         .enhance-layout {
             display: grid;
-            grid-template-columns: 1fr 320px;
+            grid-template-columns: 280px 1fr 280px;
             grid-template-rows: 1fr auto;
             gap: 15px;
             height: calc(100vh - 140px);
         }
 
-        .result-center {
+        .sidebar-left {
             grid-column: 1;
+            grid-row: 1;
+            background: #252540;
+            border-radius: 8px;
+            padding: 15px;
+            overflow-y: auto;
+            max-height: calc(100vh - 260px);
+        }
+
+        .sidebar-left h3, .sidebar-right h3 {
+            color: #4a7fff;
+            font-size: 13px;
+            text-transform: uppercase;
+            margin-bottom: 10px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #3a3a5a;
+        }
+
+        .result-center {
+            grid-column: 2;
             grid-row: 1;
             display: flex;
             flex-direction: column;
@@ -463,30 +482,36 @@
         }
 
         .sidebar-right {
-            grid-column: 2;
-            grid-row: 1 / 3;
+            grid-column: 3;
+            grid-row: 1;
             background: #252540;
             border-radius: 8px;
             padding: 15px;
             overflow-y: auto;
-            max-height: calc(100vh - 140px);
+            max-height: calc(100vh - 260px);
         }
 
-        .sidebar-right h3 {
-            color: #4a7fff;
+        .btn-cancel {
+            background: #a44;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 6px;
+            cursor: pointer;
             font-size: 13px;
-            text-transform: uppercase;
-            margin-bottom: 10px;
-            padding-bottom: 8px;
-            border-bottom: 1px solid #3a3a5a;
+            display: none;
+        }
+
+        .btn-cancel:hover {
+            background: #c55;
         }
 
         .channels-bottom {
-            grid-column: 1;
+            grid-column: 1 / -1;
             grid-row: 2;
             background: #252540;
             border-radius: 8px;
-            padding: 10px;
+            padding: 10px 15px;
         }
 
         .channels-bottom h3 {
@@ -655,16 +680,18 @@
     </style>
 </head>
 <body>
-    <h1>📐 Revit Channel Extractor + AI</h1>
+    <h1>🎨 AI Image Enhancer</h1>
 
     <div class="tabs">
-        <button class="tab active" onclick="showTab('extract')">Extract Channels</button>
-        <button class="tab" onclick="showTab('enhance')">AI Enhance</button>
-        <button class="tab" onclick="showTab('ifc')">IFC Elements</button>
+        <button class="tab active" onclick="showTab('enhance')">Enhance</button>
+        <button class="tab" onclick="showTab('advanced')">Advanced (Geometry)</button>
     </div>
 
-    <!-- EXTRACT TAB -->
-    <div id="tab-extract" class="tab-content active">
+    <!-- ADVANCED TAB (hidden by default) -->
+    <div id="tab-advanced" class="tab-content">
+        <details style="margin-bottom:15px;">
+            <summary style="cursor:pointer; font-size:16px; font-weight:bold; color:#8af; padding:10px; background:#1a1a2e; border-radius:8px;">📦 OBJ/Mesh Channel Extraction</summary>
+            <div style="padding:10px; background:#151520; border-radius:0 0 8px 8px;">
         <div class="container">
             <div class="controls">
                 <div class="panel">
@@ -756,69 +783,123 @@
                 </div>
             </div>
         </div>
+            </div>
+        </details>
+
+        <!-- IFC GEOMETRY SECTION (also in Advanced) -->
+        <details style="margin-bottom:15px;">
+            <summary style="cursor:pointer; font-size:16px; font-weight:bold; color:#4a8; padding:10px; background:#1a2a1a; border-radius:8px;">🏗️ IFC/Revit Element Masking</summary>
+            <div style="padding:10px; background:#152015; border-radius:0 0 8px 8px;">
+                <p style="color:#888; font-size:12px; margin-bottom:10px;">Use geometry-based masks from Revit exports. Useful when you have OBJ exports with element IDs.</p>
+                <p style="color:#666; font-size:11px;">Load an IFC/OBJ file with element metadata to generate precise masks for walls, roofs, floors, etc.</p>
+                <div style="display:flex; gap:8px; margin-top:10px;">
+                    <button class="btn-secondary" style="flex:1;" onclick="showTab('channels'); document.querySelector('[onclick=\"showTab(\\'channels\\')\"]')?.click();">Load OBJ</button>
+                    <button class="btn-secondary" style="flex:1;" onclick="alert('IFC loading coming soon')">Load IFC</button>
+                </div>
+            </div>
+        </details>
     </div>
 
-    <!-- AI ENHANCE TAB - New Layout -->
-    <div id="tab-enhance" class="tab-content">
+    <!-- AI ENHANCE TAB - Primary Tab -->
+    <div id="tab-enhance" class="tab-content active">
         <div class="enhance-layout">
-            <!-- CENTER: Large Result Display -->
-            <div class="result-center">
-                <img id="ai-result" src="" alt="Enhanced result will appear here">
-                <div id="enhanceStatus" class="status" style="display:none; margin-top:15px;"></div>
-            </div>
-
-            <!-- RIGHT SIDEBAR: All Controls -->
-            <div class="sidebar-right">
-                <h3>AI Enhancement</h3>
+            <!-- LEFT SIDEBAR: Import & Masks -->
+            <div class="sidebar-left">
+                <h3>Import & Mask</h3>
 
                 <!-- Base Upload -->
                 <label for="baseFile" class="file-label" id="baseDropZone" style="margin-bottom:10px;">
-                    📷 Drop Revit render or click
+                    📷 Drop image or click
                 </label>
                 <input type="file" id="baseFile" accept="image/*" onchange="handleBaseUpload(this.files[0])">
 
-                <!-- Presets Row -->
-                <details open>
-                    <summary>Style & Material</summary>
-                    <select id="materialPreset" onchange="applyMaterialPreset()" style="margin-bottom:8px;">
+                <!-- AI MASKING - Core Feature -->
+                <details open style="margin-top:10px;">
+                    <summary style="color:#4a8;">🎭 AI Masking</summary>
+                    <div style="display:flex; flex-wrap:wrap; gap:4px; margin:8px 0;">
+                        <button class="btn-primary" style="flex:1; min-width:70px; font-size:10px; padding:6px;" onclick="aiMaskSky()">☁️ Sky</button>
+                        <button class="btn-primary" style="flex:1; min-width:70px; font-size:10px; padding:6px;" onclick="aiMaskBuilding()">🏠 Build</button>
+                        <button class="btn-primary" style="flex:1; min-width:70px; font-size:10px; padding:6px;" onclick="aiMaskGround()">🌱 Ground</button>
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px;">
+                        <button class="btn-secondary" style="flex:1; font-size:9px; padding:5px;" onclick="aiMaskExterior()">🏞️ Exterior</button>
+                        <button class="btn-secondary" style="flex:1; font-size:9px; padding:5px;" onclick="aiMaskVegetation()">🌳 Trees</button>
+                        <button class="btn-secondary" style="flex:1; font-size:9px; padding:5px;" onclick="aiMaskInvert()">🔄 Invert</button>
+                    </div>
+
+                    <select id="aiMaskMethod" style="width:100%; font-size:10px; margin-bottom:6px;">
+                        <option value="auto">Auto (best available)</option>
+                        <option value="oneformer">OneFormer (semantic)</option>
+                        <option value="sam">SAM (instance)</option>
+                        <option value="heuristic">Heuristic (fast)</option>
+                    </select>
+
+                    <div class="slider-row">
+                        <label>Feather</label>
+                        <input type="range" id="aiMaskFeather" min="0" max="30" step="2" value="10" oninput="document.getElementById('aiMaskFeatherVal').textContent = this.value + 'px'">
+                        <span class="range-value" id="aiMaskFeatherVal">10px</span>
+                    </div>
+
+                    <div style="display:flex; gap:4px; margin-top:6px;">
+                        <button class="btn-secondary" style="flex:1; font-size:9px;" onclick="showMaskPreview()">👁️ Preview</button>
+                        <button class="btn-secondary" style="flex:1; font-size:9px;" onclick="clearMask()">🗑️ Clear</button>
+                    </div>
+                    <div id="aiMaskStatus" class="status" style="display:none; margin-top:6px;"></div>
+                </details>
+
+                <!-- Style Presets -->
+                <details style="margin-top:10px;">
+                    <summary>🎨 Style Presets</summary>
+                    <select id="materialPreset" onchange="applyMaterialPreset()" style="width:100%; margin:8px 0;">
                         <option value="none">-- Material --</option>
                         <option value="brick">🧱 Brick</option>
                         <option value="stucco">🏠 Stucco</option>
                         <option value="wood">🪵 Wood</option>
                         <option value="stone">🪨 Stone</option>
-                        <option value="metal">🔩 Metal</option>
                         <option value="concrete">🏗️ Concrete</option>
-                        <option value="glass">🪟 Glass</option>
                     </select>
-                    <div class="preset-buttons" style="margin-bottom:8px;">
-                        <button class="btn-secondary" onclick="setAIPreset('sunny')">☀️</button>
-                        <button class="btn-secondary" onclick="setAIPreset('golden')">🌅</button>
-                        <button class="btn-secondary" onclick="setAIPreset('overcast')">☁️</button>
-                        <button class="btn-secondary" onclick="setAIPreset('dusk')">🌆</button>
-                        <button class="btn-secondary" onclick="setAIPreset('dramatic')">⚡</button>
+                    <div class="preset-buttons" style="display:flex; gap:4px;">
+                        <button class="btn-secondary" style="flex:1; padding:6px;" onclick="setAIPreset('sunny')">☀️</button>
+                        <button class="btn-secondary" style="flex:1; padding:6px;" onclick="setAIPreset('golden')">🌅</button>
+                        <button class="btn-secondary" style="flex:1; padding:6px;" onclick="setAIPreset('overcast')">☁️</button>
+                        <button class="btn-secondary" style="flex:1; padding:6px;" onclick="setAIPreset('dusk')">🌆</button>
                     </div>
                 </details>
 
-                <!-- Mode Toggle -->
-                <details>
-                    <summary>Enhancement Mode</summary>
-                    <select id="enhanceMode" onchange="toggleEnhanceMode()" style="margin:8px 0;">
-                        <option value="inpaint">Generate Environment (Recommended)</option>
-                        <option value="standard">Standard (uniform enhancement)</option>
-                        <option value="selective">Selective - Exterior (old method)</option>
-                        <option value="interior">Interior/Section (creative everywhere)</option>
+                <!-- Enhancement Mode -->
+                <details style="margin-top:10px;">
+                    <summary>⚙️ Mode</summary>
+                    <select id="enhanceMode" onchange="toggleEnhanceMode()" style="width:100%; margin:8px 0;">
+                        <option value="inpaint">Generate Environment</option>
+                        <option value="standard">Standard Enhancement</option>
+                        <option value="selective">Selective (old)</option>
+                        <option value="interior">Interior/Section</option>
                     </select>
-                    <p id="modeHint" style="font-size:10px; color:#888; margin:5px 0;">Generate Environment keeps building 100% untouched</p>
+                    <p id="modeHint" style="font-size:9px; color:#888; margin:0;">Keeps building untouched</p>
                 </details>
 
                 <!-- Inpainting Controls -->
                 <div id="inpaintControls">
                     <details open>
                         <summary>Environment Settings</summary>
+
+                        <!-- Style Preset -->
+                        <div class="slider-row" style="margin-bottom:8px;">
+                            <label>Style</label>
+                            <select id="inpaintStylePreset" style="flex:1;" onchange="applyInpaintStylePreset()">
+                                <option value="default">Default (Archviz)</option>
+                                <option value="sunny">Sunny Day</option>
+                                <option value="overcast">Overcast</option>
+                                <option value="dusk">Dusk/Evening</option>
+                                <option value="minimal">Minimal</option>
+                                <option value="custom">Custom Prompt</option>
+                            </select>
+                        </div>
+
                         <div class="slider-row">
                             <label>Environment Prompt</label>
                         </div>
-                        <textarea id="inpaintPrompt" rows="2" style="width:100%; font-size:11px;">beautiful blue sky with clouds, green grass lawn, trees, professional architectural photography</textarea>
+                        <textarea id="inpaintPrompt" rows="2" style="width:100%; font-size:11px;">architectural visualization environment, 3D render style, diffuse lighting, clean sky gradient, stylized vegetation, professional archviz</textarea>
 
                         <div class="slider-row" style="margin-top:8px;">
                             <label>Model</label>
@@ -836,21 +917,49 @@
                         <p style="font-size:9px; color:#666; margin:2px 0 8px 0;">Lower = more protected as building, Higher = more generated</p>
 
                         <div class="slider-row">
+                            <label>Steps</label>
+                            <input type="range" id="inpaintSteps" min="20" max="50" step="5" value="25" oninput="document.getElementById('inpaintStepsVal').textContent = this.value">
+                            <span class="range-value" id="inpaintStepsVal">25</span>
+                        </div>
+                    </details>
+
+                    <!-- Style Harmonization -->
+                    <details open>
+                        <summary style="color:#8a8;">Style Harmonization</summary>
+                        <p style="font-size:9px; color:#666; margin:4px 0 8px 0;">Match generated environment to your render style</p>
+
+                        <div class="slider-row">
+                            <label>Color Match</label>
+                            <input type="range" id="harmonizeColor" min="0" max="1" step="0.1" value="0.5" oninput="document.getElementById('harmonizeColorVal').textContent = this.value">
+                            <span class="range-value" id="harmonizeColorVal">0.5</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Render Style</label>
+                            <input type="range" id="harmonizeStyle" min="0" max="0.6" step="0.1" value="0.3" oninput="document.getElementById('harmonizeStyleVal').textContent = this.value">
+                            <span class="range-value" id="harmonizeStyleVal">0.3</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Edge Blend</label>
+                            <input type="range" id="edgeBlend" min="0" max="50" step="5" value="25" oninput="document.getElementById('edgeBlendVal').textContent = this.value + 'px'">
+                            <span class="range-value" id="edgeBlendVal">25px</span>
+                        </div>
+                    </details>
+
+                    <!-- Advanced Mask Settings (collapsed by default) -->
+                    <details>
+                        <summary style="color:#888;">Advanced Mask</summary>
+                        <div class="slider-row">
                             <label>Edge Protection</label>
                             <input type="range" id="inpaintExpand" min="0" max="30" step="5" value="10" oninput="document.getElementById('inpaintExpandVal').textContent = this.value + 'px'">
                             <span class="range-value" id="inpaintExpandVal">10px</span>
                         </div>
 
                         <div class="slider-row">
-                            <label>Blend Feather</label>
+                            <label>Mask Feather</label>
                             <input type="range" id="inpaintFeather" min="5" max="30" step="5" value="15" oninput="document.getElementById('inpaintFeatherVal').textContent = this.value + 'px'">
                             <span class="range-value" id="inpaintFeatherVal">15px</span>
-                        </div>
-
-                        <div class="slider-row">
-                            <label>Steps</label>
-                            <input type="range" id="inpaintSteps" min="20" max="50" step="5" value="30" oninput="document.getElementById('inpaintStepsVal').textContent = this.value">
-                            <span class="range-value" id="inpaintStepsVal">30</span>
                         </div>
                     </details>
                 </div>
@@ -920,36 +1029,53 @@
                     </details>
                 </div>
 
-                <button class="btn-primary" id="enhanceBtn" onclick="enhance()" style="margin:10px 0;">🎨 Enhance</button>
-
-                <!-- History Controls -->
-                <div style="display:flex; gap:8px; margin:10px 0; align-items:center;">
-                    <button id="undoBtn" onclick="historyUndo()" style="padding:5px 12px;" disabled>↶ Undo</button>
-                    <button id="redoBtn" onclick="historyRedo()" style="padding:5px 12px;" disabled>↷ Redo</button>
-                    <span id="historyStatus" style="font-size:12px; color:#888;">No history</span>
+                <!-- Enhance Buttons -->
+                <div style="display:flex; gap:8px; margin:15px 0;">
+                    <button class="btn-primary" id="enhanceBtn" onclick="enhance()" style="flex:2;">🎨 Enhance</button>
+                    <button class="btn-cancel" id="cancelBtn" onclick="cancelEnhance()" style="flex:1;">✕ Cancel</button>
                 </div>
 
-                <!-- Post-Processing -->
-                <h3 style="margin-top:15px;">Post-Processing</h3>
-                <select id="ppPreset" onchange="loadPPPreset()" style="margin-bottom:8px;">
+                <!-- Extract from Image -->
+                <button class="btn-secondary" id="extractFromImageBtn" onclick="extractFromImage()" style="width:100%; font-size:11px; margin-top:5px;">🖼️ Extract Depth (AI)</button>
+
+            </div>
+            <!-- END LEFT SIDEBAR -->
+
+            <!-- CENTER: Large Result Display -->
+            <div class="result-center">
+                <img id="ai-result" src="" alt="Enhanced result will appear here">
+                <div id="enhanceStatus" class="status" style="display:none; margin-top:15px;"></div>
+            </div>
+
+            <!-- RIGHT SIDEBAR: Post-Processing -->
+            <div class="sidebar-right">
+                <h3>Post-Process</h3>
+
+                <!-- History Controls -->
+                <div style="display:flex; gap:6px; margin-bottom:10px; align-items:center;">
+                    <button id="undoBtn" onclick="historyUndo()" style="padding:4px 10px; font-size:12px;" disabled>↶</button>
+                    <button id="redoBtn" onclick="historyRedo()" style="padding:4px 10px; font-size:12px;" disabled>↷</button>
+                    <span id="historyStatus" style="font-size:10px; color:#888;">No history</span>
+                </div>
+
+                <!-- Post-Processing Presets -->
+                <select id="ppPreset" onchange="loadPPPreset()" style="width:100%; margin-bottom:8px;">
                     <option value="none">None</option>
                     <option value="subtle">Subtle</option>
                     <option value="vivid">Vivid</option>
                     <option value="warm">Warm</option>
                     <option value="cool">Cool</option>
                     <option value="dramatic">Dramatic</option>
-                    <option value="film">Film</option>
-                    <option value="hdr">HDR</option>
                     <option value="architectural">Architectural</option>
                     <option value="golden_hour">Golden Hour</option>
                 </select>
 
-                <details>
-                    <summary>Color Grading</summary>
+                <details open>
+                    <summary>Color</summary>
                     <div class="slider-row"><label>Exposure</label><input type="range" id="ppExposure" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppExposureVal').textContent = this.value"><span class="range-value" id="ppExposureVal">0</span></div>
                     <div class="slider-row"><label>Contrast</label><input type="range" id="ppContrast" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppContrastVal').textContent = this.value"><span class="range-value" id="ppContrastVal">0</span></div>
                     <div class="slider-row"><label>Saturation</label><input type="range" id="ppSaturation" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppSaturationVal').textContent = this.value"><span class="range-value" id="ppSaturationVal">0</span></div>
-                    <div class="slider-row"><label>Temperature</label><input type="range" id="ppTemperature" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppTemperatureVal').textContent = this.value"><span class="range-value" id="ppTemperatureVal">0</span></div>
+                    <div class="slider-row"><label>Temp</label><input type="range" id="ppTemperature" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppTemperatureVal').textContent = this.value"><span class="range-value" id="ppTemperatureVal">0</span></div>
                     <div class="slider-row"><label>Vibrance</label><input type="range" id="ppVibrance" min="-1" max="1" step="0.05" value="0" oninput="document.getElementById('ppVibranceVal').textContent = this.value"><span class="range-value" id="ppVibranceVal">0</span></div>
                 </details>
 
@@ -958,54 +1084,45 @@
                     <div class="slider-row"><label>Bloom</label><input type="range" id="ppBloom" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppBloomVal').textContent = this.value"><span class="range-value" id="ppBloomVal">0</span></div>
                     <div class="slider-row"><label>Vignette</label><input type="range" id="ppVignette" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppVignetteVal').textContent = this.value"><span class="range-value" id="ppVignetteVal">0</span></div>
                     <div class="slider-row"><label>Grain</label><input type="range" id="ppGrain" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppGrainVal').textContent = this.value"><span class="range-value" id="ppGrainVal">0</span></div>
-                    <div class="slider-row"><label>Sharpness</label><input type="range" id="ppSharpness" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppSharpnessVal').textContent = this.value"><span class="range-value" id="ppSharpnessVal">0</span></div>
+                    <div class="slider-row"><label>Sharp</label><input type="range" id="ppSharpness" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppSharpnessVal').textContent = this.value"><span class="range-value" id="ppSharpnessVal">0</span></div>
                 </details>
 
                 <details>
-                    <summary>Channel Effects</summary>
+                    <summary>Depth</summary>
                     <div class="slider-row"><label>AO</label><input type="range" id="ppAO" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppAOVal').textContent = this.value"><span class="range-value" id="ppAOVal">0</span></div>
                     <div class="slider-row"><label>Edge</label><input type="range" id="ppEdge" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppEdgeVal').textContent = this.value"><span class="range-value" id="ppEdgeVal">0</span></div>
                     <div class="slider-row"><label>Shadow</label><input type="range" id="ppShadow" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppShadowVal').textContent = this.value"><span class="range-value" id="ppShadowVal">0</span></div>
                     <div class="slider-row"><label>Fog</label><input type="range" id="ppFog" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppFogVal').textContent = this.value"><span class="range-value" id="ppFogVal">0</span></div>
-                </details>
-
-                <details>
-                    <summary>Depth of Field</summary>
-                    <div class="slider-row"><label>Amount</label><input type="range" id="ppDOF" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppDOFVal').textContent = this.value"><span class="range-value" id="ppDOFVal">0</span></div>
+                    <div class="slider-row"><label>DOF</label><input type="range" id="ppDOF" min="0" max="1" step="0.05" value="0" oninput="document.getElementById('ppDOFVal').textContent = this.value"><span class="range-value" id="ppDOFVal">0</span></div>
                     <div class="slider-row"><label>Focus</label><input type="range" id="ppFocus" min="0" max="1" step="0.05" value="0.5" oninput="document.getElementById('ppFocusVal').textContent = this.value"><span class="range-value" id="ppFocusVal">0.5</span></div>
                 </details>
 
-                <div style="display:flex; gap:8px; margin-top:10px;">
+                <div style="display:flex; gap:6px; margin-top:10px;">
                     <button class="btn-secondary" style="flex:1;" onclick="resetPostProcessing()">↺</button>
-                    <button class="btn-primary" style="flex:2;" onclick="applyPostProcessing()">Apply</button>
+                    <button class="btn-primary" style="flex:2;" onclick="applyPostProcessing()">Apply PP</button>
                 </div>
 
-                <!-- Upscaler Options -->
+                <!-- Upscaler -->
                 <h3 style="margin-top:15px;">Upscale</h3>
-                <select id="upscalerType" style="margin-bottom:8px;">
-                    <option value="realesrgan">Real-ESRGAN (Fast, ~10s)</option>
-                    <option value="ultra">Ultra Quality (Slow, 5-40min)</option>
-                    <option value="sd">SD Creative (Medium, ~2min)</option>
-                    <option value="simple">Simple Lanczos (Instant)</option>
+                <select id="upscalerType" style="width:100%; margin-bottom:8px;">
+                    <option value="realesrgan">Real-ESRGAN (Fast)</option>
+                    <option value="ultra">Ultra (Slow)</option>
+                    <option value="sd">SD Creative</option>
+                    <option value="simple">Lanczos (Instant)</option>
                 </select>
                 <div id="ultraOptions" style="display:none; margin-bottom:8px;">
                     <div class="slider-row"><label>Passes</label><input type="range" id="ultraPasses" min="1" max="3" step="1" value="2" oninput="document.getElementById('ultraPassesVal').textContent = this.value"><span class="range-value" id="ultraPassesVal">2</span></div>
                     <div class="slider-row"><label>Strength</label><input type="range" id="ultraStrength" min="0.15" max="0.35" step="0.05" value="0.25" oninput="document.getElementById('ultraStrengthVal').textContent = this.value"><span class="range-value" id="ultraStrengthVal">0.25</span></div>
                 </div>
-                <button class="btn-warning" id="upscaleBtn" onclick="upscale()" style="margin-top:5px;">⬆️ 4x Upscale</button>
+                <button class="btn-warning" id="upscaleBtn" onclick="upscale()" style="width:100%;">⬆️ 4x Upscale</button>
 
-                <!-- Re-extract Channels -->
-                <h3 style="margin-top:15px;">Channels</h3>
-                <button class="btn-primary" id="extractFromImageBtn" onclick="extractFromImage()" style="width:100%;">🖼️ Extract from Image (AI)</button>
-                <p style="font-size:10px; color:#666; margin-top:5px;">Use AI to estimate depth/normals from uploaded image - no OBJ needed!</p>
-                <button class="btn-secondary" id="reextractBtn" onclick="reextractChannels()" style="width:100%; margin-top:8px;">🔄 Re-extract from Mesh</button>
-                <p style="font-size:10px; color:#666; margin-top:5px;">Re-render from 3D mesh with current camera</p>
-
-                <!-- Revit Element Tools -->
-                <h3 style="margin-top:15px; color:#8af;">🔷 Revit Elements</h3>
-
-                <details open>
-                    <summary>Export from Revit</summary>
+                <!-- Revit Tools (collapsed) -->
+                <details style="margin-top:15px;">
+                    <summary style="color:#8af;">🔷 Revit Tools</summary>
+                    <div style="padding:8px 0;">
+                    <p style="font-size:9px; color:#666; margin-bottom:8px;">Element-based masking from Revit</p>
+                    <details>
+                        <summary style="font-size:11px;">Export from Revit</summary>
                     <div style="display:flex; gap:6px; margin:8px 0;">
                         <button class="btn-primary" style="flex:1; font-size:11px; background:#46a;" onclick="revitExportElementIdsEnhance()">Export IDs</button>
                         <button class="btn-primary" style="flex:1; font-size:11px; background:#4a4;" onclick="captureRevitViewEnhance()">Capture View</button>
@@ -1100,7 +1217,10 @@
                     <button class="btn-warning" style="width:100%; font-size:11px;" onclick="setResultAsBaseEnhance()">Set Result → New Base</button>
                     <div id="setBaseStatusEnhance" class="status" style="display:none; margin-top:6px;"></div>
                 </details>
+                    </div>
+                </details>
             </div>
+            <!-- END RIGHT SIDEBAR -->
 
             <!-- BOTTOM: Channels in horizontal scroll -->
             <div class="channels-bottom">
@@ -1120,9 +1240,9 @@
         </div>
     </div>
 
-    <!-- IFC ELEMENTS TAB -->
-    <div id="tab-ifc" class="tab-content">
-        <div style="display:grid; grid-template-columns:280px 1fr 280px; gap:15px; height:calc(100vh - 80px); padding:15px;">
+    <!-- IFC ELEMENTS (Now part of Advanced tab - wrapped in details above) -->
+    <div id="tab-ifc-content" style="display:none;">
+        <div style="display:grid; grid-template-columns:280px 1fr 280px; gap:15px; max-height:70vh; padding:15px;">
             <!-- LEFT PANEL - Data Sources -->
             <div style="overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
                 <h3 style="margin:0; padding:10px; background:#1a1a2e; border-radius:8px 8px 0 0; position:sticky; top:0; z-index:1;">Data Sources</h3>
@@ -2166,10 +2286,16 @@
         // AI Enhancement
         async function enhance() {
             const btn = document.getElementById('enhanceBtn');
+            const cancelBtn = document.getElementById('cancelBtn');
             const status = document.getElementById('enhanceStatus');
             const mode = document.getElementById('enhanceMode').value;
 
+            // Create abort controller for cancellation
+            currentEnhanceController = new AbortController();
+            const signal = currentEnhanceController.signal;
+
             btn.disabled = true;
+            cancelBtn.style.display = 'block';
             status.style.display = 'block';
             status.className = 'status loading';
 
@@ -2179,8 +2305,10 @@
                 if (mode === 'inpaint') {
                     // Inpainting mode: generate environment, keep building untouched
                     const model = document.getElementById('inpaintModel').value;
+                    const useAIMask = currentMaskType !== null;  // Use AI mask if one was generated
+                    const stylePreset = document.getElementById('inpaintStylePreset').value;
                     btn.textContent = model === 'sdxl' ? '⏳ Loading SDXL (first time downloads ~6GB)...' : '⏳ Generating environment...';
-                    status.textContent = 'Loading inpainting model...';
+                    status.textContent = useAIMask ? `Using ${currentMaskType} mask...` : 'Loading inpainting model...';
 
                     resp = await fetch('/api/inpaint_environment', {
                         method: 'POST',
@@ -2188,12 +2316,20 @@
                         body: JSON.stringify({
                             prompt: document.getElementById('inpaintPrompt').value,
                             model: model,
+                            style_preset: stylePreset !== 'custom' ? stylePreset : 'default',
                             threshold: parseFloat(document.getElementById('inpaintThreshold').value),
                             expand_pixels: parseInt(document.getElementById('inpaintExpand').value),
                             feather: parseInt(document.getElementById('inpaintFeather').value),
                             steps: parseInt(document.getElementById('inpaintSteps').value),
-                            guidance: 7.5
-                        })
+                            guidance: 7.5,
+                            use_ai_mask: useAIMask,
+                            // Style harmonization options
+                            harmonize: true,
+                            harmonize_color: parseFloat(document.getElementById('harmonizeColor').value),
+                            harmonize_style: parseFloat(document.getElementById('harmonizeStyle').value),
+                            edge_blend: parseInt(document.getElementById('edgeBlend').value)
+                        }),
+                        signal: signal
                     });
                 } else if (mode === 'selective') {
                     // Selective mode: building strict, environment creative
@@ -2211,7 +2347,8 @@
                             environment_strength: parseFloat(document.getElementById('envStrength').value),
                             depth_threshold: parseFloat(document.getElementById('depthThreshold').value),
                             guidance: parseFloat(document.getElementById('aiGuidanceSelective').value)
-                        })
+                        }),
+                        signal: signal
                     });
                 } else if (mode === 'interior') {
                     // Interior mode: higher creative freedom, lower controlnet
@@ -2233,7 +2370,8 @@
                             use_normals: document.getElementById('useNormals').checked,
                             use_edges: document.getElementById('useEdges').checked,
                             use_segmentation: document.getElementById('useSegmentation').checked
-                        })
+                        }),
+                        signal: signal
                     });
                 } else {
                     // Standard mode
@@ -2253,7 +2391,8 @@
                             use_normals: document.getElementById('useNormals').checked,
                             use_edges: document.getElementById('useEdges').checked,
                             use_segmentation: document.getElementById('useSegmentation').checked
-                        })
+                        }),
+                        signal: signal
                     });
                 }
 
@@ -2280,13 +2419,36 @@
                     }
                 }
             } catch (e) {
-                status.className = 'status error';
-                status.textContent = 'Error: ' + e.message;
+                if (e.name === 'AbortError') {
+                    // Request was cancelled - don't show error
+                    status.className = 'status error';
+                    status.textContent = '⚠️ Enhancement cancelled';
+                } else {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + e.message;
+                }
             }
 
+            currentEnhanceController = null;
             btn.disabled = false;
+            document.getElementById('cancelBtn').style.display = 'none';
             toggleEnhanceMode();  // Reset button text
             updateHistoryUI();  // Update undo/redo buttons
+        }
+
+        // Cancel enhancement
+        function cancelEnhance() {
+            if (currentEnhanceController) {
+                currentEnhanceController.abort();
+                currentEnhanceController = null;
+            }
+            const status = document.getElementById('enhanceStatus');
+            status.className = 'status error';
+            status.textContent = '⚠️ Enhancement cancelled';
+
+            document.getElementById('enhanceBtn').disabled = false;
+            document.getElementById('cancelBtn').style.display = 'none';
+            toggleEnhanceMode();
         }
 
         // Upscaler type change handler
@@ -2869,6 +3031,165 @@
                 status.className = 'status error';
                 status.textContent = 'Error: ' + e.message;
             }
+        }
+
+        // ============================================================
+        // GLOBAL STATE
+        // ============================================================
+        let currentEnhanceController = null;  // AbortController for cancelling enhancement
+
+        // Architectural rendering style presets
+        const ARCH_STYLE_PRESETS = {
+            'default': 'architectural visualization environment, 3D render style, diffuse lighting, clean sky gradient, stylized vegetation, professional archviz, soft shadows',
+            'sunny': 'architectural visualization, warm sunlight, blue sky gradient, simple clouds, stylized landscaping, 3D render, soft ambient light, archviz style',
+            'overcast': 'architectural visualization, overcast sky, soft diffuse lighting, even illumination, stylized environment, 3D render style, professional archviz',
+            'dusk': 'architectural visualization, evening dusk lighting, warm ambient glow, gradient sky orange to blue, stylized trees silhouettes, 3D render archviz',
+            'minimal': 'minimal architectural visualization, clean white sky, simple ground plane, subtle shadows, professional 3D render, archviz style'
+        };
+
+        function applyInpaintStylePreset() {
+            const preset = document.getElementById('inpaintStylePreset').value;
+            const promptArea = document.getElementById('inpaintPrompt');
+
+            if (preset !== 'custom' && ARCH_STYLE_PRESETS[preset]) {
+                promptArea.value = ARCH_STYLE_PRESETS[preset];
+            }
+            // If 'custom', leave the prompt as-is for user editing
+        }
+
+        // ============================================================
+        // AI MASKING FUNCTIONS - Generate masks from uploaded images
+        // ============================================================
+        let currentMaskType = null;
+
+        async function aiMaskSky() {
+            await generateAIMask('sky');
+        }
+
+        async function aiMaskBuilding() {
+            await generateAIMask('building');
+        }
+
+        async function aiMaskGround() {
+            await generateAIMask('ground');
+        }
+
+        async function aiMaskExterior() {
+            await generateAIMask('exterior');
+        }
+
+        async function aiMaskVegetation() {
+            await generateAIMask('vegetation');
+        }
+
+        async function generateAIMask(target) {
+            const status = document.getElementById('aiMaskStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = `Generating ${target} mask...`;
+
+            const feather = parseInt(document.getElementById('aiMaskFeather').value);
+            const method = document.getElementById('aiMaskMethod').value;
+
+            try {
+                const resp = await fetch('/api/ai_segment', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        target: target,
+                        method: method,
+                        feather: feather,
+                        invert: false
+                    })
+                });
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                currentMaskType = target;
+                status.className = 'status success';
+                const methodLabel = data.method || 'unknown';
+                status.textContent = `${target}: ${data.coverage}% (${methodLabel}, ${data.time.toFixed(1)}s)`;
+
+                // Show mask preview in the main result area
+                if (data.mask) {
+                    const maskImg = document.getElementById('ai-mask-preview');
+                    if (maskImg) {
+                        maskImg.src = 'data:image/png;base64,' + data.mask;
+                        maskImg.style.display = 'block';
+                    }
+                    // Also update the result with mask overlay option
+                    showMaskPreview();
+                }
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function aiMaskInvert() {
+            const status = document.getElementById('aiMaskStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Inverting mask...';
+
+            try {
+                const resp = await fetch('/api/ai_mask_invert', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({})
+                });
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                status.className = 'status success';
+                status.textContent = `Inverted: ${data.coverage}% coverage`;
+
+                // Refresh preview
+                showMaskPreview();
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        function showMaskPreview() {
+            // Show the AI mask overlaid on the base image
+            const resultImg = document.getElementById('ai-result');
+            const t = Date.now();
+            resultImg.src = '/channel/ai_mask?t=' + t;
+            resultImg.onerror = () => {
+                // Fall back to element_mask if ai_mask doesn't exist
+                resultImg.src = '/channel/element_mask?t=' + t;
+            };
+        }
+
+        function clearMask() {
+            currentMaskType = null;
+            const status = document.getElementById('aiMaskStatus');
+            status.style.display = 'block';
+            status.className = 'status';
+            status.textContent = 'Mask cleared';
+
+            // Show base image again
+            const resultImg = document.getElementById('ai-result');
+            const t = Date.now();
+            resultImg.src = '/channel/base?t=' + t;
+
+            setTimeout(() => { status.style.display = 'none'; }, 2000);
         }
 
         // Architectural prompt presets

@@ -1577,13 +1577,23 @@ def api_inpaint_environment():
         guidance: Prompt guidance (default 7.5)
         model: "sd15" (faster) or "sdxl" (higher quality)
         seed: Random seed (optional)
+        style_preset: Architectural style preset (default, sunny, overcast, dusk, minimal)
+        harmonize: Enable color/style harmonization (default True)
+        harmonize_color: Color harmonization strength (0-1, default 0.5)
+        harmonize_style: Render style strength (0-1, default 0.3)
+        edge_blend: Edge blend width in pixels (default 25)
     """
     from render.enhance.inpainting import get_inpainter
+    from render.enhance.style_harmonizer import full_harmonization, get_arch_prompt
 
     data = request.json or {}
 
-    prompt = data.get('prompt', 'beautiful blue sky with clouds, green grass lawn, trees, professional architectural photography, golden hour lighting')
-    negative_prompt = data.get('negative_prompt', 'ugly, blurry, low quality, distorted, cartoon, anime, oversaturated')
+    # Style preset - use architectural rendering prompts by default
+    style_preset = data.get('style_preset', 'default')
+    default_prompt, default_negative = get_arch_prompt(style_preset)
+
+    prompt = data.get('prompt', default_prompt)
+    negative_prompt = data.get('negative_prompt', default_negative)
     threshold = float(data.get('threshold', 0.3))
     expand_pixels = int(data.get('expand_pixels', 10))
     feather = int(data.get('feather', 15))
@@ -1591,15 +1601,28 @@ def api_inpaint_environment():
     guidance = float(data.get('guidance', 7.5))
     model_type = data.get('model', 'sd15')
     seed = data.get('seed', None)
+    use_ai_mask = data.get('use_ai_mask', False)  # Use pre-generated AI mask instead of depth-based
+
+    # Style harmonization options (match generated to render style)
+    harmonize = data.get('harmonize', True)
+    harmonize_color = float(data.get('harmonize_color', 0.5))
+    harmonize_style = float(data.get('harmonize_style', 0.3))
+    edge_blend = int(data.get('edge_blend', 25))
 
     # Get base image and depth
     base_path = state.out_dir / "base.png"
     if not base_path.exists():
         return jsonify({"error": "No base image. Upload first."}), 400
 
+    # Check for AI mask or depth
+    ai_mask_path = state.out_dir / "ai_mask.png"
+    element_mask_path = state.out_dir / "element_mask.png"
     depth_path = state.out_dir / "depth.png"
-    if not depth_path.exists():
-        return jsonify({"error": "No depth channel. Extract channels first (use 'Extract from Image' button)."}), 400
+
+    has_ai_mask = ai_mask_path.exists() or element_mask_path.exists()
+
+    if not has_ai_mask and not depth_path.exists():
+        return jsonify({"error": "No mask available. Generate an AI mask or extract depth from your image."}), 400
 
     # Save to history before inpainting
     history_save("Before Environment Inpaint")
@@ -1615,29 +1638,74 @@ def api_inpaint_environment():
             gc.collect()
             torch.cuda.empty_cache()
 
-        # Load images
+        # Load base image
         base_img = Image.open(base_path).convert('RGB')
-        depth_img = Image.open(depth_path).convert('L')
 
-        print(f"Inpainting environment: model={model_type}, threshold={threshold}")
+        # Check if we should use pre-generated AI mask
+        existing_mask = None
+        if use_ai_mask or has_ai_mask:
+            mask_to_use = ai_mask_path if ai_mask_path.exists() else element_mask_path
+            if mask_to_use.exists():
+                print(f"Using pre-generated AI mask: {mask_to_use.name}")
+                existing_mask = Image.open(mask_to_use).convert('L')
+                # Resize to match base image if needed
+                if existing_mask.size != base_img.size:
+                    existing_mask = existing_mask.resize(base_img.size, Image.Resampling.LANCZOS)
+
+        # Load depth if available (for fallback or if no AI mask)
+        depth_img = None
+        if depth_path.exists():
+            depth_img = Image.open(depth_path).convert('L')
+
+        print(f"Inpainting environment: model={model_type}, using_ai_mask={existing_mask is not None}")
         print(f"  Prompt: {prompt[:60]}...")
 
         # Get inpainter
         inpainter = get_inpainter(model_type)
 
         # Generate environment (returns tuple: result_image, mask_image)
-        result_img, mask_img = inpainter.inpaint_environment(
-            image=base_img,
-            depth=depth_img,
-            prompt=prompt,
-            negative_prompt=negative_prompt,
-            threshold=threshold,
-            expand_pixels=expand_pixels,
-            feather=feather,
-            num_inference_steps=steps,
-            guidance_scale=guidance,
-            seed=seed
-        )
+        if existing_mask is not None:
+            # Use the pre-generated mask directly
+            result_img = inpainter.inpaint(
+                image=base_img,
+                mask=existing_mask,
+                prompt=prompt,
+                negative_prompt=negative_prompt,
+                num_inference_steps=steps,
+                guidance_scale=guidance,
+                seed=seed
+            )
+            mask_img = existing_mask  # Use the AI-generated mask for display
+        else:
+            # Fall back to depth-based mask generation
+            if depth_img is None:
+                return jsonify({"error": "No depth available for mask generation"}), 400
+
+            result_img, mask_img = inpainter.inpaint_environment(
+                image=base_img,
+                depth=depth_img,
+                prompt=prompt,
+                negative_prompt=negative_prompt,
+                threshold=threshold,
+                expand_pixels=expand_pixels,
+                feather=feather,
+                num_inference_steps=steps,
+                guidance_scale=guidance,
+                seed=seed
+            )
+
+        # Apply style harmonization to match generated area to render style
+        if harmonize and (harmonize_color > 0 or harmonize_style > 0 or edge_blend > 0):
+            print(f"Applying style harmonization (color={harmonize_color}, style={harmonize_style}, edge={edge_blend}px)...")
+            result_img = full_harmonization(
+                result=result_img,
+                base=base_img,
+                mask=mask_img,
+                color_strength=harmonize_color,
+                style_strength=harmonize_style,
+                edge_blend_width=edge_blend
+            )
+            print("Style harmonization applied")
 
         # Save results
         output_path = state.out_dir / "enhanced.png"
@@ -3890,6 +3958,144 @@ def revit_sync_camera():
             "status": "no_camera",
             "message": "No camera.json found. Export from Revit first."
         })
+
+
+# ============================================================
+# AI SEGMENTATION - Generate masks from images using AI
+# ============================================================
+@app.route('/api/ai_segment', methods=['POST'])
+def ai_segment():
+    """
+    Generate semantic segmentation masks from an uploaded image using AI.
+    Uses SAM (Segment Anything) or OneFormer for accurate segmentation.
+    Falls back to heuristic method if AI models unavailable.
+
+    POST body:
+        target: "sky" | "building" | "ground" | "exterior" | "vegetation"
+        method: "auto" | "sam" | "oneformer" | "heuristic" (default: auto)
+        feather: int - feather radius in pixels (default 10)
+        invert: bool - invert the mask
+        points: [[x,y], ...] - optional click points for SAM point-based segmentation
+    """
+    import time
+    t0 = time.time()
+
+    try:
+        from ai_segmentation import segment_image
+
+        data = request.json or {}
+        target = data.get('target', 'sky')
+        method = data.get('method', 'auto')
+        feather = int(data.get('feather', 10))
+        invert = data.get('invert', False)
+        points = data.get('points', None)
+
+        # Get base image
+        base_path = state.out_dir / "base.png"
+        if not base_path.exists():
+            return jsonify({"error": "No base image. Upload an image first."}), 404
+
+        base_img = Image.open(base_path).convert('RGB')
+        width, height = base_img.size
+
+        print(f"AI Segmentation: target={target}, method={method}, feather={feather}")
+
+        # Run segmentation
+        mask, method_used = segment_image(
+            base_img,
+            target=target,
+            method=method,
+            feather=feather,
+            points=points
+        )
+
+        if mask is None:
+            return jsonify({"error": f"Segmentation failed for {target}"}), 500
+
+        # Invert if requested
+        if invert:
+            mask = 255 - mask
+
+        # Convert to PIL Image
+        mask_img = Image.fromarray(mask)
+
+        # Save mask
+        mask_path = state.out_dir / "ai_mask.png"
+        mask_img.save(mask_path)
+
+        # Also save as element_mask for compatibility with enhance functions
+        element_mask_path = state.out_dir / "element_mask.png"
+        mask_img.save(element_mask_path)
+
+        elapsed = time.time() - t0
+
+        # Return base64
+        buffered = io.BytesIO()
+        mask_img.save(buffered, format="PNG")
+        mask_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+        # Calculate coverage percentage
+        coverage = np.mean(mask) / 255 * 100
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "target": target,
+            "method": method_used,
+            "coverage": round(coverage, 1),
+            "resolution": [width, height],
+            "mask": mask_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/ai_mask_invert', methods=['POST'])
+def ai_mask_invert():
+    """Invert the current AI mask."""
+    try:
+        mask_path = state.out_dir / "ai_mask.png"
+        if not mask_path.exists():
+            mask_path = state.out_dir / "element_mask.png"
+
+        if not mask_path.exists():
+            return jsonify({"error": "No mask to invert"}), 404
+
+        mask_img = Image.open(mask_path).convert('L')
+        mask_arr = np.array(mask_img)
+        inverted = 255 - mask_arr
+
+        inverted_img = Image.fromarray(inverted)
+        inverted_img.save(state.out_dir / "ai_mask.png")
+        inverted_img.save(state.out_dir / "element_mask.png")
+
+        # Return base64
+        buffered = io.BytesIO()
+        inverted_img.save(buffered, format="PNG")
+        mask_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+        coverage = np.mean(inverted) / 255 * 100
+
+        return jsonify({
+            "status": "ok",
+            "coverage": round(coverage, 1),
+            "mask": mask_b64
+        })
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/channel/ai_mask')
+def serve_ai_mask():
+    """Serve the AI-generated mask."""
+    mask_path = state.out_dir / "ai_mask.png"
+    if mask_path.exists():
+        return send_file(mask_path, mimetype='image/png')
+    return "Not found", 404
 
 
 # Pre-load default mesh
