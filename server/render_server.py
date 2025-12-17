@@ -3205,9 +3205,13 @@ def revit_enhance_with_mask():
 
             if 'normal' in controlnet_type:
                 # Normal map - surface direction for proper lighting/texture orientation
-                normal_path = state.out_dir / "normal.png"
+                # Note: image_channels saves as "normals.png", pyrender version saves as "normal.png"
+                normal_path = state.out_dir / "normals.png"
                 if not normal_path.exists():
-                    return jsonify({"error": "No normal map. Estimate depth first (generates normals too)."}), 404
+                    # Try alternate name
+                    normal_path = state.out_dir / "normal.png"
+                if not normal_path.exists():
+                    return jsonify({"error": "No normal map. Click 'Estimate Depth from Base' first."}), 404
                 normal_img = Image.open(normal_path).convert("RGB")
                 control_images.append(normal_img)
 
