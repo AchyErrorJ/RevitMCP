@@ -1279,6 +1279,7 @@
                                 <label style="font-size:10px; color:#4a8;">Control Type</label>
                                 <select id="controlnetType" style="width:100%; font-size:11px;">
                                     <option value="depth">Depth (structure)</option>
+                                    <option value="normal">Normal (surface direction)</option>
                                     <option value="canny">Canny (hard edges)</option>
                                     <option value="softedge">Softedge/HED (soft edges)</option>
                                     <option value="lineart">Lineart (clean lines)</option>
@@ -1286,6 +1287,8 @@
                                     <option value="tile">Tile (detail preserve)</option>
                                     <option value="depth+canny">Depth + Canny</option>
                                     <option value="depth+softedge">Depth + Softedge</option>
+                                    <option value="depth+normal">Depth + Normal</option>
+                                    <option value="normal+softedge">Normal + Softedge</option>
                                 </select>
                             </div>
                         </div>
@@ -1295,7 +1298,7 @@
                             <span class="range-value" id="controlnetScaleVal">0.5</span>
                         </div>
                         <p style="font-size:9px; color:#a86; margin:4px 0 0 0;">Lower scale = more change. Try 0.3-0.5 if enhancement isn't visible.</p>
-                        <p style="font-size:9px; color:#6a6; margin:4px 0 0 0;">Uses depth/edge maps from 3D geometry to preserve structure</p>
+                        <p style="font-size:9px; color:#6a6; margin:4px 0 0 0;">Depth=structure, Normal=surface direction (roof angles), Edges=outlines</p>
                     </div>
 
                     <label style="font-size:12px;">Prompt:</label>

@@ -3203,6 +3203,21 @@ def revit_enhance_with_mask():
                 )
                 controlnets.append(controlnet_depth)
 
+            if 'normal' in controlnet_type:
+                # Normal map - surface direction for proper lighting/texture orientation
+                normal_path = state.out_dir / "normal.png"
+                if not normal_path.exists():
+                    return jsonify({"error": "No normal map. Estimate depth first (generates normals too)."}), 404
+                normal_img = Image.open(normal_path).convert("RGB")
+                control_images.append(normal_img)
+
+                print("Loading ControlNet normal model...")
+                controlnet_normal = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-normal",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_normal)
+
             if 'canny' in controlnet_type:
                 # Generate canny edges from base image
                 base_np = np.array(base_img)
