@@ -1028,6 +1028,59 @@ def api_upload_base():
         import traceback
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/crop_base', methods=['POST'])
+def api_crop_base():
+    """Crop the base image to focus on a region. Uses percentages (0-100)."""
+    try:
+        data = request.json or {}
+        left_pct = data.get('left', 0)
+        top_pct = data.get('top', 0)
+        right_pct = data.get('right', 100)
+        bottom_pct = data.get('bottom', 100)
+
+        # Load base image
+        base_path = state.out_dir / "base.png"
+        if not base_path.exists():
+            return jsonify({"error": "No base image to crop"}), 404
+
+        img = Image.open(base_path).convert('RGB')
+        w, h = img.size
+
+        # Convert percentages to pixels
+        left = int(w * left_pct / 100)
+        top = int(h * top_pct / 100)
+        right = int(w * right_pct / 100)
+        bottom = int(h * bottom_pct / 100)
+
+        # Validate
+        if left >= right or top >= bottom:
+            return jsonify({"error": "Invalid crop region"}), 400
+
+        # Crop
+        cropped = img.crop((left, top, right, bottom))
+        cropped.save(base_path, 'PNG')
+
+        print(f"Cropped base image: {img.size} -> {cropped.size}")
+
+        # Return as base64
+        with open(base_path, 'rb') as f:
+            b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "size": list(cropped.size),
+            "original_size": list(img.size),
+            "image": b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
 def clear_gpu_for_ai():
     """Free GPU memory before loading AI models."""
     import torch
@@ -3113,10 +3166,11 @@ def revit_enhance_with_mask():
                 guidance_scale=guidance
             ).images[0]
 
-            enhanced = enhanced.resize(base_img.size, Image.LANCZOS)
+            enhanced = enhanced.resize(original_size, Image.LANCZOS)
 
-            # Blend using mask
-            mask_array = np.array(mask_img) / 255.0
+            # Blend using mask - resize mask to match original size
+            mask_resized = mask_img.resize(original_size, Image.LANCZOS)
+            mask_array = np.array(mask_resized) / 255.0
             mask_array = mask_array[:, :, np.newaxis]
 
             base_array = np.array(base_img)

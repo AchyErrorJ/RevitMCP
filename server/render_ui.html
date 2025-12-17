@@ -1328,9 +1328,33 @@
                     </p>
                     <div style="display:flex; gap:6px; margin-bottom:6px;">
                         <button class="btn-primary" style="flex:1; background:#a84; font-size:11px;" onclick="setResultAsBase()">Result → Base</button>
-                        <button class="btn-secondary" style="flex:1; font-size:11px;" onclick="document.getElementById('baseImageUpload').click()">📁 Upload Base</button>
+                        <button class="btn-secondary" style="flex:1; font-size:11px;" onclick="document.getElementById('baseImageUpload').click()">📁 Upload</button>
                     </div>
                     <input type="file" id="baseImageUpload" accept="image/*" style="display:none;" onchange="uploadBaseImage(this)">
+
+                    <details style="margin-top:8px;">
+                        <summary style="cursor:pointer; font-size:11px; color:#fc8;">✂️ Crop Base Image</summary>
+                        <p style="font-size:9px; color:#888; margin:6px 0;">Focus on building by cropping. Enter percentages (0-100).</p>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px; margin-bottom:6px;">
+                            <div>
+                                <label style="font-size:9px; color:#888;">Left %</label>
+                                <input type="number" id="cropLeft" value="0" min="0" max="100" style="width:100%; font-size:11px;">
+                            </div>
+                            <div>
+                                <label style="font-size:9px; color:#888;">Top %</label>
+                                <input type="number" id="cropTop" value="0" min="0" max="100" style="width:100%; font-size:11px;">
+                            </div>
+                            <div>
+                                <label style="font-size:9px; color:#888;">Right %</label>
+                                <input type="number" id="cropRight" value="100" min="0" max="100" style="width:100%; font-size:11px;">
+                            </div>
+                            <div>
+                                <label style="font-size:9px; color:#888;">Bottom %</label>
+                                <input type="number" id="cropBottom" value="100" min="0" max="100" style="width:100%; font-size:11px;">
+                            </div>
+                        </div>
+                        <button class="btn-secondary" style="width:100%; font-size:11px;" onclick="cropBaseImage()">✂️ Apply Crop</button>
+                    </details>
                     <div id="setBaseStatus" class="status" style="display:none; margin-top:8px;"></div>
                 </div>
 
@@ -3029,6 +3053,49 @@
 
                 // Clear input for next upload
                 input.value = '';
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function cropBaseImage() {
+            const status = document.getElementById('setBaseStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Cropping base image...';
+
+            const left = parseInt(document.getElementById('cropLeft').value) || 0;
+            const top = parseInt(document.getElementById('cropTop').value) || 0;
+            const right = parseInt(document.getElementById('cropRight').value) || 100;
+            const bottom = parseInt(document.getElementById('cropBottom').value) || 100;
+
+            try {
+                const resp = await fetch('/api/crop_base', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        left: left,
+                        top: top,
+                        right: right,
+                        bottom: bottom
+                    })
+                });
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                status.className = 'status success';
+                status.textContent = `Cropped to ${data.size[0]}x${data.size[1]}`;
+
+                // Refresh base preview
+                showIFCPreview('base');
 
             } catch (e) {
                 status.className = 'status error';
