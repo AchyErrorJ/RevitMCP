@@ -76,6 +76,20 @@ def format_results_for_chat(execution_results: Dict) -> Dict:
                     "data": result_data
                 })
 
+        # Handle list_available_tools
+        elif tool_name == "list_available_tools":
+            if isinstance(result_data, dict) and result_data.get("status") == "success":
+                categories = result_data.get("categories", {})
+                total = result_data.get("total_tools", 0)
+                summary_parts.append(f"Available Tools: {total} total")
+                for cat_name, tools in categories.items():
+                    all_items.append({
+                        "type": "tool_category",
+                        "name": cat_name,
+                        "tools": tools,
+                        "count": len(tools)
+                    })
+
     # Build final summary
     if summary_parts:
         summary = " | ".join(summary_parts)
@@ -135,7 +149,7 @@ def format_items_as_markdown(items: List[Dict], item_type: str = "") -> str:
     lines = []
 
     # Group by type if mixed
-    for item in items[:20]:  # Limit to 20 items
+    for item in items[:30]:  # Limit to 30 items
         if item.get("type") == "level":
             lines.append(f"- **{item['name']}** (ID: {item['id']}) - Elevation: {item.get('elevation', 0):.1f}'")
         elif item.get("type") == "wall":
@@ -144,12 +158,21 @@ def format_items_as_markdown(items: List[Dict], item_type: str = "") -> str:
             lines.append(f"- **{item['name']}** ({item.get('view_type', '')}) - ID: {item['id']}")
         elif item.get("type") == "family":
             lines.append(f"- **{item['name']}** [{item.get('category', '')}]")
+        elif item.get("type") == "tool_category":
+            cat_name = item.get("name", "unknown").replace("_", " ").title()
+            tools = item.get("tools", [])
+            lines.append(f"\n**{cat_name}** ({len(tools)})")
+            for tool in tools:
+                lines.append(f"  - {tool}")
         else:
             name = item.get("name", item.get("id", "?"))
-            lines.append(f"- {name} (ID: {item['id']})")
+            if "id" in item:
+                lines.append(f"- {name} (ID: {item['id']})")
+            else:
+                lines.append(f"- {name}")
 
-    if len(items) > 20:
-        lines.append(f"... and {len(items) - 20} more")
+    if len(items) > 30:
+        lines.append(f"... and {len(items) - 30} more")
 
     return "\n".join(lines)
 
