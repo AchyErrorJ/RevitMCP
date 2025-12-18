@@ -38,39 +38,10 @@ def format_response(response: Any) -> str:
     return str(response)
 
 # =========================================================
-# 1. DISCOVERY TOOLS (Lists)
+# 1. DISCOVERY TOOLS - Moved to data_tools.py to avoid duplicates
 # =========================================================
-
-@mcp.tool()
-@register_tool
-async def list_wall_types(ctx: Context = None) -> str:
-    """
-    Lists all available Wall Types in the project (e.g., 'Generic - 200mm').
-    CRITICAL: Always run this BEFORE calling 'create_wall'.
-    """
-    response = await revit_get("/list_wall_types/", ctx)
-    return format_response(response)
-
-@mcp.tool()
-@register_tool
-async def list_floor_types(ctx: Context = None) -> str:
-    """Lists all available Floor Types."""
-    response = await revit_get("/list_floor_types/", ctx)
-    return format_response(response)
-
-@mcp.tool()
-@register_tool
-async def list_roof_types(ctx: Context = None) -> str:
-    """Lists all available Roof Types."""
-    response = await revit_get("/list_roof_types/", ctx)
-    return format_response(response)
-
-@mcp.tool()
-@register_tool
-async def list_levels(ctx: Context = None) -> str:
-    """Lists all Levels with IDs and Elevations."""
-    response = await revit_get("/list_levels/", ctx)
-    return format_response(response)
+# list_wall_types, list_floor_types, list_roof_types, list_levels
+# are now defined in data_tools.py (with caching support)
 
 # =========================================================
 # 2. CREATION TOOLS (Single & Batch)
