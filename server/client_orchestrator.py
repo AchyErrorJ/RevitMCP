@@ -1220,16 +1220,44 @@ class PlanExecutor:
                     print(f"   📝 Found {len(door_ids)} doors for tagging")
         
         elif tool_name == "list_window_ids":
+            window_ids = []
             if isinstance(result, list):
-                window_ids = []
                 for item in result:
                     if isinstance(item, dict) and 'id' in item:
                         window_ids.append(str(item['id']))
-                if window_ids:
-                    self.variables["window_ids"] = window_ids
-                    self.variables["all_window_ids"] = window_ids  # Template expects this name
-                    self.variables["window_data"] = result  # Store full data for dimension calculation
-                    print(f"   📝 Found {len(window_ids)} windows for tagging")
+
+            # Always store window data (even if empty)
+            self.variables["window_ids"] = window_ids
+            self.variables["all_window_ids"] = window_ids
+            self.variables["window_data"] = result if isinstance(result, list) else []
+            if window_ids:
+                print(f"   📝 Found {len(window_ids)} windows for tagging")
+            else:
+                print(f"   📝 No windows found")
+
+            # CRITICAL: Recalculate dimension groups now that we have doors AND windows
+            # This is needed because list_wall_ids runs before list_door_ids/list_window_ids
+            # Always recalculate if we have wall data (even if no doors/windows)
+            if self.variables.get("wall_ids") or self.variables.get("all_wall_ids"):
+                try:
+                    wall_data_result = self._execute_tool_direct("list_walls", {})
+                    if isinstance(wall_data_result, list) and wall_data_result:
+                        door_ids = self.variables.get("door_ids", [])
+                        door_data = self.variables.get("door_data", [])
+                        window_data = self.variables.get("window_data", [])
+
+                        dimension_groups = self._calculate_dimension_groups(
+                            wall_data_result, door_ids, window_ids, door_data, window_data
+                        )
+
+                        for key, value in dimension_groups.items():
+                            self.variables[key] = value
+
+                        # Count openings included
+                        total_openings = len(door_ids) + len(window_ids)
+                        print(f"   📐 Recalculated dimension groups with {total_openings} openings (doors: {len(door_ids)}, windows: {len(window_ids)})")
+                except Exception as e:
+                    print(f"   ⚠️ Dimension recalculation failed: {e}")
         
         elif tool_name == "list_dimensions":
             if isinstance(result, list):
