@@ -305,6 +305,45 @@ TOOL_REGISTRY = {
                 {"name": "delete_element", "description": "Delete a single element"},
                 {"name": "delete_elements", "description": "Delete multiple elements"},
             ]
+        },
+        "physics_structural": {
+            "description": "Structural analysis - beams, columns, floors",
+            "tools": [
+                {"name": "analyze_beam", "description": "Analyze beam for bending/deflection"},
+                {"name": "analyze_column", "description": "Analyze column for buckling"},
+                {"name": "analyze_floor_system", "description": "Analyze floor joist system"},
+            ]
+        },
+        "physics_thermal": {
+            "description": "Thermal analysis - R-values, heat loss, condensation",
+            "tools": [
+                {"name": "analyze_thermal_assembly", "description": "Get R-value, U-factor, condensation risk"},
+                {"name": "calculate_heat_loss", "description": "Calculate building heat loss (Manual J)"},
+                {"name": "list_assembly_presets", "description": "List wall/floor/roof assembly presets"},
+                {"name": "get_assembly_details", "description": "Get layer-by-layer assembly breakdown"},
+            ]
+        },
+        "physics_lighting": {
+            "description": "Lighting analysis - daylighting, electric lighting",
+            "tools": [
+                {"name": "analyze_daylighting", "description": "Calculate daylight factor"},
+                {"name": "calculate_electric_lighting", "description": "Calculate fixture requirements"},
+            ]
+        },
+        "physics_acoustic": {
+            "description": "Acoustic analysis - STC, reverberation",
+            "tools": [
+                {"name": "analyze_wall_stc", "description": "Estimate wall STC rating"},
+                {"name": "calculate_reverberation_time", "description": "Calculate room RT60"},
+            ]
+        },
+        "physics_materials": {
+            "description": "Materials and construction takeoff",
+            "tools": [
+                {"name": "list_materials", "description": "List material thermal properties"},
+                {"name": "estimate_fasteners", "description": "Estimate fastener quantities"},
+                {"name": "check_ifc_support", "description": "Check IFC import availability"},
+            ]
         }
     }
 }
