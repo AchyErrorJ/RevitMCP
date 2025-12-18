@@ -557,11 +557,31 @@ class UltraQualityUpscaler:
         return output_path
 
     def _estimate_depth(self, img: Image.Image) -> Image.Image:
-        """Simple depth estimation from image luminance."""
-        gray = img.convert('L')
-        # Invert so darker = closer (typical depth map convention)
-        inverted = Image.eval(gray, lambda x: 255 - x)
-        return inverted.convert('RGB')
+        """
+        Estimate depth using Depth Anything v2 model.
+        Falls back to luminance-based estimation if model fails.
+        """
+        try:
+            from image_channels import get_image_extractor
+
+            print("Estimating depth with Depth Anything v2...")
+            extractor = get_image_extractor()
+
+            # Get depth as numpy array (0-1 range)
+            depth_np = extractor.estimate_depth(img)
+
+            # Convert to 8-bit image
+            depth_img = Image.fromarray((depth_np * 255).astype(np.uint8))
+
+            # Convert to RGB for ControlNet compatibility
+            return depth_img.convert('RGB')
+
+        except Exception as e:
+            print(f"Depth Anything failed: {e}, falling back to luminance")
+            # Fallback to simple luminance-based depth
+            gray = img.convert('L')
+            inverted = Image.eval(gray, lambda x: 255 - x)
+            return inverted.convert('RGB')
 
     def _process_tiles(self, img: Image.Image, depth: Image.Image,
                        prompt: str, negative_prompt: str,
@@ -650,26 +670,266 @@ class UltraQualityUpscaler:
 
     def _blend_tile(self, canvas: Image.Image, tile: Image.Image,
                     x: int, y: int, overlap: int) -> Image.Image:
-        """Blend tile into canvas with feathered edges."""
-
+        """
+        Blend tile into canvas with improved feathering.
+        Uses cosine falloff for smoother transitions and larger feather regions.
+        """
         tile_w, tile_h = tile.size
+        canvas_w, canvas_h = canvas.size
 
-        # Create feather mask for smooth blending
-        mask = Image.new('L', (tile_w, tile_h), 255)
-        mask_array = np.array(mask, dtype=np.float32)
+        # Use larger feather region for smoother blending
+        feather = min(overlap, 64)
 
-        # Feather edges (except at image boundaries)
-        feather = min(overlap // 2, 32)
-        if x > 0:  # Left edge
+        # Create feather mask
+        mask_array = np.ones((tile_h, tile_w), dtype=np.float32)
+
+        # Cosine falloff function for smoother blending
+        def cosine_falloff(distance, max_dist):
+            if max_dist <= 0:
+                return 1.0
+            t = min(distance / max_dist, 1.0)
+            return 0.5 * (1 - np.cos(np.pi * t))
+
+        # Feather left edge (if not at canvas left)
+        if x > 0:
             for i in range(feather):
-                mask_array[:, i] *= i / feather
-        if y > 0:  # Top edge
+                mask_array[:, i] *= cosine_falloff(i, feather)
+
+        # Feather top edge (if not at canvas top)
+        if y > 0:
             for i in range(feather):
-                mask_array[i, :] *= i / feather
+                mask_array[i, :] *= cosine_falloff(i, feather)
 
-        mask = Image.fromarray(mask_array.astype(np.uint8))
+        # Feather right edge (if not at canvas right)
+        if x + tile_w < canvas_w:
+            for i in range(feather):
+                mask_array[:, tile_w - 1 - i] *= cosine_falloff(i, feather)
 
-        # Composite
+        # Feather bottom edge (if not at canvas bottom)
+        if y + tile_h < canvas_h:
+            for i in range(feather):
+                mask_array[tile_h - 1 - i, :] *= cosine_falloff(i, feather)
+
+        # Apply gaussian blur to mask for extra smoothness
+        from scipy.ndimage import gaussian_filter
+        mask_array = gaussian_filter(mask_array, sigma=feather / 8)
+
+        mask = Image.fromarray((mask_array * 255).astype(np.uint8))
+
+        # Composite with alpha blending
+        canvas.paste(tile, (x, y), mask)
+        return canvas
+
+
+class SDXLUpscaler:
+    """
+    SDXL-based upscaler for higher quality creative upscaling.
+    Uses SDXL img2img with low strength for detail enhancement.
+    """
+
+    def __init__(self):
+        self.pipe = None
+        self.realesrgan = None
+        print("SDXL Upscaler initialized (lazy loading)")
+
+    def _load_model(self):
+        """Lazy load SDXL img2img pipeline."""
+        if self.pipe is not None:
+            return
+
+        from diffusers import StableDiffusionXLImg2ImgPipeline
+
+        print("Loading SDXL img2img pipeline...")
+        self.pipe = StableDiffusionXLImg2ImgPipeline.from_pretrained(
+            "stabilityai/stable-diffusion-xl-refiner-1.0",
+            torch_dtype=torch.float16,
+            variant="fp16"
+        )
+        self.pipe.to("cuda")
+        self.pipe.enable_model_cpu_offload()
+        self.pipe.enable_vae_slicing()
+
+        print("SDXL Upscaler loaded!")
+
+    def _load_realesrgan(self):
+        """Load Real-ESRGAN for initial upscale."""
+        if self.realesrgan is not None:
+            return
+        self.realesrgan = TileUpscaler(model_name="realesrgan-x4plus")
+        self.realesrgan._load_model()
+
+    def upscale(self, input_path: str, output_path: str,
+                prompt: str = "highly detailed, sharp, professional photography, 8K UHD",
+                negative_prompt: str = "blurry, low quality, artifacts, noise",
+                scale: int = 4,
+                strength: float = 0.25,
+                num_inference_steps: int = 30,
+                guidance_scale: float = 7.5,
+                **kwargs) -> str:
+        """
+        Upscale using Real-ESRGAN followed by SDXL refinement.
+
+        Args:
+            input_path: Input image path
+            output_path: Output image path
+            prompt: Enhancement prompt
+            negative_prompt: What to avoid
+            scale: Upscale factor (2 or 4)
+            strength: SDXL refinement strength (0.15-0.35 recommended)
+            num_inference_steps: SDXL diffusion steps
+            guidance_scale: CFG scale
+        """
+        import time
+
+        t0 = time.time()
+        img = Image.open(input_path).convert('RGB')
+        w, h = img.size
+
+        print(f"SDXL Upscale: {w}x{h} -> {w*scale}x{h*scale}")
+
+        # Step 1: Real-ESRGAN upscale
+        print("Step 1: Real-ESRGAN upscale...")
+        self._load_realesrgan()
+
+        temp_path = Path(output_path).parent / "temp_esrgan.png"
+        self.realesrgan.upscale(input_path, str(temp_path), scale=scale)
+        upscaled = Image.open(temp_path).convert('RGB')
+
+        # Step 2: SDXL refinement
+        print(f"Step 2: SDXL refinement (strength={strength})...")
+        self._load_model()
+
+        # SDXL works best at 1024x1024, process in tiles if larger
+        max_dim = 1024
+        up_w, up_h = upscaled.size
+
+        if up_w <= max_dim and up_h <= max_dim:
+            # Can process whole image
+            result = self._refine_image(upscaled, prompt, negative_prompt,
+                                        strength, num_inference_steps, guidance_scale)
+        else:
+            # Process in tiles
+            result = self._refine_tiled(upscaled, prompt, negative_prompt,
+                                        strength, num_inference_steps, guidance_scale,
+                                        tile_size=1024, overlap=128)
+
+        # Save
+        result.save(output_path, 'PNG', quality=95)
+
+        # Cleanup temp
+        if temp_path.exists():
+            temp_path.unlink()
+
+        elapsed = time.time() - t0
+        print(f"SDXL Upscale complete: {result.size[0]}x{result.size[1]} ({elapsed:.1f}s)")
+
+        return output_path
+
+    def _refine_image(self, img: Image.Image, prompt: str, negative_prompt: str,
+                      strength: float, steps: int, guidance: float) -> Image.Image:
+        """Refine a single image with SDXL."""
+        # Ensure dimensions divisible by 8
+        w, h = img.size
+        new_w = (w // 8) * 8
+        new_h = (h // 8) * 8
+        if new_w != w or new_h != h:
+            img = img.resize((new_w, new_h), Image.LANCZOS)
+
+        result = self.pipe(
+            prompt=prompt,
+            negative_prompt=negative_prompt,
+            image=img,
+            strength=strength,
+            num_inference_steps=steps,
+            guidance_scale=guidance
+        ).images[0]
+
+        # Resize back if needed
+        if result.size != (w, h):
+            result = result.resize((w, h), Image.LANCZOS)
+
+        return result
+
+    def _refine_tiled(self, img: Image.Image, prompt: str, negative_prompt: str,
+                      strength: float, steps: int, guidance: float,
+                      tile_size: int = 1024, overlap: int = 128) -> Image.Image:
+        """Refine large image in tiles."""
+        w, h = img.size
+        result = img.copy()
+
+        x_tiles = max(1, (w - overlap) // (tile_size - overlap) + 1)
+        y_tiles = max(1, (h - overlap) // (tile_size - overlap) + 1)
+        total_tiles = x_tiles * y_tiles
+
+        print(f"  Processing {total_tiles} tiles...")
+
+        tile_num = 0
+        for y_idx in range(y_tiles):
+            for x_idx in range(x_tiles):
+                tile_num += 1
+
+                # Calculate tile bounds
+                x0 = x_idx * (tile_size - overlap)
+                y0 = y_idx * (tile_size - overlap)
+                x1 = min(x0 + tile_size, w)
+                y1 = min(y0 + tile_size, h)
+
+                # Extract tile
+                tile = img.crop((x0, y0, x1, y1))
+
+                # Refine tile
+                try:
+                    refined = self._refine_image(tile, prompt, negative_prompt,
+                                                 strength, steps, guidance)
+
+                    # Blend into result using cosine feathering
+                    result = self._blend_tile(result, refined, x0, y0, overlap)
+
+                except Exception as e:
+                    print(f"  Tile {tile_num} failed: {e}")
+
+                # Memory cleanup
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                gc.collect()
+
+                if tile_num % 4 == 0 or tile_num == total_tiles:
+                    print(f"  SDXL tiles: {tile_num}/{total_tiles}")
+
+        return result
+
+    def _blend_tile(self, canvas: Image.Image, tile: Image.Image,
+                    x: int, y: int, overlap: int) -> Image.Image:
+        """Blend tile with cosine feathering."""
+        tile_w, tile_h = tile.size
+        canvas_w, canvas_h = canvas.size
+        feather = min(overlap, 64)
+
+        mask_array = np.ones((tile_h, tile_w), dtype=np.float32)
+
+        def cosine_falloff(d, max_d):
+            if max_d <= 0:
+                return 1.0
+            t = min(d / max_d, 1.0)
+            return 0.5 * (1 - np.cos(np.pi * t))
+
+        if x > 0:
+            for i in range(feather):
+                mask_array[:, i] *= cosine_falloff(i, feather)
+        if y > 0:
+            for i in range(feather):
+                mask_array[i, :] *= cosine_falloff(i, feather)
+        if x + tile_w < canvas_w:
+            for i in range(feather):
+                mask_array[:, tile_w - 1 - i] *= cosine_falloff(i, feather)
+        if y + tile_h < canvas_h:
+            for i in range(feather):
+                mask_array[tile_h - 1 - i, :] *= cosine_falloff(i, feather)
+
+        from scipy.ndimage import gaussian_filter
+        mask_array = gaussian_filter(mask_array, sigma=feather / 8)
+
+        mask = Image.fromarray((mask_array * 255).astype(np.uint8))
         canvas.paste(tile, (x, y), mask)
         return canvas
 
@@ -681,13 +941,16 @@ def get_upscaler(upscaler_type: str = "realesrgan"):
 
     Args:
         upscaler_type:
-            - "realesrgan" (default) - Fast, good quality
-            - "sd" - Stable Diffusion creative upscale
-            - "ultra" - Maximum quality (slow, 5-40 min)
-            - "simple" - Lanczos fallback
+            - "realesrgan" (default) - Fast, good quality Real-ESRGAN 4x
+            - "sd" - Stable Diffusion 1.5 creative upscale
+            - "sdxl" - SDXL-based upscale (Real-ESRGAN + SDXL refinement)
+            - "ultra" - Maximum quality multi-pass (slow, 5-40 min)
+            - "simple" - Lanczos fallback (no AI)
     """
     if upscaler_type == "sd":
         return SDUpscaler()
+    elif upscaler_type == "sdxl":
+        return SDXLUpscaler()
     elif upscaler_type == "ultra":
         return UltraQualityUpscaler()
     elif upscaler_type == "simple":

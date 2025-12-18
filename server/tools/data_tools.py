@@ -282,12 +282,7 @@ async def select_elements(element_ids: List[int], ctx: Context = None) -> str:
     response = await revit_post("/select_elements/", payload, ctx)
     return format_response(response)
 
-@mcp.tool()
-@register_tool
-async def get_revit_status(ctx: Context = None) -> str:
-    """Checks if the Revit MCP server is running and accessible."""
-    response = await revit_get("/status/", ctx)
-    return format_response(response)
+# get_revit_status moved to agent_tools.py to avoid duplicate
 
 @mcp.tool()
 @register_tool

@@ -7,6 +7,7 @@ import tempfile
 from PIL import Image
 import json
 import base64
+import io
 import torch
 from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
@@ -1027,6 +1028,59 @@ def api_upload_base():
         import traceback
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/crop_base', methods=['POST'])
+def api_crop_base():
+    """Crop the base image to focus on a region. Uses percentages (0-100)."""
+    try:
+        data = request.json or {}
+        left_pct = data.get('left', 0)
+        top_pct = data.get('top', 0)
+        right_pct = data.get('right', 100)
+        bottom_pct = data.get('bottom', 100)
+
+        # Load base image
+        base_path = state.out_dir / "base.png"
+        if not base_path.exists():
+            return jsonify({"error": "No base image to crop"}), 404
+
+        img = Image.open(base_path).convert('RGB')
+        w, h = img.size
+
+        # Convert percentages to pixels
+        left = int(w * left_pct / 100)
+        top = int(h * top_pct / 100)
+        right = int(w * right_pct / 100)
+        bottom = int(h * bottom_pct / 100)
+
+        # Validate
+        if left >= right or top >= bottom:
+            return jsonify({"error": "Invalid crop region"}), 400
+
+        # Crop
+        cropped = img.crop((left, top, right, bottom))
+        cropped.save(base_path, 'PNG')
+
+        print(f"Cropped base image: {img.size} -> {cropped.size}")
+
+        # Return as base64
+        with open(base_path, 'rb') as f:
+            b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "size": list(cropped.size),
+            "original_size": list(img.size),
+            "image": b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
 def clear_gpu_for_ai():
     """Free GPU memory before loading AI models."""
     import torch
@@ -1523,13 +1577,23 @@ def api_inpaint_environment():
         guidance: Prompt guidance (default 7.5)
         model: "sd15" (faster) or "sdxl" (higher quality)
         seed: Random seed (optional)
+        style_preset: Architectural style preset (default, sunny, overcast, dusk, minimal)
+        harmonize: Enable color/style harmonization (default True)
+        harmonize_color: Color harmonization strength (0-1, default 0.5)
+        harmonize_style: Render style strength (0-1, default 0.3)
+        edge_blend: Edge blend width in pixels (default 25)
     """
     from render.enhance.inpainting import get_inpainter
+    from render.enhance.style_harmonizer import full_harmonization, get_arch_prompt
 
     data = request.json or {}
 
-    prompt = data.get('prompt', 'beautiful blue sky with clouds, green grass lawn, trees, professional architectural photography, golden hour lighting')
-    negative_prompt = data.get('negative_prompt', 'ugly, blurry, low quality, distorted, cartoon, anime, oversaturated')
+    # Style preset - use architectural rendering prompts by default
+    style_preset = data.get('style_preset', 'default')
+    default_prompt, default_negative = get_arch_prompt(style_preset)
+
+    prompt = data.get('prompt', default_prompt)
+    negative_prompt = data.get('negative_prompt', default_negative)
     threshold = float(data.get('threshold', 0.3))
     expand_pixels = int(data.get('expand_pixels', 10))
     feather = int(data.get('feather', 15))
@@ -1537,15 +1601,28 @@ def api_inpaint_environment():
     guidance = float(data.get('guidance', 7.5))
     model_type = data.get('model', 'sd15')
     seed = data.get('seed', None)
+    use_ai_mask = data.get('use_ai_mask', False)  # Use pre-generated AI mask instead of depth-based
+
+    # Style harmonization options (match generated to render style)
+    harmonize = data.get('harmonize', True)
+    harmonize_color = float(data.get('harmonize_color', 0.5))
+    harmonize_style = float(data.get('harmonize_style', 0.3))
+    edge_blend = int(data.get('edge_blend', 25))
 
     # Get base image and depth
     base_path = state.out_dir / "base.png"
     if not base_path.exists():
         return jsonify({"error": "No base image. Upload first."}), 400
 
+    # Check for AI mask or depth
+    ai_mask_path = state.out_dir / "ai_mask.png"
+    element_mask_path = state.out_dir / "element_mask.png"
     depth_path = state.out_dir / "depth.png"
-    if not depth_path.exists():
-        return jsonify({"error": "No depth channel. Extract channels first (use 'Extract from Image' button)."}), 400
+
+    has_ai_mask = ai_mask_path.exists() or element_mask_path.exists()
+
+    if not has_ai_mask and not depth_path.exists():
+        return jsonify({"error": "No mask available. Generate an AI mask or extract depth from your image."}), 400
 
     # Save to history before inpainting
     history_save("Before Environment Inpaint")
@@ -1561,29 +1638,74 @@ def api_inpaint_environment():
             gc.collect()
             torch.cuda.empty_cache()
 
-        # Load images
+        # Load base image
         base_img = Image.open(base_path).convert('RGB')
-        depth_img = Image.open(depth_path).convert('L')
 
-        print(f"Inpainting environment: model={model_type}, threshold={threshold}")
+        # Check if we should use pre-generated AI mask
+        existing_mask = None
+        if use_ai_mask or has_ai_mask:
+            mask_to_use = ai_mask_path if ai_mask_path.exists() else element_mask_path
+            if mask_to_use.exists():
+                print(f"Using pre-generated AI mask: {mask_to_use.name}")
+                existing_mask = Image.open(mask_to_use).convert('L')
+                # Resize to match base image if needed
+                if existing_mask.size != base_img.size:
+                    existing_mask = existing_mask.resize(base_img.size, Image.Resampling.LANCZOS)
+
+        # Load depth if available (for fallback or if no AI mask)
+        depth_img = None
+        if depth_path.exists():
+            depth_img = Image.open(depth_path).convert('L')
+
+        print(f"Inpainting environment: model={model_type}, using_ai_mask={existing_mask is not None}")
         print(f"  Prompt: {prompt[:60]}...")
 
         # Get inpainter
         inpainter = get_inpainter(model_type)
 
         # Generate environment (returns tuple: result_image, mask_image)
-        result_img, mask_img = inpainter.inpaint_environment(
-            image=base_img,
-            depth=depth_img,
-            prompt=prompt,
-            negative_prompt=negative_prompt,
-            threshold=threshold,
-            expand_pixels=expand_pixels,
-            feather=feather,
-            num_inference_steps=steps,
-            guidance_scale=guidance,
-            seed=seed
-        )
+        if existing_mask is not None:
+            # Use the pre-generated mask directly
+            result_img = inpainter.inpaint(
+                image=base_img,
+                mask=existing_mask,
+                prompt=prompt,
+                negative_prompt=negative_prompt,
+                num_inference_steps=steps,
+                guidance_scale=guidance,
+                seed=seed
+            )
+            mask_img = existing_mask  # Use the AI-generated mask for display
+        else:
+            # Fall back to depth-based mask generation
+            if depth_img is None:
+                return jsonify({"error": "No depth available for mask generation"}), 400
+
+            result_img, mask_img = inpainter.inpaint_environment(
+                image=base_img,
+                depth=depth_img,
+                prompt=prompt,
+                negative_prompt=negative_prompt,
+                threshold=threshold,
+                expand_pixels=expand_pixels,
+                feather=feather,
+                num_inference_steps=steps,
+                guidance_scale=guidance,
+                seed=seed
+            )
+
+        # Apply style harmonization to match generated area to render style
+        if harmonize and (harmonize_color > 0 or harmonize_style > 0 or edge_blend > 0):
+            print(f"Applying style harmonization (color={harmonize_color}, style={harmonize_style}, edge={edge_blend}px)...")
+            result_img = full_harmonization(
+                result=result_img,
+                base=base_img,
+                mask=mask_img,
+                color_strength=harmonize_color,
+                style_strength=harmonize_style,
+                edge_blend_width=edge_blend
+            )
+            print("Style harmonization applied")
 
         # Save results
         output_path = state.out_dir / "enhanced.png"
@@ -2843,8 +2965,20 @@ def revit_element_mask():
         img_array = np.array(element_img)
         mask = np.zeros((img_array.shape[0], img_array.shape[1]), dtype=np.uint8)
 
+        # Analyze ALL unique colors in the rendered image
+        unique_colors = set()
+        flat_pixels = img_array[:, :, :3].reshape(-1, 3)
+        for pixel in flat_pixels:
+            c = tuple(int(x) for x in pixel)  # Convert to regular int
+            if c != (0, 0, 0):  # Skip black background
+                unique_colors.add(c)
+        print(f"Total unique colors in rendered image: {len(unique_colors)}")
+        print(f"Sample colors: {list(unique_colors)[:15]}")
+
         total_matches = 0
-        tolerance = 5  # Allow small color differences due to rendering
+        tolerance = 15  # Allow color differences due to rendering variations
+        print(f"Looking for {len(target_colors)} target colors with tolerance ±{tolerance}")
+
         for color in target_colors:
             # Find pixels matching this color (with tolerance)
             color_arr = np.array(color)
@@ -2853,7 +2987,20 @@ def revit_element_mask():
             match_count = np.sum(matches)
             total_matches += match_count
             mask[matches] = 255
-            print(f"  Color {color}: {match_count} pixels matched")
+
+            # Find closest color in image if no matches
+            if match_count == 0:
+                min_diff = float('inf')
+                closest = None
+                for uc in unique_colors:
+                    # uc is already tuple of ints now
+                    d = sum(abs(a - b) for a, b in zip(color, uc))
+                    if d < min_diff:
+                        min_diff = d
+                        closest = uc
+                print(f"  Color {color}: 0 pixels (closest: {closest}, diff={min_diff}) - WALL NOT VISIBLE")
+            else:
+                print(f"  Color {color}: {match_count} pixels matched")
 
         print(f"Total pixels matched: {total_matches}")
 
@@ -2914,6 +3061,1040 @@ def serve_revit_element_mask():
     path = state.out_dir / "revit_element_mask.png"
     if path.exists():
         return send_file(path, mimetype='image/png')
+    return "Not found", 404
+
+
+@app.route('/api/set_result_as_base', methods=['POST'])
+def set_result_as_base():
+    """
+    Copy the enhanced result to become the new base image.
+    This enables iterative enhancement workflows.
+    """
+    import shutil
+
+    enhanced_path = state.out_dir / "enhanced.png"
+    base_path = state.out_dir / "base.png"
+
+    if not enhanced_path.exists():
+        return jsonify({"error": "No enhanced result found. Run enhancement first."}), 404
+
+    try:
+        # Backup old base if it exists
+        if base_path.exists():
+            backup_path = state.out_dir / f"base_backup_{int(time.time())}.png"
+            shutil.copy(base_path, backup_path)
+            print(f"Backed up old base to {backup_path}")
+
+        # Copy enhanced to base
+        shutil.copy(enhanced_path, base_path)
+        print(f"Set enhanced result as new base image")
+
+        return jsonify({
+            "status": "ok",
+            "message": "Enhanced result is now the base image",
+            "base_path": str(base_path)
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/revit/enhance_with_mask', methods=['POST'])
+def revit_enhance_with_mask():
+    """
+    Enhance the base image using the Revit element mask.
+    Supports multiple enhancement modes: inpaint, img2img, controlnet.
+    """
+    data = request.json or {}
+    mode = data.get('mode', 'inpaint')  # inpaint, img2img, controlnet
+    model = data.get('model', 'sd15')  # sd15 or sdxl
+    prompt = data.get('prompt', 'photorealistic, high quality, 4K')
+    steps = data.get('steps', 30)
+    strength = data.get('strength', 0.75)
+    guidance = data.get('guidance', 7.5)
+    invert_mask = data.get('invert', False)
+    feather = data.get('feather', 15)  # Edge feathering in pixels
+    color_match = data.get('color_match', True)  # Auto color matching
+    controlnet_type = data.get('controlnet_type', 'depth')  # depth, canny, depth+canny
+    controlnet_scale = data.get('controlnet_scale', 0.8)  # How strongly to follow control image
+
+    t0 = time.time()
+
+    # Load base image
+    base_path = state.out_dir / "base.png"
+    if not base_path.exists():
+        return jsonify({"error": "No base image. Capture view from Revit first."}), 404
+
+    base_img = Image.open(base_path).convert("RGB")
+    original_size = base_img.size
+
+    # Load mask
+    mask_path = state.out_dir / "revit_element_mask.png"
+    if not mask_path.exists():
+        return jsonify({"error": "No element mask. Generate mask first."}), 404
+
+    mask_img = Image.open(mask_path).convert("L")
+
+    # Invert mask if requested (white = area to modify)
+    if invert_mask:
+        mask_img = Image.eval(mask_img, lambda x: 255 - x)
+
+    # Apply feathering to mask edges for smoother blending
+    if feather > 0:
+        from PIL import ImageFilter
+        mask_img = mask_img.filter(ImageFilter.GaussianBlur(radius=feather))
+
+    try:
+        import torch
+
+        if mode == 'inpaint':
+            if model == 'sdxl':
+                # SDXL Inpainting - higher quality
+                from diffusers import StableDiffusionXLInpaintPipeline
+                print("Loading SDXL inpainting model (first time may download ~6GB)...")
+
+                pipe = StableDiffusionXLInpaintPipeline.from_pretrained(
+                    "diffusers/stable-diffusion-xl-1.0-inpainting-0.1",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+                    variant="fp16" if torch.cuda.is_available() else None
+                )
+                if torch.cuda.is_available():
+                    pipe = pipe.to("cuda")
+                    pipe.enable_model_cpu_offload()
+
+                # SDXL uses 1024x1024
+                target_size = (1024, 1024)
+                base_resized = base_img.resize(target_size, Image.LANCZOS)
+                mask_resized = mask_img.resize(target_size, Image.LANCZOS)
+
+                result = pipe(
+                    prompt=prompt,
+                    image=base_resized,
+                    mask_image=mask_resized,
+                    num_inference_steps=steps,
+                    guidance_scale=guidance,
+                    strength=0.99
+                ).images[0]
+
+            else:
+                # SD 1.5 Inpainting - faster
+                from diffusers import StableDiffusionInpaintPipeline
+
+                pipe = StableDiffusionInpaintPipeline.from_pretrained(
+                    "runwayml/stable-diffusion-inpainting",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                if torch.cuda.is_available():
+                    pipe = pipe.to("cuda")
+
+                # SD 1.5 uses 512x512
+                target_size = (512, 512)
+                base_resized = base_img.resize(target_size, Image.LANCZOS)
+                mask_resized = mask_img.resize(target_size, Image.LANCZOS)
+
+                result = pipe(
+                    prompt=prompt,
+                    image=base_resized,
+                    mask_image=mask_resized,
+                    num_inference_steps=steps,
+                    guidance_scale=guidance
+                ).images[0]
+
+            # Resize back to original
+            result = result.resize(original_size, Image.LANCZOS)
+
+            # Blend result with original using feathered mask for smooth edges
+            result_array = np.array(result).astype(np.float32)
+            base_array = np.array(base_img).astype(np.float32)
+            mask_array = np.array(mask_img.resize(original_size, Image.LANCZOS)).astype(np.float32) / 255.0
+            mask_array = mask_array[:, :, np.newaxis]
+
+            # Blend: result where mask is white, base where mask is black
+            blended = result_array * mask_array + base_array * (1 - mask_array)
+            result = Image.fromarray(blended.astype(np.uint8))
+
+        elif mode == 'img2img':
+            # Use img2img with mask blending
+            from diffusers import StableDiffusionImg2ImgPipeline
+
+            pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
+                "runwayml/stable-diffusion-v1-5",
+                torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+            )
+            if torch.cuda.is_available():
+                pipe = pipe.to("cuda")
+
+            target_size = (512, 512)
+            base_resized = base_img.resize(target_size, Image.LANCZOS)
+
+            enhanced = pipe(
+                prompt=prompt,
+                image=base_resized,
+                strength=strength,
+                num_inference_steps=steps,
+                guidance_scale=guidance
+            ).images[0]
+
+            enhanced = enhanced.resize(original_size, Image.LANCZOS)
+
+            # Blend using mask - resize mask to match original size
+            mask_resized = mask_img.resize(original_size, Image.LANCZOS)
+            mask_array = np.array(mask_resized) / 255.0
+            mask_array = mask_array[:, :, np.newaxis]
+
+            base_array = np.array(base_img)
+            enhanced_array = np.array(enhanced)
+
+            result_array = (enhanced_array * mask_array + base_array * (1 - mask_array)).astype(np.uint8)
+            result = Image.fromarray(result_array)
+
+        elif mode == 'controlnet':
+            # ControlNet mode - uses depth/edge maps for structural guidance
+            from diffusers import ControlNetModel, StableDiffusionControlNetPipeline
+            from diffusers import StableDiffusionControlNetInpaintPipeline
+            import cv2
+
+            # Load control images based on type
+            control_images = []
+            controlnets = []
+
+            if 'depth' in controlnet_type:
+                depth_path = state.out_dir / "depth.png"
+                if not depth_path.exists():
+                    return jsonify({"error": "No depth map. Render channels first."}), 404
+                depth_img = Image.open(depth_path).convert("RGB")
+                control_images.append(depth_img)
+
+                print("Loading ControlNet depth model...")
+                controlnet_depth = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-depth",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_depth)
+
+            if 'normal' in controlnet_type:
+                # Normal map - surface direction for proper lighting/texture orientation
+                # Note: image_channels saves as "normals.png", pyrender version saves as "normal.png"
+                normal_path = state.out_dir / "normals.png"
+                if not normal_path.exists():
+                    # Try alternate name
+                    normal_path = state.out_dir / "normal.png"
+                if not normal_path.exists():
+                    return jsonify({"error": "No normal map. Click 'Estimate Depth from Base' first."}), 404
+                normal_img = Image.open(normal_path).convert("RGB")
+                control_images.append(normal_img)
+
+                print("Loading ControlNet normal model...")
+                controlnet_normal = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-normal",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_normal)
+
+            if 'canny' in controlnet_type:
+                # Generate canny edges from base image
+                base_np = np.array(base_img)
+                gray = cv2.cvtColor(base_np, cv2.COLOR_RGB2GRAY)
+                edges = cv2.Canny(gray, 100, 200)
+                canny_img = Image.fromarray(cv2.cvtColor(edges, cv2.COLOR_GRAY2RGB))
+                control_images.append(canny_img)
+
+                # Save canny for debugging
+                canny_img.save(state.out_dir / "canny.png")
+
+                print("Loading ControlNet canny model...")
+                controlnet_canny = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-canny",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_canny)
+
+            if 'softedge' in controlnet_type:
+                # Softedge/HED - softer edge detection, more creative freedom
+                from controlnet_aux import HEDdetector
+                hed = HEDdetector.from_pretrained('lllyasviel/Annotators')
+                softedge_img = hed(base_img)
+                control_images.append(softedge_img)
+
+                softedge_img.save(state.out_dir / "softedge.png")
+
+                print("Loading ControlNet softedge model...")
+                controlnet_softedge = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-hed",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_softedge)
+
+            if 'lineart' in controlnet_type:
+                # Lineart - clean line extraction
+                from controlnet_aux import LineartDetector
+                lineart = LineartDetector.from_pretrained('lllyasviel/Annotators')
+                lineart_img = lineart(base_img)
+                control_images.append(lineart_img)
+
+                lineart_img.save(state.out_dir / "lineart.png")
+
+                print("Loading ControlNet lineart model...")
+                controlnet_lineart = ControlNetModel.from_pretrained(
+                    "lllyasviel/control_v11p_sd15_lineart",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_lineart)
+
+            if 'mlsd' in controlnet_type:
+                # MLSD - straight line detection, great for architecture
+                from controlnet_aux import MLSDdetector
+                mlsd = MLSDdetector.from_pretrained('lllyasviel/Annotators')
+                mlsd_img = mlsd(base_img)
+                control_images.append(mlsd_img)
+
+                mlsd_img.save(state.out_dir / "mlsd.png")
+
+                print("Loading ControlNet MLSD model...")
+                controlnet_mlsd = ControlNetModel.from_pretrained(
+                    "lllyasviel/sd-controlnet-mlsd",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_mlsd)
+
+            if 'tile' in controlnet_type:
+                # Tile - preserves details while allowing texture changes
+                # For tile, we use the base image directly as control
+                control_images.append(base_img)
+
+                print("Loading ControlNet tile model...")
+                controlnet_tile = ControlNetModel.from_pretrained(
+                    "lllyasviel/control_v11f1e_sd15_tile",
+                    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+                )
+                controlnets.append(controlnet_tile)
+
+            if not controlnets:
+                return jsonify({"error": "No valid controlnet type specified"}), 400
+
+            # Use single or multi-controlnet
+            if len(controlnets) == 1:
+                controlnet = controlnets[0]
+                control_image = control_images[0]
+            else:
+                controlnet = controlnets
+                control_image = control_images
+
+            # Load pipeline with ControlNet + inpainting support
+            print("Loading ControlNet inpaint pipeline...")
+            pipe = StableDiffusionControlNetInpaintPipeline.from_pretrained(
+                "runwayml/stable-diffusion-inpainting",
+                controlnet=controlnet,
+                torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+            )
+            if torch.cuda.is_available():
+                pipe = pipe.to("cuda")
+                pipe.enable_model_cpu_offload()
+
+            # Use larger resolution while maintaining aspect ratio (768 max dimension)
+            # This significantly improves quality over fixed 512x512
+            max_dim = 768
+            w, h = original_size
+            if w > h:
+                target_w = max_dim
+                target_h = int(h * max_dim / w)
+                # Ensure divisible by 8 for SD
+                target_h = (target_h // 8) * 8
+            else:
+                target_h = max_dim
+                target_w = int(w * max_dim / h)
+                target_w = (target_w // 8) * 8
+            target_size = (target_w, target_h)
+            print(f"Processing at {target_w}x{target_h} (original: {w}x{h})")
+
+            base_resized = base_img.resize(target_size, Image.LANCZOS)
+            mask_resized = mask_img.resize(target_size, Image.LANCZOS)
+
+            if isinstance(control_image, list):
+                control_resized = [img.resize(target_size, Image.LANCZOS) for img in control_image]
+                # Per-controlnet scales for multi-controlnet (distribute around the base scale)
+                # More controlnets = slightly lower individual scales to avoid over-control
+                n_controls = len(control_resized)
+                if n_controls > 1:
+                    # Distribute scale: e.g., 0.6 with 2 controls -> [0.55, 0.55]
+                    per_scale = controlnet_scale * 0.9  # Slightly reduce for multi
+                    controlnet_scales = [per_scale] * n_controls
+                    print(f"Multi-ControlNet: {n_controls} controls at scale {per_scale:.2f} each")
+                else:
+                    controlnet_scales = controlnet_scale
+            else:
+                control_resized = control_image.resize(target_size, Image.LANCZOS)
+                controlnet_scales = controlnet_scale
+
+            # Generate with ControlNet guidance
+            result = pipe(
+                prompt=prompt,
+                image=base_resized,
+                mask_image=mask_resized,
+                control_image=control_resized,
+                num_inference_steps=steps,
+                guidance_scale=guidance,
+                controlnet_conditioning_scale=controlnet_scales
+            ).images[0]
+
+            # Resize back and blend
+            result = result.resize(original_size, Image.LANCZOS)
+
+            result_array = np.array(result).astype(np.float32)
+            base_array = np.array(base_img).astype(np.float32)
+            mask_array = np.array(mask_img.resize(original_size, Image.LANCZOS)).astype(np.float32) / 255.0
+            mask_array = mask_array[:, :, np.newaxis]
+
+            blended = result_array * mask_array + base_array * (1 - mask_array)
+            result = Image.fromarray(blended.astype(np.uint8))
+
+        else:
+            return jsonify({"error": f"Unknown mode: {mode}"}), 400
+
+        # Auto color matching if enabled
+        if color_match:
+            print("Applying automatic color matching...")
+            result = color_match_histogram(result, base_img, mask_img.resize(original_size, Image.LANCZOS))
+
+        # Save result
+        result_path = state.out_dir / "enhanced.png"
+        result.save(result_path)
+
+        elapsed = time.time() - t0
+
+        # Return base64
+        buffered = io.BytesIO()
+        result.save(buffered, format="PNG")
+        img_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "mode": mode,
+            "image": img_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+def color_match_histogram(source_img, target_img, mask_img=None):
+    """
+    Match the color distribution of source_img to target_img.
+    If mask provided, only match colors in masked region.
+    Uses histogram matching for better color consistency.
+    """
+    import cv2
+
+    source = np.array(source_img).astype(np.float32)
+    target = np.array(target_img).astype(np.float32)
+
+    if mask_img is not None:
+        mask = np.array(mask_img)
+        if len(mask.shape) == 2:
+            mask = mask[:, :, np.newaxis]
+        mask = mask / 255.0
+    else:
+        mask = np.ones_like(source[:, :, :1])
+
+    result = source.copy()
+
+    # Match each channel
+    for c in range(3):
+        # Get pixels in masked region from source
+        src_pixels = source[:, :, c][mask[:, :, 0] > 0.5]
+        # Get pixels from target (use whole image as reference)
+        tgt_pixels = target[:, :, c].flatten()
+
+        if len(src_pixels) == 0:
+            continue
+
+        # Calculate mean and std
+        src_mean, src_std = src_pixels.mean(), src_pixels.std() + 1e-6
+        tgt_mean, tgt_std = tgt_pixels.mean(), tgt_pixels.std() + 1e-6
+
+        # Normalize and rescale
+        normalized = (source[:, :, c] - src_mean) / src_std
+        matched = normalized * tgt_std + tgt_mean
+
+        # Only apply to masked region
+        result[:, :, c] = source[:, :, c] * (1 - mask[:, :, 0]) + matched * mask[:, :, 0]
+
+    result = np.clip(result, 0, 255).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+@app.route('/api/color_match', methods=['POST'])
+def api_color_match():
+    """
+    Apply color matching to blend enhanced areas with the base image.
+    """
+    data = request.json or {}
+    strength = data.get('strength', 1.0)  # 0-1, how much to apply color match
+
+    t0 = time.time()
+
+    # Load images
+    base_path = state.out_dir / "base.png"
+    enhanced_path = state.out_dir / "enhanced.png"
+    mask_path = state.out_dir / "revit_element_mask.png"
+
+    if not enhanced_path.exists():
+        return jsonify({"error": "No enhanced image found"}), 404
+    if not base_path.exists():
+        return jsonify({"error": "No base image found"}), 404
+
+    enhanced = Image.open(enhanced_path).convert("RGB")
+    base = Image.open(base_path).convert("RGB")
+
+    mask = None
+    if mask_path.exists():
+        mask = Image.open(mask_path).convert("L")
+
+    # Apply color matching
+    matched = color_match_histogram(enhanced, base, mask)
+
+    # Blend based on strength
+    if strength < 1.0:
+        enhanced_arr = np.array(enhanced).astype(np.float32)
+        matched_arr = np.array(matched).astype(np.float32)
+        blended = enhanced_arr * (1 - strength) + matched_arr * strength
+        matched = Image.fromarray(blended.astype(np.uint8))
+
+    # Save result
+    matched.save(enhanced_path)
+
+    elapsed = time.time() - t0
+
+    # Return base64
+    buffered = io.BytesIO()
+    matched.save(buffered, format="PNG")
+    img_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+    return jsonify({
+        "status": "ok",
+        "time": elapsed,
+        "strength": strength,
+        "image": img_b64
+    })
+
+
+@app.route('/api/revit/extract_channels', methods=['POST'])
+def revit_extract_channels():
+    """
+    Extract depth, normals, and element IDs from Revit-exported OBJ.
+    Uses the camera from Revit's camera.json for perfect alignment.
+    """
+    data = request.json or {}
+    width = data.get('width', 960)
+    height = data.get('height', 540)
+
+    t0 = time.time()
+
+    # Load Revit OBJ
+    obj_path = Path(r"C:\Users\jerro\Desktop\channel_test\element_ids.obj")
+    cam_path = Path(r"C:\Users\jerro\Desktop\channel_test\camera.json")
+
+    if not obj_path.exists():
+        return jsonify({"error": f"Revit OBJ not found: {obj_path}. Export from Revit first."}), 404
+
+    try:
+        import pyrender
+        import trimesh
+
+        # Load mesh
+        print(f"Loading Revit OBJ: {obj_path}")
+        scene_or_mesh = trimesh.load(str(obj_path), process=False)
+
+        if isinstance(scene_or_mesh, trimesh.Scene):
+            meshes = list(scene_or_mesh.geometry.values())
+            combined = trimesh.util.concatenate(meshes)
+        else:
+            combined = scene_or_mesh
+
+        # Load camera
+        cam_data = None
+        if cam_path.exists():
+            with open(cam_path, 'r') as f:
+                cam_data = json.load(f)
+            print(f"Loaded camera from {cam_path}")
+
+        # Setup pyrender scene
+        render_scene = pyrender.Scene(bg_color=[0, 0, 0, 0])
+
+        # Add mesh with default material for depth/normals
+        mesh = pyrender.Mesh.from_trimesh(combined)
+        render_scene.add(mesh)
+
+        # Setup camera
+        if cam_data and cam_data.get('IsPerspective', True):
+            fov = cam_data.get('FieldOfView', 0.785)
+            camera = pyrender.PerspectiveCamera(yfov=fov, aspectRatio=width/height)
+
+            eye = np.array(cam_data['Eye'])
+            forward = np.array(cam_data['Forward'])
+            up = np.array(cam_data['Up'])
+
+            # Build camera matrix
+            forward = forward / np.linalg.norm(forward)
+            right = np.cross(forward, up)
+            right = right / np.linalg.norm(right)
+            up = np.cross(right, forward)
+
+            camera_pose = np.eye(4)
+            camera_pose[:3, 0] = right
+            camera_pose[:3, 1] = up
+            camera_pose[:3, 2] = -forward
+            camera_pose[:3, 3] = eye
+        else:
+            # Fallback to auto camera
+            bounds = combined.bounds
+            center = (bounds[0] + bounds[1]) / 2
+            size = np.linalg.norm(bounds[1] - bounds[0])
+
+            camera = pyrender.PerspectiveCamera(yfov=np.pi/4, aspectRatio=width/height)
+            camera_pose = np.eye(4)
+            camera_pose[:3, 3] = center + np.array([0, 0, size])
+
+        render_scene.add(camera, pose=camera_pose)
+
+        # Add light
+        light = pyrender.DirectionalLight(color=[1.0, 1.0, 1.0], intensity=3.0)
+        render_scene.add(light, pose=camera_pose)
+
+        # Render depth
+        renderer = pyrender.OffscreenRenderer(width, height)
+        _, depth = renderer.render(render_scene)
+
+        # Normalize depth
+        valid_depth = depth[depth > 0]
+        if len(valid_depth) > 0:
+            d_min, d_max = valid_depth.min(), valid_depth.max()
+            depth_normalized = np.zeros_like(depth)
+            mask = depth > 0
+            depth_normalized[mask] = 1.0 - (depth[mask] - d_min) / (d_max - d_min + 1e-6)
+            depth_img = (depth_normalized * 255).astype(np.uint8)
+        else:
+            depth_img = np.zeros((height, width), dtype=np.uint8)
+
+        # Save depth
+        depth_pil = Image.fromarray(depth_img)
+        depth_path = state.out_dir / "depth.png"
+        depth_pil.save(depth_path)
+
+        # Generate normal map from depth (screen-space normals)
+        # This computes surface normals from the depth gradient
+        import cv2
+
+        depth_float = depth_normalized.astype(np.float32)
+
+        # Compute gradients
+        dzdx = cv2.Sobel(depth_float, cv2.CV_32F, 1, 0, ksize=3)
+        dzdy = cv2.Sobel(depth_float, cv2.CV_32F, 0, 1, ksize=3)
+
+        # Create normal vectors (x, y, z)
+        normal = np.zeros((height, width, 3), dtype=np.float32)
+        normal[:, :, 0] = -dzdx  # X component
+        normal[:, :, 1] = -dzdy  # Y component
+        normal[:, :, 2] = 1.0    # Z component (pointing toward camera)
+
+        # Normalize vectors
+        norm = np.sqrt(np.sum(normal ** 2, axis=2, keepdims=True)) + 1e-6
+        normal = normal / norm
+
+        # Convert to 0-255 range (standard normal map encoding)
+        # X: -1 to 1 -> 0 to 255 (red)
+        # Y: -1 to 1 -> 0 to 255 (green)
+        # Z: 0 to 1 -> 128 to 255 (blue, typically pointing out)
+        normal_img = np.zeros((height, width, 3), dtype=np.uint8)
+        normal_img[:, :, 0] = ((normal[:, :, 0] + 1) * 0.5 * 255).astype(np.uint8)  # R
+        normal_img[:, :, 1] = ((normal[:, :, 1] + 1) * 0.5 * 255).astype(np.uint8)  # G
+        normal_img[:, :, 2] = ((normal[:, :, 2] + 1) * 0.5 * 255).astype(np.uint8)  # B
+
+        # Apply mask - set background to neutral normal (128, 128, 255)
+        background = depth == 0
+        normal_img[background] = [128, 128, 255]
+
+        normal_pil = Image.fromarray(normal_img)
+        normal_path = state.out_dir / "normal.png"
+        normal_pil.save(normal_path)
+
+        renderer.delete()
+
+        elapsed = time.time() - t0
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "channels": ["depth", "normal"],
+            "resolution": [width, height]
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/revit/render_mask', methods=['POST'])
+def revit_render_mask_from_geometry():
+    """
+    Render a mask from 3D geometry using the current camera.
+    This ensures masks are always accurate regardless of view changes.
+
+    POST body:
+        element_ids: list of element IDs to include in mask (optional)
+        categories: list of categories to include, e.g. ["Walls", "Roofs"] (optional)
+        invert: bool - invert the mask (optional)
+        feather: int - feather radius in pixels (optional)
+        width/height: resolution (optional)
+
+    If neither element_ids nor categories specified, uses element_id_map.json selection.
+    """
+    data = request.json or {}
+    element_ids = data.get('element_ids', [])
+    categories = data.get('categories', [])
+    invert = data.get('invert', False)
+    feather = data.get('feather', 0)
+    width = data.get('width', 960)
+    height = data.get('height', 540)
+
+    t0 = time.time()
+
+    obj_path = Path(r"C:\Users\jerro\Desktop\channel_test\element_ids.obj")
+    mtl_path = Path(r"C:\Users\jerro\Desktop\channel_test\element_ids.mtl")
+    map_path = Path(r"C:\Users\jerro\Desktop\channel_test\element_id_map.json")
+    cam_path = Path(r"C:\Users\jerro\Desktop\channel_test\camera.json")
+
+    if not obj_path.exists():
+        return jsonify({"error": "element_ids.obj not found. Export from Revit first."}), 404
+
+    try:
+        import pyrender
+        import trimesh
+
+        # Load element ID map
+        element_map = {}
+        if map_path.exists():
+            with open(map_path, 'r') as f:
+                element_map = json.load(f)
+
+        # Determine which elements to include in mask
+        target_element_ids = set()
+
+        if element_ids:
+            target_element_ids = set(element_ids)
+        elif categories:
+            # Find all elements matching the categories
+            for key, info in element_map.items():
+                if info.get('Category') in categories:
+                    target_element_ids.add(info.get('ElementId'))
+
+        if not target_element_ids:
+            return jsonify({"error": "No elements specified. Provide element_ids or categories."}), 400
+
+        print(f"Rendering mask for {len(target_element_ids)} elements: {list(target_element_ids)[:5]}...")
+
+        # Load OBJ with materials to get per-element meshes
+        scene_or_mesh = trimesh.load(str(obj_path), process=False)
+
+        # Build a mesh containing only target elements
+        target_meshes = []
+
+        if isinstance(scene_or_mesh, trimesh.Scene):
+            for name, geom in scene_or_mesh.geometry.items():
+                # Extract element ID from mesh name (format: elem_XXXXX or similar)
+                elem_id = None
+                if name.startswith('elem_'):
+                    try:
+                        elem_id = int(name.split('_')[1])
+                    except:
+                        pass
+
+                # Also check by material color matching
+                if elem_id is None and hasattr(geom, 'visual') and hasattr(geom.visual, 'material'):
+                    mat = geom.visual.material
+                    if hasattr(mat, 'diffuse'):
+                        color = mat.diffuse[:3]
+                        # Find matching element by color
+                        for key, info in element_map.items():
+                            if info.get('Color') == list(color):
+                                elem_id = info.get('ElementId')
+                                break
+
+                if elem_id in target_element_ids:
+                    target_meshes.append(geom)
+        else:
+            # Single mesh - need to filter by vertex colors or materials
+            target_meshes = [scene_or_mesh]
+
+        if not target_meshes:
+            return jsonify({"error": "No matching geometry found for specified elements."}), 404
+
+        # Combine target meshes
+        combined = trimesh.util.concatenate(target_meshes) if len(target_meshes) > 1 else target_meshes[0]
+
+        # Load camera
+        cam_data = None
+        if cam_path.exists():
+            with open(cam_path, 'r') as f:
+                cam_data = json.load(f)
+
+        # Setup pyrender scene - white material on black background for mask
+        render_scene = pyrender.Scene(bg_color=[0, 0, 0, 255])
+
+        # Create white material for mask
+        white_material = pyrender.MetallicRoughnessMaterial(
+            baseColorFactor=[1.0, 1.0, 1.0, 1.0],
+            metallicFactor=0.0,
+            roughnessFactor=1.0
+        )
+
+        mesh = pyrender.Mesh.from_trimesh(combined, material=white_material)
+        render_scene.add(mesh)
+
+        # Setup camera from Revit
+        if cam_data and cam_data.get('IsPerspective', True):
+            fov = cam_data.get('FieldOfView', 0.785)
+            camera = pyrender.PerspectiveCamera(yfov=fov, aspectRatio=width/height)
+
+            eye = np.array(cam_data['Eye'])
+            forward = np.array(cam_data['Forward'])
+            up = np.array(cam_data['Up'])
+
+            forward = forward / np.linalg.norm(forward)
+            right = np.cross(forward, up)
+            right = right / np.linalg.norm(right)
+            up = np.cross(right, forward)
+
+            camera_pose = np.eye(4)
+            camera_pose[:3, 0] = right
+            camera_pose[:3, 1] = up
+            camera_pose[:3, 2] = -forward
+            camera_pose[:3, 3] = eye
+        else:
+            bounds = combined.bounds
+            center = (bounds[0] + bounds[1]) / 2
+            size = np.linalg.norm(bounds[1] - bounds[0])
+            camera = pyrender.PerspectiveCamera(yfov=np.pi/4, aspectRatio=width/height)
+            camera_pose = np.eye(4)
+            camera_pose[:3, 3] = center + np.array([0, 0, size])
+
+        render_scene.add(camera, pose=camera_pose)
+
+        # Add strong ambient light for flat mask
+        light = pyrender.DirectionalLight(color=[1.0, 1.0, 1.0], intensity=5.0)
+        render_scene.add(light, pose=camera_pose)
+
+        # Render
+        renderer = pyrender.OffscreenRenderer(width, height)
+        color, _ = renderer.render(render_scene)
+        renderer.delete()
+
+        # Convert to grayscale mask
+        mask = np.mean(color[:, :, :3], axis=2).astype(np.uint8)
+
+        # Invert if requested
+        if invert:
+            mask = 255 - mask
+
+        # Feather if requested
+        if feather > 0:
+            from scipy.ndimage import gaussian_filter
+            mask = gaussian_filter(mask.astype(float), sigma=feather).astype(np.uint8)
+
+        # Save mask (use element_mask.png so UI can display it)
+        mask_img = Image.fromarray(mask)
+        mask_path = state.out_dir / "element_mask.png"
+        mask_img.save(mask_path)
+
+        # Also save as geometry_mask for reference
+        geometry_mask_path = state.out_dir / "geometry_mask.png"
+        mask_img.save(geometry_mask_path)
+
+        elapsed = time.time() - t0
+
+        # Return base64
+        buffered = io.BytesIO()
+        mask_img.save(buffered, format="PNG")
+        mask_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "element_count": len(target_element_ids),
+            "categories": categories,
+            "resolution": [width, height],
+            "mask": mask_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/revit/sync_camera', methods=['POST'])
+def revit_sync_camera():
+    """
+    Update the camera.json from current Revit view.
+    Call this before rendering masks to ensure camera alignment.
+    """
+    # This endpoint would be called from Revit via the MCP
+    # For now, just return the current camera state
+    cam_path = Path(r"C:\Users\jerro\Desktop\channel_test\camera.json")
+
+    if cam_path.exists():
+        with open(cam_path, 'r') as f:
+            cam_data = json.load(f)
+        return jsonify({
+            "status": "ok",
+            "camera": cam_data,
+            "message": "Camera loaded. Export new camera.json from Revit to update."
+        })
+    else:
+        return jsonify({
+            "status": "no_camera",
+            "message": "No camera.json found. Export from Revit first."
+        })
+
+
+# ============================================================
+# AI SEGMENTATION - Generate masks from images using AI
+# ============================================================
+@app.route('/api/ai_segment', methods=['POST'])
+def ai_segment():
+    """
+    Generate semantic segmentation masks from an uploaded image using AI.
+    Uses SAM (Segment Anything) or OneFormer for accurate segmentation.
+    Falls back to heuristic method if AI models unavailable.
+
+    POST body:
+        target: "sky" | "building" | "ground" | "exterior" | "vegetation"
+        method: "auto" | "sam" | "oneformer" | "heuristic" (default: auto)
+        feather: int - feather radius in pixels (default 10)
+        invert: bool - invert the mask
+        points: [[x,y], ...] - optional click points for SAM point-based segmentation
+    """
+    import time
+    t0 = time.time()
+
+    try:
+        from ai_segmentation import segment_image
+
+        data = request.json or {}
+        target = data.get('target', 'sky')
+        method = data.get('method', 'auto')
+        feather = int(data.get('feather', 10))
+        invert = data.get('invert', False)
+        points = data.get('points', None)
+
+        # Get base image
+        base_path = state.out_dir / "base.png"
+        if not base_path.exists():
+            return jsonify({"error": "No base image. Upload an image first."}), 404
+
+        base_img = Image.open(base_path).convert('RGB')
+        width, height = base_img.size
+
+        print(f"AI Segmentation: target={target}, method={method}, feather={feather}")
+
+        # Run segmentation
+        mask, method_used = segment_image(
+            base_img,
+            target=target,
+            method=method,
+            feather=feather,
+            points=points
+        )
+
+        if mask is None:
+            return jsonify({"error": f"Segmentation failed for {target}"}), 500
+
+        # Invert if requested
+        if invert:
+            mask = 255 - mask
+
+        # Convert to PIL Image
+        mask_img = Image.fromarray(mask)
+
+        # Save mask
+        mask_path = state.out_dir / "ai_mask.png"
+        mask_img.save(mask_path)
+
+        # Also save as element_mask for compatibility with enhance functions
+        element_mask_path = state.out_dir / "element_mask.png"
+        mask_img.save(element_mask_path)
+
+        elapsed = time.time() - t0
+
+        # Return base64
+        buffered = io.BytesIO()
+        mask_img.save(buffered, format="PNG")
+        mask_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+        # Calculate coverage percentage
+        coverage = np.mean(mask) / 255 * 100
+
+        return jsonify({
+            "status": "ok",
+            "time": elapsed,
+            "target": target,
+            "method": method_used,
+            "coverage": round(coverage, 1),
+            "resolution": [width, height],
+            "mask": mask_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/ai_mask_invert', methods=['POST'])
+def ai_mask_invert():
+    """Invert the current AI mask."""
+    try:
+        mask_path = state.out_dir / "ai_mask.png"
+        if not mask_path.exists():
+            mask_path = state.out_dir / "element_mask.png"
+
+        if not mask_path.exists():
+            return jsonify({"error": "No mask to invert"}), 404
+
+        mask_img = Image.open(mask_path).convert('L')
+        mask_arr = np.array(mask_img)
+        inverted = 255 - mask_arr
+
+        inverted_img = Image.fromarray(inverted)
+        inverted_img.save(state.out_dir / "ai_mask.png")
+        inverted_img.save(state.out_dir / "element_mask.png")
+
+        # Return base64
+        buffered = io.BytesIO()
+        inverted_img.save(buffered, format="PNG")
+        mask_b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+        coverage = np.mean(inverted) / 255 * 100
+
+        return jsonify({
+            "status": "ok",
+            "coverage": round(coverage, 1),
+            "mask": mask_b64
+        })
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/channel/ai_mask')
+def serve_ai_mask():
+    """Serve the AI-generated mask."""
+    mask_path = state.out_dir / "ai_mask.png"
+    if mask_path.exists():
+        return send_file(mask_path, mimetype='image/png')
     return "Not found", 404
 
 
