@@ -798,14 +798,35 @@ class PlanExecutor:
 
         }
 
-        # Fuzzy match tool name if not found
+        # Fuzzy match tool name if not found (autocorrect for typos)
         if tool_name not in endpoint_map:
-            matches = difflib.get_close_matches(tool_name, endpoint_map.keys(), n=1, cutoff=0.6)
+            # More lenient matching: n=3 suggestions, cutoff=0.5
+            matches = difflib.get_close_matches(tool_name, endpoint_map.keys(), n=3, cutoff=0.5)
             if matches:
-                print(f"   🔄 Fuzzy matched '{tool_name}' -> '{matches[0]}'")
-                tool_name = matches[0]
+                # Calculate similarity scores for display
+                best_match = matches[0]
+                similarity = difflib.SequenceMatcher(None, tool_name, best_match).ratio()
+
+                if similarity >= 0.8:
+                    # High confidence - auto-correct
+                    print(f"   🔄 Auto-corrected '{tool_name}' -> '{best_match}' ({similarity:.0%} match)")
+                    tool_name = best_match
+                else:
+                    # Lower confidence - show suggestions but still use best match
+                    suggestions = [f"'{m}'" for m in matches]
+                    print(f"   🔄 Fuzzy matched '{tool_name}' -> '{best_match}'")
+                    print(f"      Other suggestions: {', '.join(suggestions[1:]) if len(suggestions) > 1 else 'none'}")
+                    tool_name = best_match
             else:
-                return {"status": "error", "message": f"Unknown tool '{tool_name}'"}
+                # No matches found - provide helpful error with common tool categories
+                common_tools = ["create_wall", "create_walls_batch", "list_walls", "list_levels",
+                               "create_floor", "place_family", "get_revit_status"]
+                return {
+                    "status": "error",
+                    "message": f"Unknown tool '{tool_name}'. No similar tools found.\n"
+                              f"Common tools: {', '.join(common_tools)}\n"
+                              f"Use 'get_server_manifest' to see all available tools."
+                }
 
         endpoint = endpoint_map[tool_name]
         payload = args.copy()
@@ -1108,9 +1129,13 @@ class PlanExecutor:
                             # Get door and window data from variables (may be empty)
                             door_ids = self.variables.get("door_ids", [])
                             window_ids = self.variables.get("window_ids", [])
-                            
+                            door_data = self.variables.get("door_data", [])
+                            window_data = self.variables.get("window_data", [])
+
                             # Analyze wall geometry to create proper dimension groups
-                            dimension_groups = self._calculate_dimension_groups(wall_data_result, door_ids, window_ids)
+                            dimension_groups = self._calculate_dimension_groups(
+                                wall_data_result, door_ids, window_ids, door_data, window_data
+                            )
                             
                             # Set all the dimension variables the template expects
                             for key, value in dimension_groups.items():
@@ -1318,182 +1343,181 @@ class PlanExecutor:
             for var in dimension_vars:
                 self.variables[var] = []
 
-    def _calculate_dimension_groups(self, walls_data, door_ids=None, window_ids=None):
-        """Calculate clean architectural dimension groups from wall geometry (simplified)"""
-        
-        horizontal_walls = []  # South/North walls (dimension east-west)
-        vertical_walls = []    # East/West walls (dimension north-south)
-        
-        # Analyze each wall's orientation
-        for wall in walls_data:
-            wall_id = str(wall.get('id'))
-            start = wall.get('start', {})
-            end = wall.get('end', {})
-            
-            # Parse coordinates from string format "{0.0, 0.0, 0.0}"
-            if isinstance(start, str):
-                start_coords = [float(x.strip()) for x in start.strip('{}').split(',')]
-                end_coords = [float(x.strip()) for x in end.strip('{}').split(',')]
-                start_x, start_y = start_coords[0], start_coords[1]
-                end_x, end_y = end_coords[0], end_coords[1]
-            else:
-                start_x, start_y = start.get('x', 0), start.get('y', 0)
-                end_x, end_y = end.get('x', 0), end.get('y', 0)
-            
-            # Determine wall orientation
-            if abs(start_y - end_y) < 0.1:  # Horizontal wall
-                horizontal_walls.append({
-                    'id': wall_id, 'start_x': start_x, 'end_x': end_x, 'y': start_y
-                })
-            elif abs(start_x - end_x) < 0.1:  # Vertical wall
-                vertical_walls.append({
-                    'id': wall_id, 'start_y': start_y, 'end_y': end_y, 'x': start_x
-                })
-        
-        # Sort walls by position
-        horizontal_walls.sort(key=lambda w: w['y'])  # South to North
-        vertical_walls.sort(key=lambda w: w['x'])    # West to East
-        
-        groups = {}
-        
-        # Create CLEAN, non-overlapping dimension groups
-        if horizontal_walls and vertical_walls:
-            south_wall = horizontal_walls[0] if horizontal_walls else None
-            north_wall = horizontal_walls[-1] if len(horizontal_walls) > 1 else None
-            west_wall = vertical_walls[0] if vertical_walls else None
-            east_wall = vertical_walls[-1] if len(vertical_walls) > 1 else None
-            
-            # SINGLE dimension line for each direction (no duplicates)
-            groups["horiz_south_detail"] = [west_wall['id'], east_wall['id']] if west_wall and east_wall else []
-            groups["horiz_north_detail"] = []  # Skip to avoid duplication
-            
-            groups["vert_west_detail"] = [south_wall['id'], north_wall['id']] if south_wall and north_wall else []
-            groups["vert_east_detail"] = []   # Skip to avoid duplication
-            
-            # Simple wall dimensions (avoid creating too many overlapping lines)
-            groups["horiz_dim_walls"] = []     # Skip to reduce clutter
-            groups["vert_dim_walls"] = []      # Skip to reduce clutter
-            groups["horiz_dim_overall"] = []   # Skip to reduce clutter 
-            groups["vert_dim_overall"] = []    # Skip to reduce clutter
-            
-            # Legacy naming for template compatibility
-            groups["horiz_west_detail"] = groups["horiz_south_detail"]
-            groups["horiz_east_detail"] = groups["horiz_north_detail"]
-            groups["vert_south_detail"] = groups["vert_west_detail"]
-            groups["vert_north_detail"] = groups["vert_east_detail"]
-            
-            print(f"   📐 Created simplified dimension groups: 2 clean dimension lines")
-        
-        return groups
-        """Calculate proper architectural dimension groups based on wall geometry"""
-        
+    def _calculate_dimension_groups(self, walls_data, door_ids=None, window_ids=None, door_data=None, window_data=None):
+        """Calculate proper architectural dimension groups including doors and windows.
+
+        Groups doors/windows by their host wall orientation for proper architectural dimensioning.
+        """
+        door_ids = door_ids or []
+        window_ids = window_ids or []
+        door_data = door_data or []
+        window_data = window_data or []
+
+        # Helper to safely parse coordinates
+        def parse_coords(coord):
+            try:
+                if isinstance(coord, str):
+                    parts = coord.strip('{}[]').split(',')
+                    return float(parts[0].strip()), float(parts[1].strip()) if len(parts) > 1 else 0.0
+                elif isinstance(coord, dict):
+                    return float(coord.get('x', 0)), float(coord.get('y', 0))
+                elif isinstance(coord, (list, tuple)) and len(coord) >= 2:
+                    return float(coord[0]), float(coord[1])
+            except (ValueError, IndexError, TypeError):
+                pass
+            return 0.0, 0.0
+
         # Categorize walls by orientation
         horizontal_walls = []  # Walls that run east-west (for vertical dimensions)
         vertical_walls = []    # Walls that run north-south (for horizontal dimensions)
-        
-        for wall in wall_data:
+
+        # Calculate bounds for dynamic positioning
+        all_x = []
+        all_y = []
+
+        for wall in walls_data:
             start = wall.get('start', {})
             end = wall.get('end', {})
-            
-            # Parse coordinates (handle both dict and string formats)
-            if isinstance(start, str):
-                # Parse format like "{0.0, 0.0, 0.0}"
-                coords = start.strip('{}').split(',')
-                start_x, start_y = float(coords[0]), float(coords[1])
-            else:
-                start_x, start_y = float(start.get('x', 0)), float(start.get('y', 0))
-                
-            if isinstance(end, str):
-                coords = end.strip('{}').split(',')
-                end_x, end_y = float(coords[0]), float(coords[1])
-            else:
-                end_x, end_y = float(end.get('x', 0)), float(end.get('y', 0))
-            
+
+            start_x, start_y = parse_coords(start)
+            end_x, end_y = parse_coords(end)
+
+            all_x.extend([start_x, end_x])
+            all_y.extend([start_y, end_y])
+
             # Determine orientation based on which coordinate changes more
             dx = abs(end_x - start_x)
             dy = abs(end_y - start_y)
-            
+
             if dx > dy:  # Horizontal wall (runs east-west)
                 horizontal_walls.append({
                     'id': str(wall.get('id')),
                     'start_x': start_x, 'start_y': start_y,
                     'end_x': end_x, 'end_y': end_y,
-                    'y_pos': start_y,  # Y position for sorting
-                    'is_south': start_y < 15,  # Assume south if Y < midpoint
+                    'y_pos': start_y,
                 })
             else:  # Vertical wall (runs north-south)
                 vertical_walls.append({
                     'id': str(wall.get('id')),
                     'start_x': start_x, 'start_y': start_y,
                     'end_x': end_x, 'end_y': end_y,
-                    'x_pos': start_x,  # X position for sorting
-                    'is_west': start_x < 20,   # Assume west if X < midpoint
+                    'x_pos': start_x,
                 })
-        
+
+        # Calculate building bounds
+        if all_x and all_y:
+            min_x, max_x = min(all_x), max(all_x)
+            min_y, max_y = min(all_y), max(all_y)
+            mid_x = (min_x + max_x) / 2
+            mid_y = (min_y + max_y) / 2
+        else:
+            min_x, max_x, min_y, max_y = 0, 40, 0, 30
+            mid_x, mid_y = 20, 15
+
+        # Group doors/windows by their host wall orientation
+        south_openings = []  # Openings on south wall (low Y)
+        north_openings = []  # Openings on north wall (high Y)
+        west_openings = []   # Openings on west wall (low X)
+        east_openings = []   # Openings on east wall (high X)
+
+        # Process door data to group by wall
+        for door in door_data:
+            door_id = str(door.get('id', ''))
+            if not door_id:
+                continue
+            location = door.get('location', door.get('point', {}))
+            loc_x, loc_y = parse_coords(location)
+
+            # Determine which wall this door is on
+            if abs(loc_y - min_y) < 2:  # Near south wall
+                south_openings.append(door_id)
+            elif abs(loc_y - max_y) < 2:  # Near north wall
+                north_openings.append(door_id)
+            elif abs(loc_x - min_x) < 2:  # Near west wall
+                west_openings.append(door_id)
+            elif abs(loc_x - max_x) < 2:  # Near east wall
+                east_openings.append(door_id)
+
+        # Process window data to group by wall
+        for window in window_data:
+            window_id = str(window.get('id', ''))
+            if not window_id:
+                continue
+            location = window.get('location', window.get('point', {}))
+            loc_x, loc_y = parse_coords(location)
+
+            # Determine which wall this window is on
+            if abs(loc_y - min_y) < 2:  # Near south wall
+                south_openings.append(window_id)
+            elif abs(loc_y - max_y) < 2:  # Near north wall
+                north_openings.append(window_id)
+            elif abs(loc_x - min_x) < 2:  # Near west wall
+                west_openings.append(window_id)
+            elif abs(loc_x - max_x) < 2:  # Near east wall
+                east_openings.append(window_id)
+
         # Sort walls for logical dimensioning
         horizontal_walls.sort(key=lambda w: w['y_pos'])  # South to north
         vertical_walls.sort(key=lambda w: w['x_pos'])    # West to east
-        
+
         groups = {}
-        
+
         # HORIZONTAL DIMENSIONS (measuring east-west, using vertical walls as references)
         if len(vertical_walls) >= 2:
             west_wall = vertical_walls[0]   # Westernmost wall
             east_wall = vertical_walls[-1]  # Easternmost wall
-            
-            # Detail dimensions for both south and north walls
-            # South wall dimension: West wall → Door/Window centers → East wall
-            groups["horiz_south_detail"] = [west_wall['id']] + door_ids + window_ids + [east_wall['id']]
-            # North wall dimension: West wall → Door/Window centers → East wall  
-            groups["horiz_north_detail"] = [west_wall['id']] + door_ids + window_ids + [east_wall['id']]
-            
-            # Keep the old naming for template compatibility
+
+            # South wall dimension: West wall → openings on south wall → East wall
+            groups["horiz_south_detail"] = [west_wall['id']] + south_openings + [east_wall['id']]
+            # North wall dimension: West wall → openings on north wall → East wall
+            groups["horiz_north_detail"] = [west_wall['id']] + north_openings + [east_wall['id']]
+
+            # Template compatibility
             groups["horiz_west_detail"] = groups["horiz_south_detail"]
-            groups["horiz_east_detail"] = []  # Not needed - covered by south/north
-            
+            groups["horiz_east_detail"] = groups["horiz_north_detail"]
+
             # All walls dimension (wall centerlines only)
-            groups["horiz_dim_walls"] = [w['id'] for w in vertical_walls] 
-            
+            groups["horiz_dim_walls"] = [w['id'] for w in vertical_walls]
+
             # Overall dimension (outer walls only)
             groups["horiz_dim_overall"] = [west_wall['id'], east_wall['id']]
         else:
-            # Not enough vertical walls
             groups.update({
-                "horiz_west_detail": [],
-                "horiz_east_detail": [], 
-                "horiz_dim_walls": [],
-                "horiz_dim_overall": []
+                "horiz_west_detail": [], "horiz_east_detail": [],
+                "horiz_south_detail": [], "horiz_north_detail": [],
+                "horiz_dim_walls": [], "horiz_dim_overall": []
             })
-        
+
         # VERTICAL DIMENSIONS (measuring north-south, using horizontal walls as references)
         if len(horizontal_walls) >= 2:
             south_wall = horizontal_walls[0]   # Southernmost wall
             north_wall = horizontal_walls[-1]  # Northernmost wall
-            
-            # Detail dimensions for both west and east walls
-            # West wall dimension: South wall → Door/Window centers → North wall
-            groups["vert_west_detail"] = [south_wall['id']] + door_ids + window_ids + [north_wall['id']]
-            # East wall dimension: South wall → Door/Window centers → North wall
-            groups["vert_east_detail"] = [south_wall['id']] + door_ids + window_ids + [north_wall['id']]
-            
-            # Keep the old naming for template compatibility
+
+            # West wall dimension: South wall → openings on west wall → North wall
+            groups["vert_west_detail"] = [south_wall['id']] + west_openings + [north_wall['id']]
+            # East wall dimension: South wall → openings on east wall → North wall
+            groups["vert_east_detail"] = [south_wall['id']] + east_openings + [north_wall['id']]
+
+            # Template compatibility
             groups["vert_south_detail"] = groups["vert_west_detail"]
             groups["vert_north_detail"] = groups["vert_east_detail"]
-            
-            # All walls dimension (wall centerlines only)  
+
+            # All walls dimension (wall centerlines only)
             groups["vert_dim_walls"] = [w['id'] for w in horizontal_walls]
-            
+
             # Overall dimension (outer walls only)
             groups["vert_dim_overall"] = [south_wall['id'], north_wall['id']]
         else:
-            # Not enough horizontal walls
             groups.update({
-                "vert_south_detail": [],
-                "vert_north_detail": [],
-                "vert_dim_walls": [], 
-                "vert_dim_overall": []
+                "vert_south_detail": [], "vert_north_detail": [],
+                "vert_west_detail": [], "vert_east_detail": [],
+                "vert_dim_walls": [], "vert_dim_overall": []
             })
-        
+
+        # Log what we created
+        total_openings = len(south_openings) + len(north_openings) + len(west_openings) + len(east_openings)
+        print(f"   📐 Dimension groups: {len(horizontal_walls)} horiz walls, {len(vertical_walls)} vert walls, {total_openings} openings")
+
         return groups
 
     def _create_basic_dimension_groups(self, wall_ids: list):

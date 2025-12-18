@@ -497,7 +497,11 @@ class RoomLayoutSolver:
         
         # Solutions found
         self.solutions: List[LayoutSolution] = []
-        
+
+        # Interior-only mode: skip exterior wall requirements
+        # Used when placing partitions within an existing shell
+        self.interior_only = False
+
         # Search statistics
         self.nodes_explored = 0
         self.backtracks = 0
@@ -516,7 +520,23 @@ class RoomLayoutSolver:
             'private_depth_ratio': private / total
         }
         return self
-    
+
+    def set_interior_only(self, interior_only: bool = True) -> 'RoomLayoutSolver':
+        """
+        Enable interior-only mode for placing partitions within an existing shell.
+
+        When enabled, exterior wall requirements (require_exterior) are skipped.
+        This is used when creating room partitions inside existing exterior walls.
+
+        Args:
+            interior_only: Whether to enable interior-only mode
+
+        Returns:
+            self for chaining
+        """
+        self.interior_only = interior_only
+        return self
+
     def _get_zone_bounds(self, zone: str) -> Tuple[float, float, float, float]:
         """Get (x1, y1, x2, y2) bounds for a zone"""
         public_depth = self.depth * self.zone_split['public_depth_ratio']
@@ -1065,15 +1085,26 @@ class RoomLayoutSolver:
         
         # === EXTERIOR WALL REQUIREMENT ===
         # Bedrooms MUST have exterior walls (egress code)
-        if room.definition.require_exterior:
-            if not self._touches_exterior(room):
-                return False
-        
-        # Check must_connect constraints (must have door to these)
-        for required in room.definition.must_connect:
-            if required == "exterior":
+        # Skip in interior_only mode (placing partitions within existing shell)
+        if not self.interior_only:
+            if room.definition.require_exterior:
                 if not self._touches_exterior(room):
                     return False
+
+            # Check must_connect constraints (must have door to these)
+            for required in room.definition.must_connect:
+                if required == "exterior":
+                    if not self._touches_exterior(room):
+                        return False
+                    break  # Only check exterior once
+        else:
+            # In interior_only mode, still check non-exterior must_connect
+            pass
+
+        # Check must_connect constraints (non-exterior)
+        for required in room.definition.must_connect:
+            if required == "exterior":
+                continue  # Already handled above
             elif required in placed:
                 if not room.touches(placed[required]):
                     return False

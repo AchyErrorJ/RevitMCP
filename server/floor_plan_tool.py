@@ -69,6 +69,10 @@ def generate_floor_plan_walls(
             entry_x = width / 2
         solver.set_entry_location(entry_x, entry_y)
         solver.set_zone_split(public=1.0, private=0.0)  # Disable zone constraints
+
+        # Enable interior_only mode if specified (skips exterior wall requirements)
+        if interior_only:
+            solver.set_interior_only(True)
         
         # 2. Add rooms
         for room_spec in rooms:

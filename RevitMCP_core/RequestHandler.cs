@@ -343,6 +343,41 @@ namespace RevitMCP
                     case "/revit_mcp/add_schedule_field":
                         responseJson = Routes.SchedulesRoute.AddScheduleField(doc, CurrentRequest.JsonPayload);
                         break;
+                    case "/revit_mcp/list_schedules":
+                        responseJson = Routes.SchedulesRoute.ListSchedules(doc);
+                        break;
+                    case "/revit_mcp/get_schedule_data":
+                        responseJson = Routes.SchedulesRoute.GetScheduleData(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/set_schedule_filter":
+                        responseJson = Routes.SchedulesRoute.SetScheduleFilter(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/set_schedule_sorting":
+                        responseJson = Routes.SchedulesRoute.SetScheduleSorting(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/set_schedule_grouping":
+                        responseJson = Routes.SchedulesRoute.SetScheduleGrouping(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/delete_schedule":
+                        responseJson = Routes.SchedulesRoute.DeleteSchedule(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/remove_schedule_field":
+                        responseJson = Routes.SchedulesRoute.RemoveScheduleField(doc, CurrentRequest.JsonPayload);
+                        break;
+
+                    // Wall Types & Assemblies
+                    case "/revit_mcp/create_wall_type":
+                        responseJson = Routes.WallTypesRoute.CreateWallType(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/get_wall_type_layers":
+                        responseJson = Routes.WallTypesRoute.GetWallTypeLayers(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/duplicate_wall_type":
+                        responseJson = Routes.WallTypesRoute.DuplicateWallType(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/create_assembly_view":
+                        responseJson = Routes.WallTypesRoute.CreateAssemblyView(doc, CurrentRequest.JsonPayload);
+                        break;
 
                     // =========================================================
                     // 8. ADVANCED MODELING & FAMILY EDITOR

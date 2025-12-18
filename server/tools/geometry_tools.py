@@ -278,11 +278,132 @@ async def place_hosted_batch(elements: List[dict], ctx: Context = None) -> str:
     response = await revit_post("/place_hosted_batch/", elements, ctx)
     return format_response(response)
 
+
+# =============================================================================
+# ASSEMBLY TOOLS - Wall Type Creation and Assembly Views
+# =============================================================================
+
+@mcp.tool()
+@register_tool
+async def create_wall_type(
+    name: str,
+    layers: List[dict],
+    ctx: Context = None
+) -> str:
+    """
+    Creates a new wall type with specified layers.
+
+    Args:
+        name: Name for the new wall type
+        layers: List of layer definitions, each with:
+            - function: 'Structure', 'Thermal', 'Finish', 'Substrate', 'Membrane'
+            - material: Material name (e.g., 'Wood - Stud', 'Gypsum Wall Board')
+            - thickness: Thickness in feet (or use decimal inches / 12)
+
+    Example:
+        create_wall_type("Custom 2x6 Exterior", [
+            {"function": "Finish", "material": "Gypsum Wall Board", "thickness": 0.0417},
+            {"function": "Structure", "material": "Wood - Stud", "thickness": 0.4583},
+            {"function": "Thermal", "material": "Batt Insulation", "thickness": 0.4583},
+            {"function": "Finish", "material": "Exterior Sheathing", "thickness": 0.0625}
+        ])
+    """
+    payload = {
+        "name": name,
+        "layers": layers
+    }
+    response = await revit_post("/create_wall_type/", payload, ctx)
+    return format_response(response)
+
+
+@mcp.tool()
+@register_tool
+async def create_assembly_view(
+    element_id: int,
+    view_types: List[str] = None,
+    ctx: Context = None
+) -> str:
+    """
+    Creates assembly views for a wall or other compound element.
+
+    Args:
+        element_id: ID of the wall/floor/roof element
+        view_types: List of view types to create - 'detail', 'section', 'plan', '3d'
+                   Default: ['detail', 'section']
+
+    Returns:
+        Created assembly and view IDs
+    """
+    if view_types is None:
+        view_types = ["detail", "section"]
+
+    payload = {
+        "element_id": element_id,
+        "view_types": view_types
+    }
+    response = await revit_post("/create_assembly_view/", payload, ctx)
+    return format_response(response)
+
+
+@mcp.tool()
+@register_tool
+async def list_wall_type_layers(wall_type_name: str, ctx: Context = None) -> str:
+    """
+    Gets the layer structure of an existing wall type.
+
+    Args:
+        wall_type_name: Name of the wall type to inspect
+
+    Returns:
+        List of layers with function, material, and thickness
+    """
+    payload = {"wall_type_name": wall_type_name}
+    response = await revit_post("/get_wall_type_layers/", payload, ctx)
+    return format_response(response)
+
+
+@mcp.tool()
+@register_tool
+async def duplicate_wall_type(
+    source_name: str,
+    new_name: str,
+    layer_overrides: List[dict] = None,
+    ctx: Context = None
+) -> str:
+    """
+    Duplicates an existing wall type with optional layer modifications.
+
+    Args:
+        source_name: Name of wall type to copy
+        new_name: Name for the new wall type
+        layer_overrides: Optional list of layer modifications:
+            - index: Layer index (0-based from exterior)
+            - thickness: New thickness in feet
+            - material: New material name
+
+    Example:
+        duplicate_wall_type("Basic Wall", "Thicker Basic Wall", [
+            {"index": 1, "thickness": 0.5}  # Make structure layer thicker
+        ])
+    """
+    payload = {
+        "source_name": source_name,
+        "new_name": new_name,
+        "layer_overrides": layer_overrides or []
+    }
+    response = await revit_post("/duplicate_wall_type/", payload, ctx)
+    return format_response(response)
+
+
     # --- Manual Registration to Server Registry ---
     mcp.tools_map["place_family"] = place_family
     mcp.tools_map["place_door"] = place_door
     mcp.tools_map["place_window"] = place_window
     mcp.tools_map["place_hosted_batch"] = place_hosted_batch
+    mcp.tools_map["create_wall_type"] = create_wall_type
+    mcp.tools_map["create_assembly_view"] = create_assembly_view
+    mcp.tools_map["list_wall_type_layers"] = list_wall_type_layers
+    mcp.tools_map["duplicate_wall_type"] = duplicate_wall_type
     mcp.tools_map["place_doors_batch"] = place_doors_batch
     mcp.tools_map["place_windows_batch"] = place_windows_batch
     mcp.tools_map["create_floor"] = create_floor
