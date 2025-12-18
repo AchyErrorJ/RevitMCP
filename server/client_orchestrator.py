@@ -2,6 +2,7 @@
 Adaptive Orchestrator for Revit MCP
 Automatically selects orchestration strategy based on active LLM provider
 With Vision support for image-to-layout generation
+QBD (Question Based Design) for guided design workflow
 """
 
 import json
@@ -14,6 +15,30 @@ import sys
 from typing import List, Dict, Any, Optional
 from abc import ABC, abstractmethod
 import templates
+
+# QBD Session Management
+try:
+    from qbd_session import (
+        QBDSession, detect_qbd_trigger, is_continue_trigger,
+        format_question_for_chat
+    )
+    QBD_AVAILABLE = True
+except ImportError:
+    QBD_AVAILABLE = False
+    print("⚠️ QBD session module not available")
+
+# Construction Detail Tools
+try:
+    from detail_tools import (
+        create_assembly_wall, create_assembly_wall_batch,
+        create_explosion_view, generate_section_detail,
+        get_available_assemblies, get_assembly_info,
+        detect_detail_template
+    )
+    DETAIL_TOOLS_AVAILABLE = True
+except ImportError:
+    DETAIL_TOOLS_AVAILABLE = False
+    print("⚠️ Detail tools module not available")
 
 try:
     from floor_plan_tool import generate_floor_plan_walls
@@ -34,6 +59,16 @@ try:
     from vision_processor import VisionProcessor
 except ImportError:
     VisionProcessor = None
+
+try:
+    from photo_to_family_processor import PhotoToFamilyProcessor
+except ImportError:
+    PhotoToFamilyProcessor = None
+
+try:
+    from family_builder import ParametricFamilyBuilder
+except ImportError:
+    ParametricFamilyBuilder = None
 
 # --- CONFIGURATION ---
 REVIT_MCP_API_URL = "http://localhost:8001"  # Python server (for /chat endpoint)
@@ -58,10 +93,26 @@ def load_server_config() -> Dict:
 # --- LM STUDIO API CLIENT ---
 class LMStudioClient:
     """Direct LM Studio API client for plan generation"""
-    
+
     def __init__(self):
         self.api_url = LM_STUDIO_API_URL
-        self.model_name = "local-model"
+        self.model_name = self._get_model_from_config()
+
+    def _get_model_from_config(self) -> str:
+        """Load model name from config file"""
+        import os
+        from pathlib import Path
+        config_path = Path(os.getenv('APPDATA', os.path.expanduser('~'))) / 'RevitMCP' / 'models' / 'multi_model_config.json'
+        if config_path.exists():
+            try:
+                import json
+                with open(config_path) as f:
+                    config = json.load(f)
+                # Use text_aligner model for general LLM tasks
+                return config.get("text_aligner", {}).get("model_id", "qwen2.5-0.5b-instruct")
+            except:
+                pass
+        return "qwen2.5-0.5b-instruct"  # Default fallback
     
     async def generate_plan(self, system_prompt: str, user_prompt: str) -> str:
         """Call LM Studio API to generate plan"""
@@ -180,7 +231,29 @@ class PlanExecutor:
             
             # Execute the tool
             result = self._execute_tool_direct(tool_name, resolved_args)
-            
+
+            # Handle explicit 'extract' field to store result in variables
+            if 'extract' in step:
+                var_name = step['extract']
+                # Store the result data (handle different result formats)
+                if isinstance(result, list):
+                    self.variables[var_name] = result
+                    print(f"   📦 Extracted {len(result)} items to ${{{var_name}}}")
+                elif isinstance(result, dict):
+                    if result.get('status') == 'success' and 'bounds' in result:
+                        # For analyze_geometry_bounds, store bounds directly
+                        self.variables[var_name] = result['bounds']
+                        print(f"   📦 Extracted bounds to ${{{var_name}}}")
+                    elif 'results' in result:
+                        # Batch results
+                        self.variables[var_name] = result['results']
+                        print(f"   📦 Extracted {len(result['results'])} results to ${{{var_name}}}")
+                    else:
+                        self.variables[var_name] = result
+                        print(f"   📦 Extracted result to ${{{var_name}}}")
+                else:
+                    self.variables[var_name] = result
+
             # Extract any new variables from result
             self._extract_variables(tool_name, result)
             
@@ -210,10 +283,30 @@ class PlanExecutor:
             if isinstance(value, str):
                 if value.startswith("${") and value.endswith("}"):
                     var_name = value[2:-1]
-                    val = self.variables.get(var_name)
-                    if val is not None:
-                        print(f"   🔄 Resolved {value} -> {val}")
-                        return val
+
+                    # Handle dot notation like ${bounds.width}
+                    if '.' in var_name:
+                        parts = var_name.split('.')
+                        # First try direct lookup (for pre-flattened variables)
+                        val = self.variables.get(var_name)
+                        if val is not None:
+                            print(f"   🔄 Resolved {value} -> {val}")
+                            return val
+                        # Then try nested lookup
+                        val = self.variables.get(parts[0])
+                        if isinstance(val, dict):
+                            for part in parts[1:]:
+                                val = val.get(part)
+                                if val is None:
+                                    break
+                        if val is not None:
+                            print(f"   🔄 Resolved {value} -> {val}")
+                            return val
+                    else:
+                        val = self.variables.get(var_name)
+                        if val is not None:
+                            print(f"   🔄 Resolved {value} -> {val}")
+                            return val
                     return value
                 return value
             elif isinstance(value, dict):
@@ -228,7 +321,7 @@ class PlanExecutor:
                         result.append(resolved)
                 return result
             return value
-        
+
         return {key: resolve(value) for key, value in args.items()}
 
     def _execute_tool_direct(self, tool_name: str, args: Dict) -> Any:
@@ -388,6 +481,257 @@ class PlanExecutor:
             
             return result
 
+        # --- PHOTO-TO-FAMILY: Create family from photo ---
+        if tool_name in ["create_family_from_photo", "photo_to_family", "analyze_photo_for_family"]:
+            if not PhotoToFamilyProcessor:
+                return {"status": "error", "message": "PhotoToFamilyProcessor not loaded."}
+
+            # Get image data
+            image_data = args.get("image_base64") or args.get("image")
+            if not image_data or image_data == "${uploaded_image}":
+                image_data = self.variables.get("uploaded_image")
+
+            if not image_data:
+                return {"status": "error", "message": "No image provided for family creation"}
+
+            family_name = args.get("family_name", "PhotoFamily")
+            category = args.get("category", "Generic Models")
+            object_hint = args.get("object_hint")
+            dimensions = args.get("dimensions")  # Optional user-provided dimensions
+
+            print(f"   📸 Processing photo for family: {family_name}")
+
+            # Initialize processor
+            processor = PhotoToFamilyProcessor()
+
+            # Analyze the photo
+            images = [{"data": image_data, "view": args.get("view", "front")}]
+            analysis = processor.analyze_photos(images, object_hint)
+
+            if not analysis:
+                return {"status": "error", "message": "Failed to analyze photo"}
+
+            # If just analyzing (not creating), return analysis
+            if tool_name == "analyze_photo_for_family":
+                return {
+                    "status": "success",
+                    "message": "Photo analyzed successfully",
+                    "analysis": analysis,
+                    "estimated_dimensions": processor.estimate_dimensions(analysis, dimensions)
+                }
+
+            # Get dimensions
+            if dimensions:
+                final_dimensions = dimensions
+            else:
+                final_dimensions = processor.estimate_dimensions(analysis, dimensions)
+
+            # Generate geometry
+            geometry = processor.generate_family_geometry(analysis, final_dimensions)
+            geometry["category"] = category
+
+            # Build the family
+            if ParametricFamilyBuilder:
+                builder = ParametricFamilyBuilder()
+
+                # Store for async execution - return geometry and builder info
+                # The actual async build will be handled by the orchestrator
+                return {
+                    "status": "pending_async",
+                    "message": "Family geometry ready for creation",
+                    "analysis": analysis,
+                    "geometry": geometry,
+                    "family_name": family_name,
+                    "_builder": builder,
+                    "_needs_async_build": True
+                }
+            else:
+                return {
+                    "status": "partial",
+                    "message": "Photo analyzed but ParametricFamilyBuilder not available",
+                    "analysis": analysis,
+                    "geometry": geometry
+                }
+
+        # --- GEOMETRY ANALYSIS: Analyze bounding box from walls ---
+        if tool_name == "analyze_geometry_bounds":
+            walls = args.get("walls", [])
+            if not walls:
+                return {"status": "error", "message": "No wall data provided"}
+
+            print(f"   📐 Analyzing geometry bounds from {len(walls)} walls...")
+
+            # Parse wall coordinates and find bounding box
+            all_x = []
+            all_y = []
+
+            for wall in walls:
+                # Handle different data formats from list_walls
+                start = wall.get('start') or wall.get('start_point')
+                end = wall.get('end') or wall.get('end_point')
+
+                if isinstance(start, str):
+                    # Parse format like "{0.0, 0.0, 0.0}"
+                    coords = start.strip('{}').split(',')
+                    start_x, start_y = float(coords[0]), float(coords[1])
+                elif isinstance(start, dict):
+                    start_x, start_y = float(start.get('x', 0)), float(start.get('y', 0))
+                elif isinstance(start, list):
+                    start_x, start_y = float(start[0]), float(start[1])
+                else:
+                    continue
+
+                if isinstance(end, str):
+                    coords = end.strip('{}').split(',')
+                    end_x, end_y = float(coords[0]), float(coords[1])
+                elif isinstance(end, dict):
+                    end_x, end_y = float(end.get('x', 0)), float(end.get('y', 0))
+                elif isinstance(end, list):
+                    end_x, end_y = float(end[0]), float(end[1])
+                else:
+                    continue
+
+                all_x.extend([start_x, end_x])
+                all_y.extend([start_y, end_y])
+
+            if not all_x or not all_y:
+                return {"status": "error", "message": "Could not parse wall coordinates"}
+
+            min_x, max_x = min(all_x), max(all_x)
+            min_y, max_y = min(all_y), max(all_y)
+            width = max_x - min_x
+            depth = max_y - min_y
+
+            bounds = {
+                "min_x": min_x,
+                "min_y": min_y,
+                "max_x": max_x,
+                "max_y": max_y,
+                "width": width,
+                "depth": depth,
+                "center_x": (min_x + max_x) / 2,
+                "center_y": (min_y + max_y) / 2,
+                "area": width * depth
+            }
+
+            print(f"   📐 Bounds: ({min_x:.1f}, {min_y:.1f}) to ({max_x:.1f}, {max_y:.1f})")
+            print(f"   📐 Size: {width:.1f}' x {depth:.1f}' = {width * depth:.0f} sqft")
+
+            # Store bounds in variables for template use
+            self.variables["bounds"] = bounds
+            self.variables["bounds.min_x"] = min_x
+            self.variables["bounds.min_y"] = min_y
+            self.variables["bounds.max_x"] = max_x
+            self.variables["bounds.max_y"] = max_y
+            self.variables["bounds.width"] = width
+            self.variables["bounds.depth"] = depth
+
+            return {"status": "success", "bounds": bounds}
+
+        # --- TOOL DISCOVERY: List available tools ---
+        if tool_name == "list_available_tools":
+            print(f"   📋 Listing available tools...")
+            tools_info = {
+                "creation": [
+                    "create_wall", "create_walls_batch", "create_floor", "create_roof_footprint",
+                    "create_level", "create_levels_batch", "create_room", "create_dimension", "create_tag"
+                ],
+                "placement": [
+                    "place_family", "place_door", "place_window", "place_hosted_batch", "load_family"
+                ],
+                "listing": [
+                    "list_levels", "list_walls", "list_wall_types", "list_door_types",
+                    "list_window_types", "list_views", "list_families", "list_elements"
+                ],
+                "discovery": [
+                    "analyze_geometry_bounds", "get_revit_status", "get_revit_model_info"
+                ],
+                "generation": [
+                    "generate_floor_plan_walls", "generate_layout_from_image", "create_family_from_photo"
+                ],
+                "deletion": [
+                    "delete_element", "delete_elements"
+                ],
+                "details": [
+                    "create_assembly_wall", "create_explosion_view", "generate_section_detail",
+                    "list_construction_assemblies", "get_assembly_info"
+                ],
+                "configuration": [
+                    "configure_models", "test_models"
+                ]
+            }
+            return {
+                "status": "success",
+                "categories": tools_info,
+                "total_tools": sum(len(v) for v in tools_info.values())
+            }
+
+        # --- MODEL CONFIGURATION ---
+        if tool_name == "configure_models":
+            print(f"   ⚙️ Model configuration: {args.get('mode', 'show')}")
+            try:
+                from model_config_tool import configure_models_tool
+                return configure_models_tool(**args)
+            except ImportError:
+                return {"status": "error", "message": "Model config tool not available"}
+
+        # --- CONSTRUCTION DETAIL TOOLS ---
+        if tool_name == "list_construction_assemblies":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return get_available_assemblies()
+
+        if tool_name == "get_assembly_info":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            assembly_key = args.get("assembly_key", args.get("assembly", ""))
+            return get_assembly_info(assembly_key)
+
+        if tool_name == "create_assembly_wall":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return create_assembly_wall(
+                assembly_key=args.get("assembly_key", "ext_wall_2x6"),
+                start_point=args.get("start_point", [0, 0, 0]),
+                end_point=args.get("end_point", [20, 0, 0]),
+                height=args.get("height", 10.0),
+                level_name=args.get("level_name", "${base_level_name}"),
+                core_location=args.get("core_location", "center")
+            )
+
+        if tool_name == "create_assembly_wall_batch":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return create_assembly_wall_batch(
+                assembly_key=args.get("assembly_key", "ext_wall_2x6"),
+                wall_segments=args.get("walls", args.get("segments", [])),
+                height=args.get("height", 10.0),
+                level_name=args.get("level_name", "${base_level_name}")
+            )
+
+        if tool_name == "create_explosion_view":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return create_explosion_view(
+                assembly_key=args.get("assembly_key", "ext_wall_2x6"),
+                start_point=args.get("start_point", [0, 0, 0]),
+                end_point=args.get("end_point", [10, 0, 0]),
+                height=args.get("height", 10.0),
+                level_name=args.get("level_name", "${base_level_name}"),
+                separation=args.get("separation", 0.5)
+            )
+
+        if tool_name == "generate_section_detail":
+            if not DETAIL_TOOLS_AVAILABLE:
+                return {"status": "error", "message": "Detail tools not available"}
+            return generate_section_detail(
+                assembly_key=args.get("assembly_key", "ext_wall_2x6"),
+                height=args.get("height", 10.0),
+                detail_width=args.get("detail_width", 2.0),
+                include_dimensions=args.get("include_dimensions", True),
+                include_labels=args.get("include_labels", True)
+            )
+
         # --- SEARCH: Family library search ---
         if tool_name in ["search_family_library", "search_families", "search_library", "find_family"]:
             if not self.kb:
@@ -538,7 +882,8 @@ class PlanExecutor:
         elif tool_name == "create_walls_batch":
             walls = args.get("walls", [])
             payload = []
-            for w in walls:
+            print(f"   🧱 Processing {len(walls)} walls for batch creation")
+            for i, w in enumerate(walls):
                 wall_dict = {
                     "start_point": w.get("start_point") or w.get("start"),
                     "end_point": w.get("end_point") or w.get("end"),
@@ -548,13 +893,20 @@ class PlanExecutor:
                     "wall_type": w.get("wall_type") or w.get("type"),
                     "flipped": w.get("flipped", False)
                 }
-                
+
+                # Log wall coordinates
+                start = wall_dict["start_point"]
+                end = wall_dict["end_point"]
+                if start and end:
+                    length = ((end[0]-start[0])**2 + (end[1]-start[1])**2)**0.5
+                    print(f"   📏 Wall {i+1}: ({start[0]:.1f},{start[1]:.1f}) → ({end[0]:.1f},{end[1]:.1f}) len={length:.1f}ft level={wall_dict['level_name']}")
+
                 # Auto-flip exterior walls for proper orientation (inside face toward building)
                 wall_type = wall_dict.get("wall_type", "")
                 if wall_type.startswith("Wall-Ext") and not w.get("flipped_set_manually", False):
                     wall_dict["flipped"] = True
                     print(f"   🔄 Auto-flipping exterior wall for proper orientation")
-                
+
                 payload.append(wall_dict)
         
         elif tool_name == "place_hosted_batch":
@@ -581,10 +933,40 @@ class PlanExecutor:
             payload = args.get("placements", [])
         
         elif tool_name == "create_tags_batch":
-            payload = args
+            payload = args.copy()
             print(f"   🔍 Tagging payload: {payload}")
             element_ids = payload.get("element_ids", [])
             view_id = payload.get("view_id")
+            skip_existing = payload.pop("skip_existing", False)
+            existing_tags = payload.pop("existing_tags", [])
+
+            # Filter out already-tagged elements if skip_existing is True
+            if skip_existing and existing_tags:
+                # Extract host element IDs from existing tags
+                tagged_element_ids = set()
+                for tag in existing_tags:
+                    if isinstance(tag, dict):
+                        # Tags usually have a host_id or element_id field
+                        host_id = tag.get("host_id") or tag.get("element_id") or tag.get("tagged_element_id")
+                        if host_id:
+                            tagged_element_ids.add(str(host_id))
+
+                # Filter element_ids to exclude already-tagged elements
+                original_count = len(element_ids)
+                element_ids = [eid for eid in element_ids if str(eid) not in tagged_element_ids]
+                filtered_count = original_count - len(element_ids)
+
+                if filtered_count > 0:
+                    print(f"   🔍 Skipped {filtered_count} already-tagged elements")
+
+                # Update payload with filtered element_ids
+                payload["element_ids"] = element_ids
+
+                # If no elements left to tag, return early
+                if not element_ids:
+                    print(f"   ✅ All elements already tagged - skipping")
+                    return {"status": "success", "message": "All elements already tagged", "skipped": original_count}
+
             print(f"   🏷️ Tagging {len(element_ids)} elements in view {view_id}")
         
         
@@ -1135,19 +1517,27 @@ class PlanExecutor:
 # --- LOCAL ORCHESTRATOR ---
 class LocalOrchestrator(BaseOrchestrator):
     """Orchestrator for local LLMs (LM Studio) using planner-executor pattern"""
-    
+
+    # Active QBD session (if any)
+    active_qbd_session: Optional['QBDSession'] = None
+
     PLANNER_SYSTEM_PROMPT = """You are an expert Revit planning agent.
 Create a JSON execution plan. Respond ONLY with valid JSON array.
 
 CRITICAL RULES:
 1. IF the user provides an image or asks to "sketch/draw/layout from image", YOU MUST USE 'generate_layout_from_image'.
    - Pass "${uploaded_image}" as the 'image_base64' argument.
-2. Use ${variable_name} for discovered IDs (e.g., ${level_0_id}, ${default_wall_type}).
-3. FOR WALLS: Include "wall_type": "${default_wall_type}".
-4. Output ONLY the JSON array, no explanation.
+2. IF the user asks to "create family from photo" or "build family from image", USE 'create_family_from_photo'.
+   - Pass "${uploaded_image}" as 'image_base64', provide family_name, category, and optional dimensions.
+3. Use ${variable_name} for discovered IDs (e.g., ${level_0_id}, ${default_wall_type}).
+4. FOR WALLS: Include "wall_type": "${default_wall_type}".
+5. Output ONLY the JSON array, no explanation.
 
-Example for image:
+Example for floor plan from image:
 [{"tool": "generate_layout_from_image", "args": {"image_base64": "${uploaded_image}", "target_area": 500}}]
+
+Example for family from photo:
+[{"tool": "create_family_from_photo", "args": {"image_base64": "${uploaded_image}", "family_name": "MyTable", "category": "Furniture", "object_hint": "table"}}]
 
 Example for walls:
 [{"tool": "create_walls_batch", "args": {"walls": [{"level_name": "Level 0", "start_point": [0,0,0], "end_point": [20,0,0], "height": 10, "wall_type": "${default_wall_type}"}]}}]
@@ -1188,10 +1578,41 @@ Example for walls:
         
         return None
 
+    async def _process_async_results(self, result: Dict) -> Dict:
+        """Process results that need async execution (like family building)"""
+        if not isinstance(result, dict):
+            return result
+
+        # Check if there are any pending async builds in the results
+        results_list = result.get("results", [])
+        for step_result in results_list:
+            if isinstance(step_result, dict):
+                step_data = step_result.get("result", step_result)
+                if isinstance(step_data, dict) and step_data.get("_needs_async_build"):
+                    print("   🏗️ Executing async family build...")
+                    builder = step_data.get("_builder")
+                    geometry = step_data.get("geometry")
+                    family_name = step_data.get("family_name")
+
+                    if builder and geometry and family_name:
+                        try:
+                            build_result = await builder.build_family(geometry, family_name)
+                            # Update the step result with actual build result
+                            step_result["result"] = build_result
+                            print(f"   ✅ Family build complete: {build_result.get('status')}")
+                        except Exception as e:
+                            step_result["result"] = {
+                                "status": "error",
+                                "message": f"Async family build failed: {str(e)}"
+                            }
+                            print(f"   ❌ Family build failed: {e}")
+
+        return result
+
     async def execute(self, user_query: str, image_data: str = None) -> Dict[str, Any]:
         print(f"\n🖥️ Using LOCAL orchestration ({self.provider.upper()})")
         print("=" * 60)
-        
+
         # Reset variables
         self.variables = {}
         self.executor.variables = {}
@@ -1202,11 +1623,18 @@ Example for walls:
             self.executor.variables["uploaded_image"] = image_data
             print("   📸 Image stored in memory for processing")
 
+        # STEP 0: Check for QBD (Question Based Design) interaction
+        if QBD_AVAILABLE:
+            qbd_result = await self._handle_qbd(user_query)
+            if qbd_result:
+                return qbd_result
+
         # STEP 1: Check for direct command
         direct_plan = self._detect_direct_command(user_query)
         if direct_plan:
             print(f"   ⚡ Direct Command Detected")
             result = self.executor.execute_plan(direct_plan)
+            result = await self._process_async_results(result)
             return {"success": True, "strategy": "direct", "execution_results": result}
 
         # STEP 2: Quick discovery
@@ -1215,11 +1643,27 @@ Example for walls:
 
         # STEP 3: Check for template match
         template = self._detect_template(user_query)
-        
+
         if template:
+            # Check if template needs user input first
+            if template.get("needs_input"):
+                print(f"\n❓ Template needs user input: '{template['name']}'")
+                question = template.get("question", "Please specify:")
+                options = template.get("options", [])
+                options_text = "\n".join([f"- {opt}" for opt in options])
+                return {
+                    "success": True,
+                    "strategy": "needs_input",
+                    "template_name": template["name"],
+                    "question": question,
+                    "options": options,
+                    "reply": f"**{template['name']}**\n\n{question}\n\n{options_text}"
+                }
+
             print(f"\n⚡ FAST PATH: Using template '{template['name']}'")
             self.executor._populate_variables_from_discovery(discovery_data)
             result = self.executor.execute_plan(template["plan"], discovery_data)
+            result = await self._process_async_results(result)
             return {
                 "success": True,
                 "strategy": "template",
@@ -1230,10 +1674,11 @@ Example for walls:
         # STEP 4: LLM planning
         print("\n🧠 PHASE 2: LLM Plan Creation")
         plan = await self._try_get_structured_plan(user_query, discovery_data)
-        
+
         if plan:
             print("\n🚀 PHASE 3: Execution")
             result = self.executor.execute_plan(plan, discovery_data)
+            result = await self._process_async_results(result)
             return {
                 "success": True,
                 "strategy": "llm_plan",
@@ -1325,21 +1770,154 @@ Your JSON plan (ONLY the JSON array):
 
     def _detect_template(self, user_query: str) -> Optional[Dict]:
         """Detect template using external templates module"""
-        
-        
-        
+
+        print(f"   🔎 Checking templates for: '{user_query[:50]}...'")
+
         # Try the main detect_template function first
         try:
-            return templates.detect_template(user_query, self.executor.variables)
-        except AttributeError:
-            pass
-        
+            result = templates.detect_template(user_query, self.executor.variables)
+            if result:
+                print(f"   ✅ Template matched: {result.get('name', 'unknown')}")
+            else:
+                print(f"   ❌ No template matched")
+            return result
+        except Exception as e:
+            print(f"   ⚠️ Template detection error: {e}")
+            import traceback
+            traceback.print_exc()
+
         # Fallback to detect_house_template if that's what's available
         try:
             return templates.detect_house_template(user_query.lower(), self.executor.variables)
         except AttributeError:
             pass
-        
+
+        return None
+
+    async def _handle_qbd(self, user_query: str) -> Optional[Dict[str, Any]]:
+        """Handle QBD (Question Based Design) interactions"""
+        query_lower = user_query.lower().strip()
+
+        # Check if this is a QBD trigger
+        if not detect_qbd_trigger(query_lower):
+            # Check if there's an active session and the answer looks like a selection
+            if self.active_qbd_session:
+                # Check if it's a number (option selection) or option value
+                if query_lower.isdigit() or len(query_lower) < 30:
+                    return await self._process_qbd_answer(query_lower)
+            return None
+
+        print(f"\n🎯 QBD Mode Activated")
+
+        # Check if continuing existing session
+        if is_continue_trigger(query_lower):
+            session = QBDSession.get_latest()
+            if session:
+                self.active_qbd_session = session
+                print(f"   📂 Resuming session: {session.session_id}")
+                question = session.get_current_question()
+                return {
+                    "success": True,
+                    "strategy": "qbd",
+                    "qbd_state": "question",
+                    "question": question,
+                    "reply": format_question_for_chat(question),
+                    "session_id": session.session_id
+                }
+            else:
+                # No session to continue, start new
+                print(f"   📝 No existing session, starting new")
+
+        # Start new QBD session
+        self.active_qbd_session = QBDSession()
+        self.active_qbd_session.save()
+        print(f"   🆕 New session: {self.active_qbd_session.session_id}")
+
+        question = self.active_qbd_session.get_current_question()
+        return {
+            "success": True,
+            "strategy": "qbd",
+            "qbd_state": "question",
+            "question": question,
+            "reply": format_question_for_chat(question),
+            "session_id": self.active_qbd_session.session_id
+        }
+
+    async def _process_qbd_answer(self, answer: str) -> Optional[Dict[str, Any]]:
+        """Process an answer to a QBD question"""
+        if not self.active_qbd_session:
+            return None
+
+        # Parse answer - could be a number (1, 2, 3) or the actual value
+        current_q = self.active_qbd_session.get_current_question()
+        options = current_q.get("options", [])
+
+        # If it's a number, map to option value
+        if answer.isdigit():
+            idx = int(answer) - 1
+            if 0 <= idx < len(options):
+                answer = options[idx].get("value", answer)
+
+        # Check if answer matches any option value or label
+        matched_value = None
+        for opt in options:
+            if answer == opt.get("value") or answer.lower() == opt.get("label", "").lower():
+                matched_value = opt.get("value")
+                break
+
+        if matched_value:
+            answer = matched_value
+
+        print(f"   📝 QBD Answer: {answer}")
+
+        # Process the answer
+        result = self.active_qbd_session.process_answer(answer)
+
+        if result.get("complete"):
+            # Design is complete, execute the plan
+            if result.get("action") == "generate":
+                print(f"   🚀 QBD Complete - Executing generated plan")
+                plan = result.get("plan", [])
+                summary = result.get("summary", "")
+
+                # Run discovery first
+                discovery_data = await self._quick_discovery()
+                self.executor._populate_variables_from_discovery(discovery_data)
+
+                # Execute the plan
+                exec_result = self.executor.execute_plan(plan, discovery_data)
+                exec_result = await self._process_async_results(exec_result)
+
+                # Clear active session
+                self.active_qbd_session = None
+
+                return {
+                    "success": True,
+                    "strategy": "qbd_complete",
+                    "summary": summary,
+                    "execution_results": exec_result,
+                    "reply": f"**Design Generated!**\n\n{summary}\n\nCheck Revit for your new floor plan."
+                }
+            elif result.get("action") == "saved":
+                self.active_qbd_session = None
+                return {
+                    "success": True,
+                    "strategy": "qbd",
+                    "qbd_state": "saved",
+                    "reply": result.get("message")
+                }
+        else:
+            # More questions to ask
+            question = result
+            return {
+                "success": True,
+                "strategy": "qbd",
+                "qbd_state": "question",
+                "question": question,
+                "reply": format_question_for_chat(question),
+                "session_id": self.active_qbd_session.session_id
+            }
+
         return None
 
 

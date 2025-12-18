@@ -44,16 +44,26 @@ namespace RevitMCP.UI
                 await Browser.EnsureCoreWebView2Async(env);
 
                 string assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-                string uiPath = Path.Combine(assemblyDir, @"ui\index.html");
 
-                if (File.Exists(uiPath))
+                // Try multiple possible locations for the UI file
+                string[] possiblePaths = new[]
+                {
+                    Path.Combine(assemblyDir, @"ui\index.html"),                           // bin\ui\
+                    Path.Combine(assemblyDir, @"..\RevitMCP_core\UI\index.html"),          // ..\RevitMCP_core\UI\
+                    Path.Combine(assemblyDir, @"..\UI\index.html"),                        // ..\UI\
+                    @"C:\RevitMCP\ui\index.html"                                           // Legacy location
+                };
+
+                string uiPath = possiblePaths.FirstOrDefault(p => File.Exists(p));
+
+                if (uiPath != null)
                 {
                     // Navigate to the local file using a Uri
-                    Browser.Source = new Uri(uiPath);
+                    Browser.Source = new Uri(Path.GetFullPath(uiPath));
                 }
                 else
                 {
-                    Browser.NavigateToString("<h1>UI Not Found</h1><p>Ensure ui/index.html is in C:\\RevitMCP\\</p>");
+                    Browser.NavigateToString($"<h1>UI Not Found</h1><p>Searched: {string.Join(", ", possiblePaths)}</p>");
                 }
             }
             catch (Exception ex)

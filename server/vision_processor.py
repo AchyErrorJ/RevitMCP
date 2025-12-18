@@ -1,9 +1,25 @@
 ﻿import json
 import math
+import os
 import re
 import requests
 import statistics
+from pathlib import Path
 from typing import List, Dict, Any
+
+
+def _get_vision_model_from_config() -> str:
+    """Load vision model name from config file"""
+    config_path = Path(os.getenv('APPDATA', os.path.expanduser('~'))) / 'RevitMCP' / 'models' / 'multi_model_config.json'
+    if config_path.exists():
+        try:
+            with open(config_path) as f:
+                config = json.load(f)
+            return config.get("vision_primary", {}).get("model_id", "qwen/qwen3-vl-4b")
+        except:
+            pass
+    return "qwen/qwen3-vl-4b"
+
 
 class VisionProcessor:
     """
@@ -13,34 +29,95 @@ class VisionProcessor:
     
     def __init__(self, api_url: str = "http://localhost:1234/v1"):
         self.api_url = api_url
-        self.system_prompt = """You are an expert Architectural Surveyor. Your job is to TRACE the exact geometry of the floor plan sketch.
-CRITICAL RULES:
-1. DO NOT SIMPLIFY. Capture the geometry exactly.
-2. If the user draws a rectangle with a notch, output all corners.
-3. Output JSON: {"corners": [[x,y], ...], "corner_count": N}
+        self.system_prompt = """You are an expert at extracting floor plan geometry from sketches.
+
+TASK: Count and locate ONLY the corners where walls meet at angles (typically 90 degrees).
+
+RULES:
+1. A corner is where TWO walls meet and change direction
+2. Count ONLY visible corners in the sketch - do NOT invent or hallucinate extra corners
+3. Trace the OUTER boundary of the shape in clockwise or counter-clockwise order
+4. Use pixel coordinates from the image (top-left is 0,0)
+5. Double-check your count matches what you actually see
+
+EXAMPLES:
+- Simple rectangle = 4 corners
+- L-shape = 6 corners
+- T-shape = 8 corners
+- Rectangle with one notch = 6 corners
+
+OUTPUT FORMAT (JSON only, no explanation):
+{"corners": [[x,y], [x,y], ...], "corner_count": N}
 """
 
-    def process_layout(self, image_data: str, target_area: float, detail_level: str = "high"):
-        print(f"   👁️ VisionProcessor: Analyzing image for {target_area} sq ft layout...")
-        
+    def process_layout(self, image_data: str, target_area: float, detail_level: str = "high", num_passes: int = 3):
+        print(f"   [*] VisionProcessor: Analyzing image for {target_area} sq ft layout...")
+
         # 0. DISCOVER LEVELS - Get the lowest level dynamically
         lowest_level_name = self._get_lowest_level()
-        print(f"   🏗️ Using level: {lowest_level_name}")
-        
-        # 1. SEE
-        data = self._query_vision_model(image_data)
-        raw_corners = data.get("corners", [])
-        raw_windows = data.get("windows", [])  # <-- NEW
-        raw_doors = data.get("doors", [])      # <-- NEW
+        print(f"   [*] Using level: {lowest_level_name}")
 
-        # Use AI guess as a heuristic, but don't blindly trust it
-        ai_guess = data.get("corner_count", len(raw_corners))
-        
+        # 1. MULTI-PASS VISION ANALYSIS
+        raw_corners, raw_windows, raw_doors = self._multi_pass_vision(image_data, num_passes)
+
         if len(raw_corners) < 3:
-            print("   ⚠️ Vision Model failed to detect geometry.")
+            print("   [!] Vision Model failed to detect geometry.")
             return []
 
-        print(f"   🤖 Raw: {len(raw_corners)}. AI Guess: {ai_guess}")
+        print(f"   [OK] Final consensus: {len(raw_corners)} corners")
+
+        # 2. Process corners into walls
+        return self._process_corners(raw_corners, target_area, lowest_level_name)
+
+    def _multi_pass_vision(self, image_data: str, num_passes: int = 3):
+        """
+        Run vision model multiple times and take consensus result.
+        Returns the corners that appear most consistently.
+        """
+        from collections import Counter
+
+        all_results = []
+        print(f"   [*] Running {num_passes} vision passes for consensus...")
+
+        for i in range(num_passes):
+            data = self._query_vision_model(image_data, pass_num=i+1)
+            corners = data.get("corners", [])
+            corner_count = len(corners)
+            windows = data.get("windows", [])
+            doors = data.get("doors", [])
+
+            if corner_count >= 3:
+                all_results.append({
+                    "corners": corners,
+                    "corner_count": corner_count,
+                    "windows": windows,
+                    "doors": doors
+                })
+                print(f"       Pass {i+1}: {corner_count} corners")
+            else:
+                print(f"       Pass {i+1}: Failed (< 3 corners)")
+
+        if not all_results:
+            print("   [X] All passes failed")
+            return [], [], []
+
+        # Count how many times each corner count appears
+        corner_counts = [r["corner_count"] for r in all_results]
+        count_frequency = Counter(corner_counts)
+        most_common_count = count_frequency.most_common(1)[0][0]
+
+        print(f"   [*] Corner counts: {corner_counts} -> Consensus: {most_common_count}")
+
+        # Get the first result that matches the consensus count
+        for result in all_results:
+            if result["corner_count"] == most_common_count:
+                return result["corners"], result["windows"], result["doors"]
+
+        # Fallback to first result
+        return all_results[0]["corners"], all_results[0]["windows"], all_results[0]["doors"]
+
+    def _process_corners(self, raw_corners, target_area: float, lowest_level_name: str):
+        """Process raw corners into walls - extracted for reuse"""
 
         # 2. PRE-PROCESS: NORMALIZE
         # Scale to 1000x1000 so our thresholds work consistently
@@ -49,15 +126,17 @@ CRITICAL RULES:
         # Ensure Counter-Clockwise (Fixes Auto-Flip)
         ordered_corners = self._ensure_ccw(normalized_corners)
         
-        # 3. MANHATTAN REGULARIZATION (The New Fix)
-        # This replaces the old loop. We perform global alignment instead.
-        
+        # 3. MANHATTAN REGULARIZATION
+        # Reduced thresholds to preserve more detail from the sketch
+
         # A. First, merge points that are super close (Double-taps)
-        merged_corners = self._merge_close_points(ordered_corners, threshold=40.0)
-        
+        # Reduced from 40.0 to 10.0 to preserve detail
+        merged_corners = self._merge_close_points(ordered_corners, threshold=10.0)
+
         # B. Align to Major Axes (Fixes rotation/slanted drawings)
-        aligned_corners = self._align_to_grid(merged_corners, snap_threshold=20.0)
-        
+        # Reduced from 20.0 to 5.0 to preserve detail
+        aligned_corners = self._align_to_grid(merged_corners, snap_threshold=5.0)
+
         # C. Remove collinear/useless points created by the snap
         clean_corners = self._prune_collinear(aligned_corners)
         
@@ -230,21 +309,30 @@ CRITICAL RULES:
             area -= corners[j][0] * corners[i][1]
         return abs(area) / 2.0
 
-    def _query_vision_model(self, b64_image: str) -> Dict:
+    def _query_vision_model(self, b64_image: str, pass_num: int = 1) -> Dict:
         if "," in b64_image: b64_image = b64_image.split(",")[1]
+        vision_model = _get_vision_model_from_config()
+
+        # Only print model name on first pass
+        if pass_num == 1:
+            print(f"   [*] Using vision model: {vision_model}")
+
+        # Slightly vary temperature for different results on each pass
+        temperature = 0.1 + (pass_num - 1) * 0.05  # 0.1, 0.15, 0.2
+
         payload = {
-            "model": "qwen-vl-chat", 
+            "model": vision_model,
             "messages": [{"role": "user", "content": [{"type": "text", "text": self.system_prompt}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_image}"}}]}],
-            "temperature": 0.1, "max_tokens": 1000
+            "temperature": temperature,
+            "max_tokens": 1000
         }
         try:
-            response = requests.post(f"{self.api_url}/chat/completions", json=payload, timeout=60)
+            response = requests.post(f"{self.api_url}/chat/completions", json=payload, timeout=120)
             response.raise_for_status()
             content = response.json()['choices'][0]['message']['content']
-            print(f"\n   📦 RAW JSON FROM LLM:\n{content}\n")
             return self._parse_json_from_text(content)
         except Exception as e:
-            print(f"   ❌ Vision API Error: {e}")
+            print(f"   [X] Vision API Error (pass {pass_num}): {e}")
             return {}
 
     def _parse_json_from_text(self, text: str) -> Dict:

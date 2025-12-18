@@ -1,0 +1,110 @@
+# ArchViz Environment LoRA Training Configuration
+# For use with kohya_ss or similar SDXL LoRA trainers
+#
+# Hardware: RTX 3070 8GB (optimized for lower VRAM)
+# Base Model: SDXL 1.0
+
+# =============================================================================
+# MODEL CONFIGURATION
+# =============================================================================
+pretrained_model_name_or_path: "stabilityai/stable-diffusion-xl-base-1.0"
+v2: false  # Not SD2
+v_parameterization: false
+
+# =============================================================================
+# OUTPUT
+# =============================================================================
+output_dir: "../models/loras"
+output_name: "archviz-environment-v1"
+save_model_as: "safetensors"
+save_every_n_epochs: 2
+save_state: false
+
+# =============================================================================
+# DATASET
+# =============================================================================
+train_data_dir: "../training/data/processed"
+resolution: "1024,1024"
+enable_bucket: true
+min_bucket_reso: 512
+max_bucket_reso: 1536
+bucket_reso_steps: 64
+
+# Caption settings
+shuffle_caption: true
+caption_extension: ".txt"
+keep_tokens: 1  # Keep first token (trigger word)
+caption_dropout_rate: 0.05
+
+# =============================================================================
+# TRAINING PARAMETERS
+# =============================================================================
+# LoRA specific
+network_module: "networks.lora"
+network_dim: 32  # LoRA rank (32-128, higher = more capacity)
+network_alpha: 16  # Usually half of dim
+network_train_unet_only: false
+network_train_text_encoder_only: false
+
+# Training
+train_batch_size: 1  # Limited by VRAM
+gradient_accumulation_steps: 4  # Effective batch = 4
+max_train_epochs: 15
+learning_rate: 1e-4
+unet_lr: 1e-4
+text_encoder_lr: 5e-5
+lr_scheduler: "cosine_with_restarts"
+lr_warmup_steps: 100
+lr_scheduler_num_cycles: 3
+
+# Optimizer
+optimizer_type: "AdamW8bit"  # 8-bit for memory savings
+# Alternative: "prodigy" for adaptive LR
+
+# =============================================================================
+# MEMORY OPTIMIZATION (for RTX 3070 8GB)
+# =============================================================================
+mixed_precision: "fp16"
+full_fp16: false
+xformers: true
+gradient_checkpointing: true
+cache_latents: true
+cache_latents_to_disk: true
+cache_text_encoder_outputs: true
+cache_text_encoder_outputs_to_disk: true
+
+# =============================================================================
+# REGULARIZATION
+# =============================================================================
+prior_loss_weight: 1.0
+noise_offset: 0.0357  # Helps with contrast
+adaptive_noise_scale: 0.00357
+
+# =============================================================================
+# SDXL SPECIFIC
+# =============================================================================
+sdxl: true
+no_half_vae: true  # SDXL VAE needs fp32
+
+# =============================================================================
+# LOGGING
+# =============================================================================
+logging_dir: "../training/logs"
+log_with: "tensorboard"
+sample_every_n_epochs: 2
+sample_prompts: |
+  archviz sky, architectural visualization, blue gradient sky, soft clouds, professional archviz --n ugly, photo, camera
+  archviz vegetation, architectural visualization, stylized trees, green lawn, professional archviz --n ugly, photo, realistic
+
+# =============================================================================
+# NOTES
+# =============================================================================
+# Training time estimate (RTX 3070):
+#   - 200 images, 15 epochs: ~4-6 hours
+#   - 500 images, 15 epochs: ~10-15 hours
+#
+# Adjust these based on results:
+#   - Overfitting? Reduce epochs, increase dropout
+#   - Underfitting? Increase dim, epochs, or lr
+#   - Style not strong enough? Increase network_dim to 64-128
+#   - Memory issues? Reduce batch size, enable more caching

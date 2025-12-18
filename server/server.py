@@ -11,6 +11,148 @@ import json
 # Connect to your Orchestrator
 from client_orchestrator import create_orchestrator
 
+
+# =============================================================================
+# CHAT RESPONSE FORMATTING
+# =============================================================================
+
+def format_results_for_chat(execution_results: Dict) -> Dict:
+    """
+    Format execution results for chat display.
+    Returns summary text and structured data for expandable display.
+    """
+    if not execution_results:
+        return {"summary": "No results", "items": [], "has_data": False}
+
+    results = execution_results.get("results", [])
+    variables = execution_results.get("variables", {})
+
+    summary_parts = []
+    all_items = []
+
+    for step_result in results:
+        tool_name = step_result.get("tool", "unknown")
+        result_data = step_result.get("result", {})
+        success = step_result.get("success", False)
+
+        # Handle list operations - these should show data
+        if tool_name.startswith("list_"):
+            items = format_list_result(tool_name, result_data)
+            if items:
+                all_items.extend(items)
+                summary_parts.append(f"Found {len(items)} {tool_name.replace('list_', '').replace('_', ' ')}")
+
+        # Handle creation operations
+        elif "create" in tool_name or "place" in tool_name:
+            if isinstance(result_data, dict):
+                if result_data.get("status") == "batch_complete":
+                    count = len(result_data.get("results", []))
+                    summary_parts.append(f"Created {count} {tool_name.replace('create_', '').replace('_batch', 's')}")
+                elif result_data.get("status") == "success":
+                    element_id = result_data.get("id", "?")
+                    summary_parts.append(f"Created {tool_name.replace('create_', '')} (ID: {element_id})")
+
+        # Handle discovery/analysis
+        elif tool_name == "analyze_geometry_bounds":
+            if isinstance(result_data, dict) and result_data.get("status") == "success":
+                bounds = result_data.get("bounds", {})
+                width = bounds.get("width", 0)
+                depth = bounds.get("depth", 0)
+                area = bounds.get("area", 0)
+                summary_parts.append(f"Bounds: {width:.1f}' x {depth:.1f}' ({area:.0f} sqft)")
+                all_items.append({
+                    "type": "bounds",
+                    "data": bounds
+                })
+
+        # Handle status
+        elif tool_name in ["get_revit_status", "get_status"]:
+            if isinstance(result_data, dict):
+                status = result_data.get("status", "unknown")
+                model = result_data.get("model_name", result_data.get("document", ""))
+                summary_parts.append(f"Revit: {status}" + (f" - {model}" if model else ""))
+                all_items.append({
+                    "type": "status",
+                    "data": result_data
+                })
+
+    # Build final summary
+    if summary_parts:
+        summary = " | ".join(summary_parts)
+    else:
+        success_count = sum(1 for r in results if r.get("success"))
+        summary = f"Executed {len(results)} steps ({success_count} successful)"
+
+    return {
+        "summary": summary,
+        "items": all_items,
+        "has_data": len(all_items) > 0,
+        "variables": {k: v for k, v in variables.items() if not k.startswith("_")}
+    }
+
+
+def format_list_result(tool_name: str, result_data: Any) -> List[Dict]:
+    """Format list operation results into displayable items"""
+    items = []
+
+    if not isinstance(result_data, list):
+        return items
+
+    for item in result_data:
+        if isinstance(item, dict):
+            formatted = {
+                "id": str(item.get("id", "")),
+                "name": item.get("name", item.get("type_name", "")),
+            }
+
+            # Add type-specific fields
+            if tool_name == "list_levels":
+                formatted["elevation"] = item.get("elevation", 0)
+                formatted["type"] = "level"
+            elif tool_name == "list_walls":
+                formatted["start"] = item.get("start", "")
+                formatted["end"] = item.get("end", "")
+                formatted["type"] = "wall"
+            elif tool_name in ["list_wall_types", "list_door_types", "list_window_types"]:
+                formatted["type"] = tool_name.replace("list_", "").replace("_types", "")
+            elif tool_name == "list_views":
+                formatted["view_type"] = item.get("type", "")
+                formatted["type"] = "view"
+            elif tool_name == "list_families":
+                formatted["category"] = item.get("category", "")
+                formatted["type"] = "family"
+
+            items.append(formatted)
+
+    return items
+
+
+def format_items_as_markdown(items: List[Dict], item_type: str = "") -> str:
+    """Format items as markdown for chat display"""
+    if not items:
+        return ""
+
+    lines = []
+
+    # Group by type if mixed
+    for item in items[:20]:  # Limit to 20 items
+        if item.get("type") == "level":
+            lines.append(f"- **{item['name']}** (ID: {item['id']}) - Elevation: {item.get('elevation', 0):.1f}'")
+        elif item.get("type") == "wall":
+            lines.append(f"- Wall {item['id']}: {item.get('start', '')} → {item.get('end', '')}")
+        elif item.get("type") == "view":
+            lines.append(f"- **{item['name']}** ({item.get('view_type', '')}) - ID: {item['id']}")
+        elif item.get("type") == "family":
+            lines.append(f"- **{item['name']}** [{item.get('category', '')}]")
+        else:
+            name = item.get("name", item.get("id", "?"))
+            lines.append(f"- {name} (ID: {item['id']})")
+
+    if len(items) > 20:
+        lines.append(f"... and {len(items) - 20} more")
+
+    return "\n".join(lines)
+
 app = FastAPI()
 
 # --- 1. NEW: Global Log Queue ---
@@ -52,22 +194,136 @@ async def chat_endpoint(request: ChatRequest):
     try:
         # Pass the image data to execute
         result = await orchestrator.execute(request.message, image_data=request.image)
-        
-        # Format response
+
+        # Format response with summary + data
         if result.get("success"):
+            execution_results = result.get("execution_results", {})
+            display_data = format_results_for_chat(execution_results)
+
+            # Build reply with summary and optional detailed data
+            reply_parts = []
+
             if result.get("strategy") == "template":
-                return {"reply": f" **Template Executed:** {result.get('template_name')}\n\nCheck Revit for the results."}
+                reply_parts.append(f"**{result.get('template_name', 'Template')}**")
             elif result.get("strategy") == "llm_plan":
-                steps = len(result.get("execution_results", {}).get("results", []))
-                return {"reply": f" **Plan Complete:** Executed {steps} steps."}
-            else:
-                return {"reply": result.get("final_response", "Command executed.")}
+                reply_parts.append("**Plan Executed**")
+            elif result.get("strategy") == "direct":
+                reply_parts.append("**Direct Command**")
+
+            # Add summary
+            if display_data.get("summary"):
+                reply_parts.append(display_data["summary"])
+
+            # Add formatted data if available
+            if display_data.get("has_data") and display_data.get("items"):
+                markdown_data = format_items_as_markdown(display_data["items"])
+                if markdown_data:
+                    reply_parts.append("\n" + markdown_data)
+
+            reply = "\n\n".join(reply_parts) if reply_parts else "Command executed."
+
+            return {
+                "reply": reply,
+                "data": display_data.get("items", []),
+                "strategy": result.get("strategy"),
+                "success": True
+            }
         else:
-            return {"reply": f" **Error:** {result.get('error', 'Unknown failure')}"}
-            
+            return {
+                "reply": f"**Error:** {result.get('error', 'Unknown failure')}",
+                "success": False
+            }
+
     except Exception as e:
         print(f" Server Error: {e}")
-        return {"reply": f"Critical Server Error: {str(e)}"}
+        import traceback
+        traceback.print_exc()
+        return {"reply": f"Critical Server Error: {str(e)}", "success": False}
+
+# =============================================================================
+# TOOL DISCOVERY ENDPOINT
+# =============================================================================
+
+TOOL_REGISTRY = {
+    "categories": {
+        "creation": {
+            "description": "Create geometry and elements",
+            "tools": [
+                {"name": "create_wall", "description": "Create a single wall"},
+                {"name": "create_walls_batch", "description": "Create multiple walls at once"},
+                {"name": "create_floor", "description": "Create a floor from boundary points"},
+                {"name": "create_roof_footprint", "description": "Create a roof from boundary"},
+                {"name": "create_level", "description": "Create a new level"},
+                {"name": "create_levels_batch", "description": "Create multiple levels"},
+                {"name": "create_room", "description": "Create a room"},
+                {"name": "create_dimension", "description": "Create a dimension"},
+                {"name": "create_tag", "description": "Create element tags"},
+            ]
+        },
+        "placement": {
+            "description": "Place families and hosted elements",
+            "tools": [
+                {"name": "place_family", "description": "Place a family instance"},
+                {"name": "place_door", "description": "Place a door in a wall"},
+                {"name": "place_window", "description": "Place a window in a wall"},
+                {"name": "place_hosted_batch", "description": "Place multiple hosted elements"},
+                {"name": "load_family", "description": "Load a family into the project"},
+            ]
+        },
+        "listing": {
+            "description": "Query model information",
+            "tools": [
+                {"name": "list_levels", "description": "List all levels"},
+                {"name": "list_walls", "description": "List all walls with geometry"},
+                {"name": "list_wall_types", "description": "List available wall types"},
+                {"name": "list_door_types", "description": "List available door types"},
+                {"name": "list_window_types", "description": "List available window types"},
+                {"name": "list_views", "description": "List all views"},
+                {"name": "list_families", "description": "List loaded families"},
+                {"name": "list_elements", "description": "List elements by category"},
+            ]
+        },
+        "discovery": {
+            "description": "Analyze and discover geometry",
+            "tools": [
+                {"name": "analyze_geometry_bounds", "description": "Calculate bounding box from walls"},
+                {"name": "get_revit_status", "description": "Check Revit connection status"},
+                {"name": "get_revit_model_info", "description": "Get current model information"},
+            ]
+        },
+        "generation": {
+            "description": "Generate complex layouts",
+            "tools": [
+                {"name": "generate_floor_plan_walls", "description": "Generate room layout with walls"},
+                {"name": "generate_layout_from_image", "description": "Create layout from sketch image"},
+                {"name": "create_family_from_photo", "description": "Create family from photo"},
+            ]
+        },
+        "deletion": {
+            "description": "Remove elements",
+            "tools": [
+                {"name": "delete_element", "description": "Delete a single element"},
+                {"name": "delete_elements", "description": "Delete multiple elements"},
+            ]
+        }
+    }
+}
+
+
+@app.get("/list-tools")
+async def list_tools():
+    """Return all available tools organized by category"""
+    return TOOL_REGISTRY
+
+
+@app.get("/tools/{category}")
+async def list_tools_by_category(category: str):
+    """Return tools for a specific category"""
+    cat_data = TOOL_REGISTRY["categories"].get(category)
+    if not cat_data:
+        return {"error": f"Unknown category: {category}", "available": list(TOOL_REGISTRY["categories"].keys())}
+    return cat_data
+
 
 # --- 3. UPDATED: Real Log Stream ---
 @app.get("/log-stream")

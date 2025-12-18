@@ -66,6 +66,22 @@ namespace RevitMCP
                         break;
 
                     // =========================================================
+                    // ELEMENT ID EXPORT (for per-element masking)
+                    // =========================================================
+                    case "/revit_mcp/export_element_ids":
+                        LogStreamer.Log("Exporting element ID pass...", "info");
+                        responseJson = Routes.ElementIdExportRoute.ExportElementIds(doc);
+                        break;
+
+                    // =========================================================
+                    // VIEW EXPORT (render current view as image)
+                    // =========================================================
+                    case "/revit_mcp/export_view":
+                        LogStreamer.Log("Exporting view as image...", "info");
+                        responseJson = Routes.ViewExportRoute.ExportView(doc, CurrentRequest.JsonPayload);
+                        break;
+
+                    // =========================================================
                     // SECTION BOX & SUN SETTINGS (for Renderer Sync)
                     // =========================================================
                     case "/revit_mcp/export_section_box":
@@ -348,11 +364,18 @@ namespace RevitMCP
                         responseJson = JsonConvert.SerializeObject(templateResult);
                         break;
 
-                    // Family Editor: Create New .rfa
+                    // Family Editor: Create New .rfa (uses UIApplication for proper activation)
                     case "/revit_mcp/family/create_new":
                         var setupData = Newtonsoft.Json.Linq.JObject.Parse(CurrentRequest.JsonPayload);
-                        var createResult = Routes.FamilySetupRoutes.CreateNewFamily(doc, setupData);
+                        var createResult = Routes.FamilySetupRoutes.CreateNewFamily(app, setupData);
                         responseJson = JsonConvert.SerializeObject(createResult);
+                        break;
+
+                    // Family Editor: Open Family File
+                    case "/revit_mcp/family/open":
+                        var openData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var openResult = Routes.FamilySetupRoutes.OpenFamilyFile(app, openData);
+                        responseJson = JsonConvert.SerializeObject(openResult);
                         break;
 
                     // Family Editor: Create Extrusion (Native)
@@ -361,7 +384,152 @@ namespace RevitMCP
                         responseJson = Routes.ModelingRoutes.CreateFamilyExtrusion(doc, CurrentRequest.JsonPayload);
                         break;
 
-                    
+                    // =========================================================
+                    // FAMILY PARAMETERS
+                    // =========================================================
+                    case "/revit_mcp/family/create_parameter":
+                        LogStreamer.Log("Creating family parameter...", "info");
+                        var paramData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var paramResult = Routes.FamilyParameterRoute.CreateParameter(doc, paramData);
+                        responseJson = JsonConvert.SerializeObject(paramResult);
+                        break;
+
+                    case "/revit_mcp/family/set_parameter_value":
+                        LogStreamer.Log("Setting family parameter value...", "info");
+                        var setParamData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var setParamResult = Routes.FamilyParameterRoute.SetParameterValue(doc, setParamData);
+                        responseJson = JsonConvert.SerializeObject(setParamResult);
+                        break;
+
+                    case "/revit_mcp/family/list_parameters":
+                        LogStreamer.Log("Listing family parameters...", "info");
+                        var listParamResult = Routes.FamilyParameterRoute.ListParameters(doc);
+                        responseJson = JsonConvert.SerializeObject(listParamResult);
+                        break;
+
+                    case "/revit_mcp/family/create_type":
+                        LogStreamer.Log("Creating family type...", "info");
+                        var typeData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var typeResult = Routes.FamilyParameterRoute.CreateType(doc, typeData);
+                        responseJson = JsonConvert.SerializeObject(typeResult);
+                        break;
+
+                    case "/revit_mcp/family/list_types":
+                        LogStreamer.Log("Listing family types...", "info");
+                        var listTypesResult = Routes.FamilyParameterRoute.ListTypes(doc);
+                        responseJson = JsonConvert.SerializeObject(listTypesResult);
+                        break;
+
+                    case "/revit_mcp/family/set_current_type":
+                        LogStreamer.Log("Setting current family type...", "info");
+                        var setTypeData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var setTypeResult = Routes.FamilyParameterRoute.SetCurrentType(doc, setTypeData);
+                        responseJson = JsonConvert.SerializeObject(setTypeResult);
+                        break;
+
+                    // =========================================================
+                    // FAMILY VOIDS & ADVANCED GEOMETRY
+                    // =========================================================
+                    case "/revit_mcp/family/create_void":
+                        LogStreamer.Log("Creating void extrusion...", "info");
+                        var voidData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var voidResult = Routes.FamilyVoidRoute.CreateVoidExtrusion(doc, voidData);
+                        responseJson = JsonConvert.SerializeObject(voidResult);
+                        break;
+
+                    case "/revit_mcp/family/cut_solid":
+                        LogStreamer.Log("Cutting solid with void...", "info");
+                        var cutData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var cutResult = Routes.FamilyVoidRoute.CutSolidWithVoid(doc, cutData);
+                        responseJson = JsonConvert.SerializeObject(cutResult);
+                        break;
+
+                    case "/revit_mcp/family/create_blend":
+                        LogStreamer.Log("Creating blend...", "info");
+                        var blendData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var blendResult = Routes.FamilyVoidRoute.CreateBlend(doc, blendData);
+                        responseJson = JsonConvert.SerializeObject(blendResult);
+                        break;
+
+                    case "/revit_mcp/family/create_sweep":
+                        LogStreamer.Log("Creating sweep...", "info");
+                        var sweepData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var sweepResult = Routes.FamilyVoidRoute.CreateSweep(doc, sweepData);
+                        responseJson = JsonConvert.SerializeObject(sweepResult);
+                        break;
+
+                    // =========================================================
+                    // FAMILY CONSTRAINTS & DIMENSIONS
+                    // =========================================================
+                    case "/revit_mcp/family/create_dimension":
+                        LogStreamer.Log("Creating family dimension...", "info");
+                        var dimData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var dimResult = Routes.FamilyConstraintRoute.CreateDimension(doc, dimData);
+                        responseJson = JsonConvert.SerializeObject(dimResult);
+                        break;
+
+                    case "/revit_mcp/family/create_aligned_dimension":
+                        LogStreamer.Log("Creating aligned dimension...", "info");
+                        var alignDimData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var alignDimResult = Routes.FamilyConstraintRoute.CreateAlignedDimension(doc, alignDimData);
+                        responseJson = JsonConvert.SerializeObject(alignDimResult);
+                        break;
+
+                    case "/revit_mcp/family/align_elements":
+                        LogStreamer.Log("Aligning elements...", "info");
+                        var alignData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var alignResult = Routes.FamilyConstraintRoute.AlignElements(doc, alignData);
+                        responseJson = JsonConvert.SerializeObject(alignResult);
+                        break;
+
+                    case "/revit_mcp/family/lock_extrusion_end":
+                        LogStreamer.Log("Locking extrusion end...", "info");
+                        var lockData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var lockResult = Routes.FamilyConstraintRoute.LockExtrusionEnd(doc, lockData);
+                        responseJson = JsonConvert.SerializeObject(lockResult);
+                        break;
+
+                    case "/revit_mcp/family/list_ref_planes":
+                        LogStreamer.Log("Listing reference planes...", "info");
+                        var refPlanesResult = Routes.FamilyConstraintRoute.ListReferencePlanes(doc);
+                        responseJson = JsonConvert.SerializeObject(refPlanesResult);
+                        break;
+
+                    case "/revit_mcp/family/bind_dimension":
+                        LogStreamer.Log("Binding dimension to parameter...", "info");
+                        var bindData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var bindResult = Routes.FamilyConstraintRoute.BindDimensionToParameter(doc, bindData);
+                        responseJson = JsonConvert.SerializeObject(bindResult);
+                        break;
+
+                    // =========================================================
+                    // FAMILY DOCUMENT MANAGEMENT
+                    // =========================================================
+                    case "/revit_mcp/family/document_status":
+                        LogStreamer.Log("Getting document status...", "info");
+                        var docStatusResult = Routes.FamilyDocumentRoute.GetDocumentStatus(doc);
+                        responseJson = JsonConvert.SerializeObject(docStatusResult);
+                        break;
+
+                    case "/revit_mcp/family/verify":
+                        LogStreamer.Log("Verifying family document...", "info");
+                        var verifyResult = Routes.FamilyDocumentRoute.VerifyFamilyDocument(doc);
+                        responseJson = JsonConvert.SerializeObject(verifyResult);
+                        break;
+
+                    case "/revit_mcp/family/save":
+                        LogStreamer.Log("Saving family...", "info");
+                        var saveData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var saveResult = Routes.FamilyDocumentRoute.SaveFamily(doc, saveData);
+                        responseJson = JsonConvert.SerializeObject(saveResult);
+                        break;
+
+                    case "/revit_mcp/family/load_into_project":
+                        LogStreamer.Log("Loading family into project...", "info");
+                        var loadData = JObject.Parse(CurrentRequest.JsonPayload);
+                        var loadResult = Routes.FamilyDocumentRoute.LoadFamilyIntoProject(app, loadData);
+                        responseJson = JsonConvert.SerializeObject(loadResult);
+                        break;
 
                     // =========================================================
                     // DEFAULT CASE
