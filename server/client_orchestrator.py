@@ -70,6 +70,16 @@ try:
 except ImportError:
     ParametricFamilyBuilder = None
 
+# Tool Mode Management
+try:
+    from tool_modes import get_mode_manager, COMPLETE_ENDPOINT_MAP, TOOL_MODES
+    TOOL_MODES_AVAILABLE = True
+except ImportError:
+    TOOL_MODES_AVAILABLE = False
+    COMPLETE_ENDPOINT_MAP = {}
+    TOOL_MODES = {}
+    print("Warning: tool_modes not available")
+
 # --- CONFIGURATION ---
 REVIT_MCP_API_URL = "http://localhost:8001"  # Python server (for /chat endpoint)
 REVIT_DIRECT_API_URL = "http://localhost:48884"  # C# Revit API directly (for discovery & commands)
@@ -277,71 +287,28 @@ class PlanExecutor:
             "variables": self.variables
         }
 
-    def _get_endpoint_map(self) -> Dict[str, str]:
-        """Returns the mapping of tool names to API endpoints"""
+    def _get_endpoint_map(self, filter_by_mode: bool = False) -> Dict[str, str]:
+        """Returns the mapping of tool names to API endpoints
+
+        Args:
+            filter_by_mode: If True, only return tools active in current mode
+        """
+        if TOOL_MODES_AVAILABLE and COMPLETE_ENDPOINT_MAP:
+            if filter_by_mode:
+                mode_manager = get_mode_manager()
+                active_tools = mode_manager.get_active_tools()
+                return {k: v for k, v in COMPLETE_ENDPOINT_MAP.items() if k in active_tools}
+            return COMPLETE_ENDPOINT_MAP.copy()
+
+        # Fallback to basic endpoint map if tool_modes not available
         return {
             "create_wall": "/revit_mcp/create_wall",
             "create_walls_batch": "/revit_mcp/create_walls_batch",
             "create_floor": "/revit_mcp/create_floor",
             "create_roof_footprint": "/revit_mcp/create_roof",
-            "create_room": "/revit_mcp/create_room",
-            "create_rooms_batch": "/revit_mcp/create_rooms_batch",
-            "create_level": "/revit_mcp/create_level",
-            "create_levels_batch": "/revit_mcp/create_levels_batch",
-            "place_family": "/revit_mcp/place_family",
-            "place_door": "/revit_mcp/place_door",
-            "place_window": "/revit_mcp/place_window",
-            "place_hosted_batch": "/revit_mcp/place_hosted_batch",
-            "load_family": "/revit_mcp/load_family",
-            "create_tag": "/revit_mcp/create_tags_batch",
-            "create_tags_batch": "/revit_mcp/create_tags_batch",
-            "tag_elements": "/revit_mcp/create_tags_batch",
-            "create_text_note": "/revit_mcp/create_text_notes_batch",
-            "create_dimension": "/revit_mcp/create_dimension",
-            "create_dimensions_batch": "/revit_mcp/create_dimensions_batch",
             "list_levels": "/revit_mcp/list_levels",
             "list_walls": "/revit_mcp/list_walls",
-            "list_wall_types": "/revit_mcp/list_wall_types",
-            "list_door_types": "/revit_mcp/list_door_types",
-            "list_window_types": "/revit_mcp/list_window_types",
-            "list_floor_types": "/revit_mcp/list_floor_types",
-            "list_roof_types": "/revit_mcp/list_roof_types",
-            "list_families": "/revit_mcp/list_families",
-            "list_views": "/revit_mcp/list_views",
-            "list_sheets": "/revit_mcp/list_sheets",
-            "list_elements": "/revit_mcp/list_elements",
-            "list_wall_ids": "/revit_mcp/list_elements",
-            "list_door_ids": "/revit_mcp/list_elements",
-            "list_window_ids": "/revit_mcp/list_elements",
-            "list_dimensions": "/revit_mcp/list_elements",
-            "get_status": "/revit_mcp/status",
             "get_revit_status": "/revit_mcp/status",
-            "get_revit_model_info": "/revit_mcp/model_info",
-            "get_server_manifest": "/revit_mcp/manifest",
-            "delete_element": "/revit_mcp/delete_elements",
-            "delete_elements": "/revit_mcp/delete_elements",
-            "delete_dimensions": "/revit_mcp/delete_elements",
-            "create_sheets_batch": "/revit_mcp/create_sheets_batch",
-            "create_grids_batch": "/revit_mcp/create_grids_batch",
-            "place_views_batch": "/revit_mcp/place_views_batch",
-            "generate_floor_plan_walls": "/revit_mcp/generate_floor_plan_walls",
-            # Schedule tools
-            "create_schedule": "/revit_mcp/create_schedule",
-            "get_schedulable_fields": "/revit_mcp/get_schedulable_fields",
-            "add_schedule_fields": "/revit_mcp/add_schedule_field",
-            "set_schedule_filter": "/revit_mcp/set_schedule_filter",
-            "set_schedule_grouping": "/revit_mcp/set_schedule_grouping",
-            "set_schedule_sorting": "/revit_mcp/set_schedule_sorting",
-            "get_schedule_data": "/revit_mcp/get_schedule_data",
-            "delete_schedule": "/revit_mcp/delete_schedule",
-            "remove_schedule_field": "/revit_mcp/remove_schedule_field",
-            "list_schedules": "/revit_mcp/list_schedules",
-            # Wall type / Assembly tools
-            "create_wall_type": "/revit_mcp/create_wall_type",
-            "get_wall_type_layers": "/revit_mcp/get_wall_type_layers",
-            "list_wall_type_layers": "/revit_mcp/get_wall_type_layers",
-            "duplicate_wall_type": "/revit_mcp/duplicate_wall_type",
-            "create_assembly_view": "/revit_mcp/create_assembly_view",
         }
 
     def _resolve_variables(self, args: Dict) -> Dict:
@@ -765,6 +732,41 @@ class PlanExecutor:
                 "categories": categories,
                 "total_tools": len(all_tools)
             }
+
+        # --- TOOL MODE MANAGEMENT ---
+        if tool_name == "set_mode":
+            if not TOOL_MODES_AVAILABLE:
+                return {"status": "error", "message": "Tool modes not available"}
+            mode_name = args.get("mode", "all")
+            mode_manager = get_mode_manager()
+            result = mode_manager.set_mode(mode_name)
+            if result.get("status") == "success":
+                print(f"   🔧 Switched to {result.get('name', mode_name)} mode ({result.get('tool_count', 0)} tools)")
+            return result
+
+        if tool_name == "list_modes":
+            if not TOOL_MODES_AVAILABLE:
+                return {"status": "error", "message": "Tool modes not available"}
+            mode_manager = get_mode_manager()
+            return mode_manager.get_modes()
+
+        if tool_name == "get_current_mode":
+            if not TOOL_MODES_AVAILABLE:
+                return {"status": "error", "message": "Tool modes not available"}
+            mode_manager = get_mode_manager()
+            modes_info = mode_manager.get_modes()
+            return {
+                "status": "success",
+                "current_mode": modes_info["current_mode"],
+                "active_tool_count": modes_info["active_tool_count"]
+            }
+
+        if tool_name == "auto_detect_mode":
+            if not TOOL_MODES_AVAILABLE:
+                return {"status": "error", "message": "Tool modes not available"}
+            mode_manager = get_mode_manager()
+            user_message = args.get("message", "")
+            return mode_manager.auto_set_mode(user_message)
 
         # --- MODEL CONFIGURATION ---
         if tool_name == "configure_models":
@@ -1653,12 +1655,33 @@ Example for walls:
             "available tools": {"tool": "list_available_tools", "args": {}},
             "what tools": {"tool": "list_available_tools", "args": {}},
             "show tools": {"tool": "list_available_tools", "args": {}},
+            # Mode commands
+            "list modes": {"tool": "list_modes", "args": {}},
+            "show modes": {"tool": "list_modes", "args": {}},
+            "what modes": {"tool": "list_modes", "args": {}},
+            "current mode": {"tool": "get_current_mode", "args": {}},
         }
-        
+
+        # Check for mode switching commands
+        mode_patterns = [
+            (r"(?:switch|set|change|use)\s+(?:to\s+)?(\w+)\s+mode", "set_mode"),
+            (r"(\w+)\s+mode\s+(?:please|now)?", "set_mode"),
+            (r"enable\s+all\s+tools", "set_mode_all"),
+        ]
+
+        for pattern, action in mode_patterns:
+            match = re.search(pattern, query_lower)
+            if match:
+                if action == "set_mode_all":
+                    return [{"tool": "set_mode", "args": {"mode": "all"}}]
+                elif action == "set_mode":
+                    mode_name = match.group(1)
+                    return [{"tool": "set_mode", "args": {"mode": mode_name}}]
+
         for trigger, tool_call in direct_commands.items():
             if trigger in query_lower:
                 return [tool_call]
-        
+
         return None
 
     async def _process_async_results(self, result: Dict) -> Dict:

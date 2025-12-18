@@ -49,6 +49,35 @@ def format_results_for_chat(execution_results: Dict) -> Dict:
                         "count": len(tools)
                     })
 
+        # Handle mode commands
+        elif tool_name == "list_modes":
+            if isinstance(result_data, dict):
+                current = result_data.get("current_mode", "all")
+                modes = result_data.get("modes", {})
+                active_count = result_data.get("active_tool_count", 0)
+                summary_parts.append(f"Tool Modes (current: {current}, {active_count} tools active)")
+                for mode_name, mode_info in modes.items():
+                    all_items.append({
+                        "type": "mode",
+                        "name": mode_name,
+                        "display_name": mode_info.get("name", mode_name),
+                        "description": mode_info.get("description", ""),
+                        "tool_count": mode_info.get("tool_count", 0),
+                        "is_active": mode_info.get("is_active", False)
+                    })
+
+        elif tool_name == "set_mode":
+            if isinstance(result_data, dict) and result_data.get("status") == "success":
+                mode_name = result_data.get("name", result_data.get("mode", "unknown"))
+                tool_count = result_data.get("tool_count", 0)
+                summary_parts.append(f"Switched to {mode_name} ({tool_count} tools)")
+                if result_data.get("tools"):
+                    all_items.append({
+                        "type": "mode_tools",
+                        "mode": mode_name,
+                        "tools": result_data.get("tools", [])[:20]  # Limit display
+                    })
+
         # Handle list operations - these should show data
         elif tool_name.startswith("list_"):
             items = format_list_result(tool_name, result_data)
@@ -164,6 +193,21 @@ def format_items_as_markdown(items: List[Dict], item_type: str = "") -> str:
             lines.append(f"\n**{cat_name}** ({len(tools)})")
             for tool in tools:
                 lines.append(f"  - {tool}")
+        elif item.get("type") == "mode":
+            mode_name = item.get("display_name", item.get("name", "unknown"))
+            desc = item.get("description", "")
+            count = item.get("tool_count", 0)
+            active = " [ACTIVE]" if item.get("is_active") else ""
+            lines.append(f"- **{mode_name}**{active} ({count} tools)")
+            if desc:
+                lines.append(f"  {desc}")
+        elif item.get("type") == "mode_tools":
+            tools = item.get("tools", [])
+            lines.append(f"\nActive tools ({len(tools)} shown):")
+            for tool in tools[:15]:
+                lines.append(f"  - {tool}")
+            if len(tools) > 15:
+                lines.append(f"  ... and {len(tools) - 15} more")
         else:
             name = item.get("name", item.get("id", "?"))
             if "id" in item:
@@ -371,6 +415,55 @@ async def list_tools_by_category(category: str):
     if not cat_data:
         return {"error": f"Unknown category: {category}", "available": list(TOOL_REGISTRY["categories"].keys())}
     return cat_data
+
+
+# =============================================================================
+# TOOL MODE ENDPOINTS
+# =============================================================================
+
+try:
+    from tool_modes import get_mode_manager, TOOL_MODES
+    MODES_AVAILABLE = True
+except ImportError:
+    MODES_AVAILABLE = False
+
+@app.get("/modes")
+async def get_modes():
+    """Get all available tool modes"""
+    if not MODES_AVAILABLE:
+        return {"error": "Tool modes not available"}
+    return get_mode_manager().get_modes()
+
+@app.post("/modes/{mode_name}")
+async def set_mode(mode_name: str):
+    """Set the active tool mode"""
+    if not MODES_AVAILABLE:
+        return {"error": "Tool modes not available"}
+    return get_mode_manager().set_mode(mode_name)
+
+@app.get("/modes/current")
+async def get_current_mode():
+    """Get the current active mode"""
+    if not MODES_AVAILABLE:
+        return {"error": "Tool modes not available"}
+    modes = get_mode_manager().get_modes()
+    return {
+        "current_mode": modes["current_mode"],
+        "active_tool_count": modes["active_tool_count"]
+    }
+
+@app.get("/modes/{mode_name}/tools")
+async def get_mode_tools(mode_name: str):
+    """Get tools for a specific mode"""
+    if not MODES_AVAILABLE:
+        return {"error": "Tool modes not available"}
+    if mode_name not in TOOL_MODES:
+        return {"error": f"Unknown mode: {mode_name}", "available": list(TOOL_MODES.keys())}
+    return {
+        "mode": mode_name,
+        "tools": TOOL_MODES[mode_name]["tools"],
+        "count": len(TOOL_MODES[mode_name]["tools"])
+    }
 
 
 # --- 3. UPDATED: Real Log Stream ---
