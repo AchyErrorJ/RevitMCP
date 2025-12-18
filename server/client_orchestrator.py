@@ -276,7 +276,74 @@ class PlanExecutor:
             "results": results,
             "variables": self.variables
         }
-    
+
+    def _get_endpoint_map(self) -> Dict[str, str]:
+        """Returns the mapping of tool names to API endpoints"""
+        return {
+            "create_wall": "/revit_mcp/create_wall",
+            "create_walls_batch": "/revit_mcp/create_walls_batch",
+            "create_floor": "/revit_mcp/create_floor",
+            "create_roof_footprint": "/revit_mcp/create_roof",
+            "create_room": "/revit_mcp/create_room",
+            "create_rooms_batch": "/revit_mcp/create_rooms_batch",
+            "create_level": "/revit_mcp/create_level",
+            "create_levels_batch": "/revit_mcp/create_levels_batch",
+            "place_family": "/revit_mcp/place_family",
+            "place_door": "/revit_mcp/place_door",
+            "place_window": "/revit_mcp/place_window",
+            "place_hosted_batch": "/revit_mcp/place_hosted_batch",
+            "load_family": "/revit_mcp/load_family",
+            "create_tag": "/revit_mcp/create_tags_batch",
+            "create_tags_batch": "/revit_mcp/create_tags_batch",
+            "tag_elements": "/revit_mcp/create_tags_batch",
+            "create_text_note": "/revit_mcp/create_text_notes_batch",
+            "create_dimension": "/revit_mcp/create_dimension",
+            "create_dimensions_batch": "/revit_mcp/create_dimensions_batch",
+            "list_levels": "/revit_mcp/list_levels",
+            "list_walls": "/revit_mcp/list_walls",
+            "list_wall_types": "/revit_mcp/list_wall_types",
+            "list_door_types": "/revit_mcp/list_door_types",
+            "list_window_types": "/revit_mcp/list_window_types",
+            "list_floor_types": "/revit_mcp/list_floor_types",
+            "list_roof_types": "/revit_mcp/list_roof_types",
+            "list_families": "/revit_mcp/list_families",
+            "list_views": "/revit_mcp/list_views",
+            "list_sheets": "/revit_mcp/list_sheets",
+            "list_elements": "/revit_mcp/list_elements",
+            "list_wall_ids": "/revit_mcp/list_elements",
+            "list_door_ids": "/revit_mcp/list_elements",
+            "list_window_ids": "/revit_mcp/list_elements",
+            "list_dimensions": "/revit_mcp/list_elements",
+            "get_status": "/revit_mcp/status",
+            "get_revit_status": "/revit_mcp/status",
+            "get_revit_model_info": "/revit_mcp/model_info",
+            "get_server_manifest": "/revit_mcp/manifest",
+            "delete_element": "/revit_mcp/delete_elements",
+            "delete_elements": "/revit_mcp/delete_elements",
+            "delete_dimensions": "/revit_mcp/delete_elements",
+            "create_sheets_batch": "/revit_mcp/create_sheets_batch",
+            "create_grids_batch": "/revit_mcp/create_grids_batch",
+            "place_views_batch": "/revit_mcp/place_views_batch",
+            "generate_floor_plan_walls": "/revit_mcp/generate_floor_plan_walls",
+            # Schedule tools
+            "create_schedule": "/revit_mcp/create_schedule",
+            "get_schedulable_fields": "/revit_mcp/get_schedulable_fields",
+            "add_schedule_fields": "/revit_mcp/add_schedule_field",
+            "set_schedule_filter": "/revit_mcp/set_schedule_filter",
+            "set_schedule_grouping": "/revit_mcp/set_schedule_grouping",
+            "set_schedule_sorting": "/revit_mcp/set_schedule_sorting",
+            "get_schedule_data": "/revit_mcp/get_schedule_data",
+            "delete_schedule": "/revit_mcp/delete_schedule",
+            "remove_schedule_field": "/revit_mcp/remove_schedule_field",
+            "list_schedules": "/revit_mcp/list_schedules",
+            # Wall type / Assembly tools
+            "create_wall_type": "/revit_mcp/create_wall_type",
+            "get_wall_type_layers": "/revit_mcp/get_wall_type_layers",
+            "list_wall_type_layers": "/revit_mcp/get_wall_type_layers",
+            "duplicate_wall_type": "/revit_mcp/duplicate_wall_type",
+            "create_assembly_view": "/revit_mcp/create_assembly_view",
+        }
+
     def _resolve_variables(self, args: Dict) -> Dict:
         """Resolve ${variable} placeholders in arguments"""
         def resolve(value):
@@ -631,47 +698,72 @@ class PlanExecutor:
         # --- TOOL DISCOVERY: List available tools ---
         if tool_name == "list_available_tools":
             print(f"   📋 Listing available tools...")
-            tools_info = {
-                "creation": [
-                    "create_wall", "create_walls_batch", "create_floor", "create_roof_footprint",
-                    "create_level", "create_levels_batch", "create_room", "create_dimension", "create_tag"
-                ],
-                "placement": [
-                    "place_family", "place_door", "place_window", "place_hosted_batch", "load_family"
-                ],
-                "listing": [
-                    "list_levels", "list_walls", "list_wall_types", "list_door_types",
-                    "list_window_types", "list_views", "list_families", "list_elements", "list_schedules"
-                ],
-                "discovery": [
-                    "analyze_geometry_bounds", "get_revit_status", "get_revit_model_info"
-                ],
-                "generation": [
-                    "generate_floor_plan_walls", "generate_layout_from_image", "create_family_from_photo"
-                ],
-                "deletion": [
-                    "delete_element", "delete_elements"
-                ],
-                "details": [
-                    "create_assembly_wall", "create_explosion_view", "generate_section_detail",
-                    "list_construction_assemblies", "get_assembly_info"
-                ],
-                "schedules": [
-                    "create_schedule", "list_schedules", "get_schedulable_fields", "add_schedule_fields",
-                    "set_schedule_filter", "set_schedule_grouping", "set_schedule_sorting",
-                    "get_schedule_data", "remove_schedule_field", "delete_schedule"
-                ],
-                "assemblies": [
-                    "list_wall_type_layers", "create_wall_type", "duplicate_wall_type", "create_assembly_view"
-                ],
-                "configuration": [
-                    "configure_models", "test_models"
-                ]
+            # Dynamically categorize tools from endpoint_map
+            all_tools = list(self._get_endpoint_map().keys())
+
+            # Auto-categorize based on tool name prefixes
+            categories = {
+                "creation": [],
+                "placement": [],
+                "listing": [],
+                "schedules": [],
+                "assemblies": [],
+                "deletion": [],
+                "discovery": [],
+                "generation": [],
+                "configuration": [],
+                "other": []
             }
+
+            for tool in sorted(all_tools):
+                if tool.startswith("create_"):
+                    if "schedule" in tool:
+                        categories["schedules"].append(tool)
+                    elif "assembly" in tool or "wall_type" in tool:
+                        categories["assemblies"].append(tool)
+                    else:
+                        categories["creation"].append(tool)
+                elif tool.startswith("place_"):
+                    categories["placement"].append(tool)
+                elif tool.startswith("list_"):
+                    if "schedule" in tool:
+                        categories["schedules"].append(tool)
+                    elif "wall_type" in tool:
+                        categories["assemblies"].append(tool)
+                    else:
+                        categories["listing"].append(tool)
+                elif tool.startswith("delete_"):
+                    categories["deletion"].append(tool)
+                elif tool.startswith("get_") or tool.startswith("analyze_"):
+                    if "schedule" in tool:
+                        categories["schedules"].append(tool)
+                    elif "wall_type" in tool or "assembly" in tool:
+                        categories["assemblies"].append(tool)
+                    else:
+                        categories["discovery"].append(tool)
+                elif tool.startswith("set_") or tool.startswith("add_") or tool.startswith("remove_"):
+                    if "schedule" in tool:
+                        categories["schedules"].append(tool)
+                    else:
+                        categories["configuration"].append(tool)
+                elif tool.startswith("generate_"):
+                    categories["generation"].append(tool)
+                elif tool.startswith("duplicate_"):
+                    categories["assemblies"].append(tool)
+                elif tool.startswith("load_"):
+                    categories["placement"].append(tool)
+                elif tool.startswith("configure_") or tool.startswith("test_"):
+                    categories["configuration"].append(tool)
+                else:
+                    categories["other"].append(tool)
+
+            # Remove empty categories
+            categories = {k: v for k, v in categories.items() if v}
+
             return {
                 "status": "success",
-                "categories": tools_info,
-                "total_tools": sum(len(v) for v in tools_info.values())
+                "categories": categories,
+                "total_tools": len(all_tools)
             }
 
         # --- MODEL CONFIGURATION ---
@@ -757,70 +849,7 @@ class PlanExecutor:
                 return {"status": "error", "message": f"Search failed: {e}"}
 
         # --- ENDPOINT MAP ---
-        endpoint_map = {
-            "create_wall": "/revit_mcp/create_wall",
-            "create_walls_batch": "/revit_mcp/create_walls_batch",
-            "create_floor": "/revit_mcp/create_floor",
-            "create_roof_footprint": "/revit_mcp/create_roof",
-            "create_room": "/revit_mcp/create_room",
-            "create_rooms_batch": "/revit_mcp/create_rooms_batch",
-            "create_level": "/revit_mcp/create_level",
-            "create_levels_batch": "/revit_mcp/create_levels_batch",
-            "place_family": "/revit_mcp/place_family",
-            "place_door": "/revit_mcp/place_door",
-            "place_window": "/revit_mcp/place_window",
-            "place_hosted_batch": "/revit_mcp/place_hosted_batch",
-            "load_family": "/revit_mcp/load_family",
-            "create_tag": "/revit_mcp/create_tags_batch",
-            "create_tags_batch": "/revit_mcp/create_tags_batch",
-            "tag_elements": "/revit_mcp/create_tags_batch",
-            "create_text_note": "/revit_mcp/create_text_notes_batch",
-            "create_dimension": "/revit_mcp/create_dimension",
-            "create_dimensions_batch": "/revit_mcp/create_dimensions_batch",
-            "list_levels": "/revit_mcp/list_levels",
-            "list_walls": "/revit_mcp/list_walls",
-            "list_wall_types": "/revit_mcp/list_wall_types",
-            "list_door_types": "/revit_mcp/list_door_types",
-            "list_window_types": "/revit_mcp/list_window_types",
-            "list_floor_types": "/revit_mcp/list_floor_types",
-            "list_roof_types": "/revit_mcp/list_roof_types",
-            "list_families": "/revit_mcp/list_families",
-            "list_views": "/revit_mcp/list_views",
-            "list_sheets": "/revit_mcp/list_sheets",
-            "list_elements": "/revit_mcp/list_elements",
-            "list_wall_ids": "/revit_mcp/list_elements",
-            "list_door_ids": "/revit_mcp/list_elements",
-            "list_window_ids": "/revit_mcp/list_elements",
-            "list_dimensions": "/revit_mcp/list_elements",
-            "get_status": "/revit_mcp/status",
-            "get_revit_status": "/revit_mcp/status",
-            "get_revit_model_info": "/revit_mcp/model_info",
-            "get_server_manifest": "/revit_mcp/manifest",
-            "delete_element": "/revit_mcp/delete_elements",
-            "delete_elements": "/revit_mcp/delete_elements",
-            "delete_dimensions": "/revit_mcp/delete_elements",
-            "create_sheets_batch": "/revit_mcp/create_sheets_batch",
-            "create_grids_batch": "/revit_mcp/create_grids_batch",
-            "place_views_batch": "/revit_mcp/place_views_batch",
-            "generate_floor_plan_walls": "/revit_mcp/generate_floor_plan_walls",
-            # Schedule tools
-            "create_schedule": "/revit_mcp/create_schedule",
-            "get_schedulable_fields": "/revit_mcp/get_schedulable_fields",
-            "add_schedule_fields": "/revit_mcp/add_schedule_field",
-            "set_schedule_filter": "/revit_mcp/set_schedule_filter",
-            "set_schedule_grouping": "/revit_mcp/set_schedule_grouping",
-            "set_schedule_sorting": "/revit_mcp/set_schedule_sorting",
-            "get_schedule_data": "/revit_mcp/get_schedule_data",
-            "delete_schedule": "/revit_mcp/delete_schedule",
-            "remove_schedule_field": "/revit_mcp/remove_schedule_field",
-            "list_schedules": "/revit_mcp/list_schedules",
-            # Wall type / Assembly tools
-            "create_wall_type": "/revit_mcp/create_wall_type",
-            "get_wall_type_layers": "/revit_mcp/get_wall_type_layers",
-            "list_wall_type_layers": "/revit_mcp/get_wall_type_layers",
-            "duplicate_wall_type": "/revit_mcp/duplicate_wall_type",
-            "create_assembly_view": "/revit_mcp/create_assembly_view",
-        }
+        endpoint_map = self._get_endpoint_map()
 
         # Fuzzy match tool name if not found (autocorrect for typos)
         if tool_name not in endpoint_map:
