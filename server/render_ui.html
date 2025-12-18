@@ -807,6 +807,17 @@
             <div class="sidebar-left">
                 <h3>Import & Mask</h3>
 
+                <!-- GPU Status Bar -->
+                <div id="gpuStatusBar" style="background:#1a1a2e; padding:6px 8px; border-radius:4px; margin-bottom:10px; font-size:10px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span id="gpuStatusText" style="color:#888;">GPU: --</span>
+                        <button onclick="cleanupGPU()" style="font-size:9px; padding:2px 6px; background:#333; border:1px solid #444; color:#aaa; border-radius:3px; cursor:pointer;" title="Free GPU memory">🧹</button>
+                    </div>
+                    <div style="background:#333; height:4px; border-radius:2px; margin-top:4px;">
+                        <div id="gpuUsageBar" style="background:#4a8; height:100%; border-radius:2px; width:0%; transition:width 0.3s;"></div>
+                    </div>
+                </div>
+
                 <!-- Base Upload -->
                 <label for="baseFile" class="file-label" id="baseDropZone" style="margin-bottom:10px;">
                     📷 Drop image or click
@@ -2734,6 +2745,88 @@
 
         // Initialize on page load
         updateHistoryUI();
+        updateGPUStatus();
+        setInterval(updateGPUStatus, 10000);  // Update every 10 seconds
+
+        // ============================================================
+        // GPU MEMORY MANAGEMENT
+        // ============================================================
+        async function updateGPUStatus() {
+            try {
+                const resp = await fetch('/api/gpu/status');
+                const data = await resp.json();
+
+                const statusText = document.getElementById('gpuStatusText');
+                const usageBar = document.getElementById('gpuUsageBar');
+
+                if (data.available) {
+                    const usedPct = ((data.total_gb - data.free_gb) / data.total_gb * 100).toFixed(0);
+                    const freeGB = data.free_gb.toFixed(1);
+                    statusText.textContent = `GPU: ${freeGB}GB free`;
+                    usageBar.style.width = usedPct + '%';
+
+                    // Color based on usage
+                    if (usedPct > 80) {
+                        usageBar.style.background = '#a44';  // Red - danger
+                        statusText.style.color = '#f88';
+                    } else if (usedPct > 60) {
+                        usageBar.style.background = '#a84';  // Orange - warning
+                        statusText.style.color = '#fa8';
+                    } else {
+                        usageBar.style.background = '#4a8';  // Green - good
+                        statusText.style.color = '#8f8';
+                    }
+                } else {
+                    statusText.textContent = 'GPU: CPU mode';
+                    statusText.style.color = '#888';
+                    usageBar.style.width = '0%';
+                }
+            } catch (e) {
+                document.getElementById('gpuStatusText').textContent = 'GPU: --';
+            }
+        }
+
+        async function cleanupGPU(force = false) {
+            const statusText = document.getElementById('gpuStatusText');
+            const originalText = statusText.textContent;
+            statusText.textContent = 'Cleaning...';
+            statusText.style.color = '#88f';
+
+            try {
+                const resp = await fetch('/api/gpu/cleanup', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ force: force })
+                });
+                const data = await resp.json();
+
+                if (data.freed_gb > 0.1) {
+                    statusText.textContent = `Freed ${data.freed_gb}GB`;
+                    statusText.style.color = '#8f8';
+                } else {
+                    statusText.textContent = 'Already clean';
+                    statusText.style.color = '#888';
+                }
+
+                // Refresh status after short delay
+                setTimeout(updateGPUStatus, 1000);
+            } catch (e) {
+                statusText.textContent = 'Cleanup error';
+                statusText.style.color = '#f88';
+                setTimeout(updateGPUStatus, 2000);
+            }
+        }
+
+        async function unloadAllModels() {
+            try {
+                const resp = await fetch('/api/gpu/unload_models', { method: 'POST' });
+                const data = await resp.json();
+                alert(`Models unloaded. Freed ${data.freed_gb || 0}GB`);
+                updateGPUStatus();
+            } catch (e) {
+                alert('Error unloading models: ' + e.message);
+            }
+        }
 
         // ============================================================
         // IFC ELEMENT SELECTION FUNCTIONS

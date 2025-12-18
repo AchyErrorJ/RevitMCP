@@ -1,4 +1,11 @@
 ﻿# render_server.py
+
+# Disable HuggingFace network checks to prevent startup hangs
+import os
+os.environ.setdefault('HF_HUB_OFFLINE', '1')
+os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
+os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY', '1')
+
 print("=== STARTING SERVER ===")
 import time
 import numpy as np
@@ -4321,6 +4328,82 @@ def ai_mask_invert():
             "mask": mask_b64
         })
 
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ============================================================
+# GPU MEMORY MANAGEMENT
+# ============================================================
+@app.route('/api/gpu/status', methods=['GET'])
+def gpu_status():
+    """Get current GPU memory status."""
+    try:
+        from gpu_memory import get_vram_info, get_loaded_models
+        info = get_vram_info()
+        info["loaded_models"] = list(get_loaded_models())
+        return jsonify(info)
+    except ImportError:
+        return jsonify({"error": "GPU memory module not available"}), 500
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/gpu/cleanup', methods=['POST'])
+def gpu_cleanup():
+    """
+    Force GPU memory cleanup.
+
+    POST body:
+        force: bool - if true, also unloads cached models (default: false)
+    """
+    try:
+        from gpu_memory import cleanup_gpu, get_vram_info
+
+        data = request.json or {}
+        force = data.get('force', False)
+
+        result = cleanup_gpu(force=force)
+
+        return jsonify({
+            "status": "ok",
+            "freed_gb": round(result.get("freed_gb", 0), 2),
+            "before": result.get("before", {}),
+            "after": result.get("after", {})
+        })
+    except ImportError:
+        # Fallback if module not available
+        import gc
+        gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except:
+            pass
+        return jsonify({"status": "ok", "message": "Basic cleanup done"})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/gpu/unload_models', methods=['POST'])
+def gpu_unload_models():
+    """Unload all AI models from GPU to free memory."""
+    try:
+        from gpu_memory import cleanup_gpu
+        from ai_segmentation import unload_models as unload_seg
+
+        # Unload segmentation models
+        unload_seg()
+
+        # Force cleanup
+        result = cleanup_gpu(force=True)
+
+        return jsonify({
+            "status": "ok",
+            "message": "All models unloaded",
+            "freed_gb": round(result.get("freed_gb", 0), 2)
+        })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

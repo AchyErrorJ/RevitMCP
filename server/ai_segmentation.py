@@ -7,6 +7,20 @@ from PIL import Image
 from typing import Optional, List, Tuple, Dict
 import gc
 
+# Import GPU memory management
+try:
+    from gpu_memory import cleanup_gpu, resize_for_task, restore_size, GPUTask, get_vram_info
+    HAS_GPU_MANAGER = True
+except ImportError:
+    HAS_GPU_MANAGER = False
+    def cleanup_gpu(force=False): pass
+    def resize_for_task(img, task): return img, img.size
+    def restore_size(img, size): return img if img.size == size else img.resize(size, Image.Resampling.LANCZOS)
+    class GPUTask:
+        def __init__(self, *args, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+
 print("=== AI SEGMENTATION MODULE ===")
 
 # Global model instances
@@ -62,6 +76,10 @@ def get_oneformer_model():
         import torch
         from transformers import OneFormerProcessor, OneFormerForUniversalSegmentation
 
+        # Cleanup GPU before loading large model
+        print("Cleaning GPU memory before loading OneFormer...")
+        cleanup_gpu(force=True)
+
         print("Loading OneFormer model (first time downloads ~1GB)...")
 
         # ADE20k model has good outdoor/architectural classes
@@ -82,6 +100,8 @@ def get_oneformer_model():
         return None, None
     except Exception as e:
         print(f"Error loading OneFormer: {e}")
+        import traceback
+        traceback.print_exc()
         return None, None
 
 
@@ -120,20 +140,41 @@ def segment_with_oneformer(
         return None
 
     device = next(model.parameters()).device
+    original_size = image.size
 
-    # Prepare input
-    inputs = processor(images=image, task_inputs=["semantic"], return_tensors="pt")
-    inputs = {k: v.to(device) for k, v in inputs.items()}
+    # Resize image if too large for VRAM (prevents OOM errors)
+    work_image, _ = resize_for_task(image, "oneformer")
+    work_size = work_image.size
 
-    with torch.no_grad():
-        outputs = model(**inputs)
+    if work_size != original_size:
+        print(f"OneFormer: Processing at {work_size[0]}x{work_size[1]} (original: {original_size[0]}x{original_size[1]})")
 
-    # Get semantic segmentation
-    predicted_map = processor.post_process_semantic_segmentation(
-        outputs, target_sizes=[image.size[::-1]]
-    )[0]
+    try:
+        # Prepare input
+        inputs = processor(images=work_image, task_inputs=["semantic"], return_tensors="pt")
+        inputs = {k: v.to(device) for k, v in inputs.items()}
 
-    seg_map = predicted_map.cpu().numpy()
+        with torch.no_grad():
+            outputs = model(**inputs)
+
+        # Get semantic segmentation at working size
+        predicted_map = processor.post_process_semantic_segmentation(
+            outputs, target_sizes=[work_size[::-1]]
+        )[0]
+
+        seg_map = predicted_map.cpu().numpy()
+
+        # Clear intermediate tensors
+        del outputs, inputs
+        torch.cuda.empty_cache() if torch.cuda.is_available() else None
+
+    except RuntimeError as e:
+        if "out of memory" in str(e).lower():
+            print(f"CUDA OOM in OneFormer - trying CPU fallback")
+            cleanup_gpu(force=True)
+            # Fall back to heuristic
+            return None
+        raise
 
     # Create mask based on target
     if target == "exterior":
@@ -149,6 +190,12 @@ def segment_with_oneformer(
     mask = np.zeros_like(seg_map, dtype=np.uint8)
     for class_id in target_classes:
         mask[seg_map == class_id] = 255
+
+    # Resize mask back to original size if needed
+    if work_size != original_size:
+        mask_img = Image.fromarray(mask)
+        mask_img = mask_img.resize(original_size, Image.Resampling.NEAREST)
+        mask = np.array(mask_img)
 
     return mask
 

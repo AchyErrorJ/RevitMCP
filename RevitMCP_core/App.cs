@@ -20,8 +20,9 @@ namespace RevitMCP
         private static McpServer _internalServer;
         public static Process PythonServerProcess;
 
-        // Unique GUID for the Dockable Pane
+        // Unique GUID for the Dockable Panes
         public static DockablePaneId PaneId = new DockablePaneId(new Guid("9B0E3540-3C6F-4C43-868F-92F906703022"));
+        public static DockablePaneId EnhancerPaneId = new DockablePaneId(new Guid("9B0E3540-3C6F-4C43-868F-92F906703023"));
 
         // Name of the EXE process (without .exe)
         private const string SERVER_PROCESS_NAME = "RevitAI_Brain";
@@ -38,7 +39,7 @@ namespace RevitMCP
             }
             catch { /* Log error */ }
 
-            // 2. Register Dockable Pane
+            // 2. Register Dockable Panes
             try
             {
                 ChatPanel panel = new ChatPanel();
@@ -46,7 +47,17 @@ namespace RevitMCP
             }
             catch (Exception ex)
             {
-                TaskDialog.Show("Error", "Failed to register dockable pane: " + ex.Message);
+                TaskDialog.Show("Error", "Failed to register chat pane: " + ex.Message);
+            }
+
+            try
+            {
+                EnhancerPanel enhancerPanel = new EnhancerPanel();
+                application.RegisterDockablePane(EnhancerPaneId, "AI Render Enhancer", enhancerPanel);
+            }
+            catch (Exception ex)
+            {
+                // Silently fail - pane may already be registered from previous session
             }
 
             // 3. Create Ribbon Buttons
@@ -103,9 +114,13 @@ namespace RevitMCP
                 PushButtonData btnSettings = new PushButtonData("cmdSettings", "Settings\n& Config", assemblyPath, "RevitMCP.ShowSettingsCommand");
                 btnSettings.ToolTip = "Configure API Key, Library Path, and Database Indexing.";
 
-                // AI Enhancer
-                PushButtonData btnEnhancer = new PushButtonData("cmdAIEnhancer", "AI\nEnhancer", assemblyPath, "RevitMCP.OpenAIEnhancerCommand");
-                btnEnhancer.ToolTip = "Open AI Render Enhancer - Generate environments, upscale renders, and enhance architectural visualizations.";
+                // AI Enhancer (opens in external browser)
+                PushButtonData btnEnhancer = new PushButtonData("cmdAIEnhancer", "Enhancer\n(Browser)", assemblyPath, "RevitMCP.OpenAIEnhancerCommand");
+                btnEnhancer.ToolTip = "Open AI Render Enhancer in external browser window.";
+
+                // Show Enhancer Panel (docked inside Revit)
+                PushButtonData btnStartEnhancer = new PushButtonData("cmdStartEnhancer", "AI\nEnhancer", assemblyPath, "RevitMCP.StartEnhancerServerCommand");
+                btnStartEnhancer.ToolTip = "Open AI Render Enhancer panel inside Revit - Generate environments, upscale renders, and enhance visualizations.";
 
                 // Server Control
                 PushButtonData btnStartServer = new PushButtonData("cmdStartServer", "Start Server", assemblyPath, "RevitMCP.StartServerCommand");
@@ -124,6 +139,7 @@ namespace RevitMCP
                 splitButton.AddPushButton(btnCheckServer);
 
                 panel.AddItem(btnData);
+                panel.AddItem(btnStartEnhancer);
                 panel.AddItem(btnSettings);
                 panel.AddItem(btnEnhancer);
             }
@@ -227,6 +243,33 @@ namespace RevitMCP
             catch
             {
                 return false;
+            }
+        }
+    }
+
+    // ---- COMMAND TO SHOW ENHANCER PANEL ----
+    [Transaction(TransactionMode.Manual)]
+    public class StartEnhancerServerCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                DockablePane pane = commandData.Application.GetDockablePane(App.EnhancerPaneId);
+                if (pane != null)
+                {
+                    pane.Show();
+                }
+                else
+                {
+                    TaskDialog.Show("Error", "Enhancer panel not found. Please restart Revit.");
+                }
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Enhancer Error", ex.Message);
+                return Result.Failed;
             }
         }
     }
