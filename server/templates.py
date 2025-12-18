@@ -769,19 +769,59 @@ def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Opt
     }
 
 
+def _parse_room_count(query: str, pattern: str) -> int:
+    """Parse room count with typo tolerance and word-to-number conversion.
+
+    Handles:
+    - Digits: "1 bedroom", "2 bath"
+    - Words: "one bedroom", "two bathrooms"
+    - Common typos: "i bedroom" (i→1), "l bedroom" (l→1)
+    """
+    # Word to number mapping
+    word_to_num = {
+        'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+        'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+        'a': 1, 'an': 1, 'single': 1,
+        # Common typos
+        'i': 1, 'l': 1, 'ii': 2, 'll': 2,
+    }
+
+    # Try digit match first
+    digit_match = re.search(rf'(\d+)\s*{pattern}', query)
+    if digit_match:
+        return int(digit_match.group(1))
+
+    # Try word match
+    word_pattern = rf'(\w+)\s+{pattern}'
+    word_match = re.search(word_pattern, query)
+    if word_match:
+        word = word_match.group(1).lower()
+        if word in word_to_num:
+            return word_to_num[word]
+
+    # Check if pattern exists without number (assume 1)
+    if re.search(pattern, query):
+        # "bedroom" alone means 1
+        return 1
+
+    return 0
+
+
 def generate_smart_rooms(query_lower: str, width: float, depth: float) -> List[Dict]:
     """Generate room list from simple 'X bed Y bath' style input with smart defaults"""
 
-    # Parse bedroom count
-    bed_match = re.search(r'(\d+)\s*(?:bed|bedroom|br)', query_lower)
-    bedrooms = int(bed_match.group(1)) if bed_match else 0
+    # Parse bedroom count with typo tolerance
+    bedrooms = _parse_room_count(query_lower, r'(?:bed|bedroom|br)s?')
 
-    # Parse bathroom count
-    bath_match = re.search(r'(\d+)\s*(?:bath|bathroom|ba)', query_lower)
-    bathrooms = int(bath_match.group(1)) if bath_match else 0
+    # Parse bathroom count with typo tolerance
+    bathrooms = _parse_room_count(query_lower, r'(?:bath|bathroom|ba)s?')
+
+    # Report what was parsed
+    print(f"   📊 Parsed: {bedrooms} bedroom(s), {bathrooms} bathroom(s)")
 
     # Must have at least bedrooms or bathrooms mentioned to use this
     if bedrooms == 0 and bathrooms == 0:
+        print(f"   ⚠️ No bedroom/bathroom count detected in query")
         return []
 
     # Calculate total area and allocate rooms proportionally

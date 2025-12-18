@@ -88,11 +88,30 @@ def generate_floor_plan_walls(
         
         # 3. Solve layout
         solutions = solver.solve(max_solutions=1, timeout_nodes=50000)
-        
+
         if not solutions:
+            # Calculate what was requested vs available
+            total_requested = sum(r.get("min_area", 100) for r in rooms)
+            total_available = width * depth
+            utilization = total_requested / total_available * 100 if total_available > 0 else 0
+
+            room_summary = ", ".join([f"{r.get('type', 'room')}({r.get('min_area', 100)}sqft)" for r in rooms[:5]])
+            if len(rooms) > 5:
+                room_summary += f", +{len(rooms)-5} more"
+
             return {
                 "success": False,
-                "error": "Could not find valid layout. Try adjusting room sizes."
+                "error": f"Could not fit all {len(rooms)} rooms in {width}x{depth} ({total_available:.0f} sqft). "
+                        f"Requested: {total_requested:.0f} sqft ({utilization:.0f}% utilization). "
+                        f"Rooms: {room_summary}. "
+                        f"Try: larger footprint, fewer rooms, or smaller room sizes.",
+                "debug": {
+                    "rooms_requested": len(rooms),
+                    "total_area_requested": total_requested,
+                    "total_area_available": total_available,
+                    "utilization_percent": utilization,
+                    "rooms": rooms
+                }
             }
         
         # 4. Convert to wall data
