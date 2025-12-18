@@ -816,6 +816,18 @@
                 <!-- Extract Depth from Image (AI) -->
                 <button class="btn-secondary" id="extractFromImageBtn" onclick="extractFromImage()" style="width:100%; font-size:11px; margin:8px 0;">🖼️ Extract Depth (AI)</button>
 
+                <!-- Export for LoRA Training -->
+                <details style="margin:8px 0; background:#1a1a2e; padding:6px; border-radius:4px;">
+                    <summary style="color:#a8a; font-size:11px; cursor:pointer;">🎓 Export for Training</summary>
+                    <p style="font-size:9px; color:#666; margin:6px 0;">Extract regions for LoRA training</p>
+                    <input type="text" id="trainingProjectName" placeholder="Project name" value="" style="width:100%; font-size:10px; padding:4px; margin-bottom:6px;">
+                    <div style="display:flex; gap:4px;">
+                        <button class="btn-secondary" style="flex:1; font-size:10px; padding:6px;" onclick="exportForTraining()">📦 Export All</button>
+                        <button class="btn-secondary" style="flex:1; font-size:10px; padding:6px;" onclick="showTrainingStats()">📊 Stats</button>
+                    </div>
+                    <div id="trainingStatus" class="status" style="display:none; margin-top:6px; font-size:10px;"></div>
+                </details>
+
                 <!-- AI MASKING - Core Feature -->
                 <details open style="margin-top:10px;">
                     <summary style="color:#4a8;">🎭 AI Masking</summary>
@@ -843,11 +855,34 @@
                         <span class="range-value" id="aiMaskFeatherVal">10px</span>
                     </div>
 
+                    <div class="slider-row">
+                        <label>Edge Sharpen</label>
+                        <input type="range" id="aiMaskSharpen" min="0" max="1" step="0.1" value="0" oninput="document.getElementById('aiMaskSharpenVal').textContent = this.value">
+                        <span class="range-value" id="aiMaskSharpenVal">0</span>
+                    </div>
+                    <p style="font-size:8px; color:#666; margin:2px 0 6px 0;">0 = soft edges, 1 = hard/binary edges</p>
+
                     <div style="display:flex; gap:4px; margin-top:6px;">
                         <button class="btn-secondary" style="flex:1; font-size:9px;" onclick="showMaskPreview()">👁️ Preview</button>
                         <button class="btn-secondary" style="flex:1; font-size:9px;" onclick="clearMask()">🗑️ Clear</button>
                     </div>
                     <div id="aiMaskStatus" class="status" style="display:none; margin-top:6px;"></div>
+
+                    <!-- Advanced Mask Settings -->
+                    <details style="margin-top:8px;">
+                        <summary style="color:#888; font-size:10px;">Advanced</summary>
+                        <div class="slider-row">
+                            <label>Edge Protection</label>
+                            <input type="range" id="inpaintExpand" min="0" max="30" step="5" value="10" oninput="document.getElementById('inpaintExpandVal').textContent = this.value + 'px'">
+                            <span class="range-value" id="inpaintExpandVal">10px</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Mask Feather</label>
+                            <input type="range" id="inpaintFeather" min="5" max="30" step="5" value="15" oninput="document.getElementById('inpaintFeatherVal').textContent = this.value + 'px'">
+                            <span class="range-value" id="inpaintFeatherVal">15px</span>
+                        </div>
+                    </details>
                 </details>
 
                 <!-- Style Presets -->
@@ -1024,22 +1059,6 @@
                             <button class="btn-primary" style="flex:2;" onclick="applySelectivePostProcess()">🎨 Apply</button>
                         </div>
                         <div id="selectiveStatus" class="status" style="display:none; margin-top:6px;"></div>
-                    </details>
-
-                    <!-- Advanced Mask Settings (collapsed by default) -->
-                    <details>
-                        <summary style="color:#888;">Advanced Mask</summary>
-                        <div class="slider-row">
-                            <label>Edge Protection</label>
-                            <input type="range" id="inpaintExpand" min="0" max="30" step="5" value="10" oninput="document.getElementById('inpaintExpandVal').textContent = this.value + 'px'">
-                            <span class="range-value" id="inpaintExpandVal">10px</span>
-                        </div>
-
-                        <div class="slider-row">
-                            <label>Mask Feather</label>
-                            <input type="range" id="inpaintFeather" min="5" max="30" step="5" value="15" oninput="document.getElementById('inpaintFeatherVal').textContent = this.value + 'px'">
-                            <span class="range-value" id="inpaintFeatherVal">15px</span>
-                        </div>
                     </details>
                 </div>
 
@@ -3339,6 +3358,83 @@
         }
 
         // ============================================================
+        // EXPORT FOR TRAINING - Extract regions for LoRA training
+        // ============================================================
+        async function exportForTraining() {
+            const status = document.getElementById('trainingStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Extracting regions for training...';
+
+            const projectName = document.getElementById('trainingProjectName').value || 'archviz_render';
+
+            try {
+                const resp = await fetch('/api/export_for_training', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        project_name: projectName,
+                        categories: ['complete_scenes', 'skies', 'vegetation', 'ground'],
+                        min_coverage: 5
+                    })
+                });
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                const count = data.exported ? data.exported.length : 0;
+                status.className = 'status success';
+                status.innerHTML = `Exported ${count} images<br><small>${data.exported.map(e => e.category).join(', ')}</small>`;
+
+                if (data.errors && data.errors.length > 0) {
+                    status.innerHTML += `<br><small style="color:#f88;">Warnings: ${data.errors.join(', ')}</small>`;
+                }
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function showTrainingStats() {
+            const status = document.getElementById('trainingStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Counting training images...';
+
+            try {
+                const resp = await fetch('/api/training_stats');
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                let html = '<b>Training Data:</b><br>';
+                let total = 0;
+                for (const [cat, count] of Object.entries(data.counts || {})) {
+                    html += `${cat}: ${count}<br>`;
+                    total += count;
+                }
+                html += `<b>Total: ${total}</b>`;
+
+                status.className = 'status success';
+                status.innerHTML = html;
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        // ============================================================
         // AI MASKING FUNCTIONS - Generate masks from uploaded images
         // ============================================================
         let currentMaskType = null;
@@ -3370,6 +3466,7 @@
             status.textContent = `Generating ${target} mask...`;
 
             const feather = parseInt(document.getElementById('aiMaskFeather').value);
+            const sharpen = parseFloat(document.getElementById('aiMaskSharpen').value);
             const method = document.getElementById('aiMaskMethod').value;
 
             try {
@@ -3380,6 +3477,7 @@
                         target: target,
                         method: method,
                         feather: feather,
+                        sharpen: sharpen,
                         invert: false
                     })
                 });

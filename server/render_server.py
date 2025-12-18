@@ -4221,6 +4221,7 @@ def ai_segment():
         target = data.get('target', 'sky')
         method = data.get('method', 'auto')
         feather = int(data.get('feather', 10))
+        sharpen = float(data.get('sharpen', 0.0))
         invert = data.get('invert', False)
         points = data.get('points', None)
 
@@ -4232,7 +4233,7 @@ def ai_segment():
         base_img = Image.open(base_path).convert('RGB')
         width, height = base_img.size
 
-        print(f"AI Segmentation: target={target}, method={method}, feather={feather}")
+        print(f"AI Segmentation: target={target}, method={method}, feather={feather}, sharpen={sharpen}")
 
         # Run segmentation
         mask, method_used = segment_image(
@@ -4240,6 +4241,7 @@ def ai_segment():
             target=target,
             method=method,
             feather=feather,
+            sharpen=sharpen,
             points=points
         )
 
@@ -4330,6 +4332,222 @@ def serve_ai_mask():
     if mask_path.exists():
         return send_file(mask_path, mimetype='image/png')
     return "Not found", 404
+
+
+# ============================================================
+# EXPORT FOR TRAINING - Extract regions for LoRA training
+# ============================================================
+@app.route('/api/export_for_training', methods=['POST'])
+def export_for_training():
+    """
+    Export current image as training data for LoRA.
+
+    Automatically segments and saves:
+    - Full scene (complete_scenes/)
+    - Sky region (skies/)
+    - Vegetation region (vegetation/)
+    - Ground region (ground/)
+
+    Each image gets a caption .txt file for training.
+
+    POST body:
+        project_name: Optional name for the project (used in captions)
+        categories: List of categories to export (default: all)
+        min_coverage: Minimum mask coverage % to save (default: 5)
+    """
+    from datetime import datetime
+
+    data = request.json or {}
+    project_name = data.get('project_name', 'archviz_render')
+    categories = data.get('categories', ['complete_scenes', 'skies', 'vegetation', 'ground'])
+    min_coverage = float(data.get('min_coverage', 5))
+
+    # Training data output directory
+    training_dir = Path(__file__).parent.parent / "training" / "data" / "raw"
+    training_dir.mkdir(parents=True, exist_ok=True)
+
+    # Get base image
+    base_path = state.out_dir / "base.png"
+    if not base_path.exists():
+        return jsonify({"error": "No base image. Upload an image first."}), 404
+
+    base_img = Image.open(base_path).convert('RGB')
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    exported = []
+    errors = []
+
+    try:
+        from ai_segmentation import segment_image
+
+        # 1. Save complete scene
+        if 'complete_scenes' in categories:
+            scene_dir = training_dir / "complete_scenes"
+            scene_dir.mkdir(exist_ok=True)
+
+            filename = f"{project_name}_{timestamp}_scene.png"
+            filepath = scene_dir / filename
+
+            # Resize to training size (1024 max dimension)
+            img_resized = resize_for_training(base_img, 1024)
+            img_resized.save(filepath)
+
+            # Save caption
+            caption = f"archviz exterior render, architectural visualization, professional 3D render, {project_name}"
+            (scene_dir / f"{filename[:-4]}.txt").write_text(caption)
+
+            exported.append({"category": "complete_scenes", "file": filename})
+
+        # 2. Extract sky
+        if 'skies' in categories:
+            try:
+                mask, method = segment_image(base_img, target='sky', method='auto', feather=0)
+                if mask is not None:
+                    coverage = np.mean(mask) / 255 * 100
+                    if coverage >= min_coverage:
+                        sky_dir = training_dir / "skies"
+                        sky_dir.mkdir(exist_ok=True)
+
+                        # Extract sky region
+                        sky_img = extract_masked_region(base_img, mask)
+                        if sky_img:
+                            filename = f"{project_name}_{timestamp}_sky.png"
+                            sky_img.save(sky_dir / filename)
+
+                            caption = "archviz sky, architectural visualization, sky gradient, soft clouds, professional render style"
+                            (sky_dir / f"{filename[:-4]}.txt").write_text(caption)
+
+                            exported.append({"category": "skies", "file": filename, "coverage": round(coverage, 1)})
+            except Exception as e:
+                errors.append(f"Sky: {str(e)}")
+
+        # 3. Extract vegetation
+        if 'vegetation' in categories:
+            try:
+                mask, method = segment_image(base_img, target='vegetation', method='auto', feather=0)
+                if mask is not None:
+                    coverage = np.mean(mask) / 255 * 100
+                    if coverage >= min_coverage:
+                        veg_dir = training_dir / "vegetation"
+                        veg_dir.mkdir(exist_ok=True)
+
+                        veg_img = extract_masked_region(base_img, mask)
+                        if veg_img:
+                            filename = f"{project_name}_{timestamp}_vegetation.png"
+                            veg_img.save(veg_dir / filename)
+
+                            caption = "archviz vegetation, architectural visualization, stylized trees, landscaping, professional render style"
+                            (veg_dir / f"{filename[:-4]}.txt").write_text(caption)
+
+                            exported.append({"category": "vegetation", "file": filename, "coverage": round(coverage, 1)})
+            except Exception as e:
+                errors.append(f"Vegetation: {str(e)}")
+
+        # 4. Extract ground
+        if 'ground' in categories:
+            try:
+                mask, method = segment_image(base_img, target='ground', method='auto', feather=0)
+                if mask is not None:
+                    coverage = np.mean(mask) / 255 * 100
+                    if coverage >= min_coverage:
+                        ground_dir = training_dir / "ground"
+                        ground_dir.mkdir(exist_ok=True)
+
+                        ground_img = extract_masked_region(base_img, mask)
+                        if ground_img:
+                            filename = f"{project_name}_{timestamp}_ground.png"
+                            ground_img.save(ground_dir / filename)
+
+                            caption = "archviz ground, architectural visualization, lawn, paving, professional render style"
+                            (ground_dir / f"{filename[:-4]}.txt").write_text(caption)
+
+                            exported.append({"category": "ground", "file": filename, "coverage": round(coverage, 1)})
+            except Exception as e:
+                errors.append(f"Ground: {str(e)}")
+
+        return jsonify({
+            "status": "ok",
+            "exported": exported,
+            "errors": errors if errors else None,
+            "output_dir": str(training_dir)
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+def resize_for_training(img: Image.Image, max_size: int = 1024) -> Image.Image:
+    """Resize image keeping aspect ratio, max dimension = max_size."""
+    w, h = img.size
+    if max(w, h) <= max_size:
+        return img
+
+    if w > h:
+        new_w = max_size
+        new_h = int(h * max_size / w)
+    else:
+        new_h = max_size
+        new_w = int(w * max_size / h)
+
+    return img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+
+def extract_masked_region(img: Image.Image, mask: np.ndarray, padding: int = 50) -> Image.Image:
+    """
+    Extract the masked region with some padding.
+    Returns cropped image or None if region too small.
+    """
+    # Find bounding box of mask
+    rows = np.any(mask > 128, axis=1)
+    cols = np.any(mask > 128, axis=0)
+
+    if not np.any(rows) or not np.any(cols):
+        return None
+
+    y_min, y_max = np.where(rows)[0][[0, -1]]
+    x_min, x_max = np.where(cols)[0][[0, -1]]
+
+    # Add padding
+    h, w = mask.shape
+    y_min = max(0, y_min - padding)
+    y_max = min(h, y_max + padding)
+    x_min = max(0, x_min - padding)
+    x_max = min(w, x_max + padding)
+
+    # Check minimum size
+    if (x_max - x_min) < 128 or (y_max - y_min) < 128:
+        return None
+
+    # Crop
+    cropped = img.crop((x_min, y_min, x_max, y_max))
+
+    # Resize for training
+    return resize_for_training(cropped, 1024)
+
+
+@app.route('/api/training_stats', methods=['GET'])
+def training_stats():
+    """Get counts of training images per category."""
+    training_dir = Path(__file__).parent.parent / "training" / "data" / "raw"
+
+    counts = {}
+    categories = ['complete_scenes', 'skies', 'vegetation', 'ground', 'people']
+
+    for cat in categories:
+        cat_dir = training_dir / cat
+        if cat_dir.exists():
+            # Count .png files
+            count = len(list(cat_dir.glob("*.png")))
+            if count > 0:
+                counts[cat] = count
+
+    return jsonify({
+        "status": "ok",
+        "counts": counts,
+        "path": str(training_dir)
+    })
 
 
 # Pre-load default mesh
