@@ -795,7 +795,23 @@ class PlanExecutor:
             "create_grids_batch": "/revit_mcp/create_grids_batch",
             "place_views_batch": "/revit_mcp/place_views_batch",
             "generate_floor_plan_walls": "/revit_mcp/generate_floor_plan_walls",
-
+            # Schedule tools
+            "create_schedule": "/revit_mcp/create_schedule",
+            "get_schedulable_fields": "/revit_mcp/get_schedulable_fields",
+            "add_schedule_fields": "/revit_mcp/add_schedule_field",
+            "set_schedule_filter": "/revit_mcp/set_schedule_filter",
+            "set_schedule_grouping": "/revit_mcp/set_schedule_grouping",
+            "set_schedule_sorting": "/revit_mcp/set_schedule_sorting",
+            "get_schedule_data": "/revit_mcp/get_schedule_data",
+            "delete_schedule": "/revit_mcp/delete_schedule",
+            "remove_schedule_field": "/revit_mcp/remove_schedule_field",
+            "list_schedules": "/revit_mcp/list_schedules",
+            # Wall type / Assembly tools
+            "create_wall_type": "/revit_mcp/create_wall_type",
+            "get_wall_type_layers": "/revit_mcp/get_wall_type_layers",
+            "list_wall_type_layers": "/revit_mcp/get_wall_type_layers",
+            "duplicate_wall_type": "/revit_mcp/duplicate_wall_type",
+            "create_assembly_view": "/revit_mcp/create_assembly_view",
         }
 
         # Fuzzy match tool name if not found (autocorrect for typos)

@@ -305,6 +305,31 @@ TOOL_REGISTRY = {
                 {"name": "delete_element", "description": "Delete a single element"},
                 {"name": "delete_elements", "description": "Delete multiple elements"},
             ]
+        },
+        "schedules": {
+            "description": "Create and manage schedules",
+            "tools": [
+                {"name": "create_schedule", "description": "Create a new schedule"},
+                {"name": "list_schedules", "description": "List all schedules in project"},
+                {"name": "get_schedulable_fields", "description": "Get available fields for a schedule"},
+                {"name": "add_schedule_fields", "description": "Add columns to a schedule"},
+                {"name": "set_schedule_filter", "description": "Filter schedule by field value"},
+                {"name": "set_schedule_grouping", "description": "Group schedule by field"},
+                {"name": "set_schedule_sorting", "description": "Sort schedule by field"},
+                {"name": "get_schedule_data", "description": "Get all rows from schedule"},
+                {"name": "remove_schedule_field", "description": "Remove a column from schedule"},
+                {"name": "delete_schedule", "description": "Delete a schedule"},
+            ]
+        },
+        "assemblies": {
+            "description": "Wall types and assembly views",
+            "tools": [
+                {"name": "list_wall_types", "description": "List available wall types"},
+                {"name": "list_wall_type_layers", "description": "Get layer structure of wall type"},
+                {"name": "create_wall_type", "description": "Create new wall type with layers"},
+                {"name": "duplicate_wall_type", "description": "Duplicate wall type with modifications"},
+                {"name": "create_assembly_view", "description": "Generate assembly views for element"},
+            ]
         }
     }
 }
