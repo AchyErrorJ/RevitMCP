@@ -632,39 +632,87 @@ async def analyze_wall_stc(
 @mcp.tool()
 @register_tool
 async def calculate_reverberation_time(
-    room_volume_cf: float,
+    room_volume_cuft: float,
     surface_areas: Dict[str, float],
-    occupancy_type: str = "office",
+    occupancy_type: str = "office_private",
+    num_occupants: int = 0,
     ctx: Context = None
 ) -> str:
     """
     Calculate room reverberation time (RT60) using Sabine equation.
 
     Args:
-        room_volume_cf: Room volume in cubic feet
+        room_volume_cuft: Room volume in cubic feet
         surface_areas: Dict of surface type to area in SF
-            Example: {"gypsum_wall": 500, "carpet": 200, "acoustic_ceiling": 200}
-        occupancy_type: 'office', 'classroom', 'auditorium', 'restaurant'
+            Valid types: 'drywall', 'concrete', 'carpet', 'acoustic_ceiling', 'glass', 'heavy_curtain'
+            Example: {"drywall": 500, "carpet": 200, "acoustic_ceiling": 200}
+        occupancy_type: Space type - 'residential_bedroom', 'residential_living', 'office_private',
+                       'office_open', 'classroom', 'music_rehearsal', 'auditorium', 'restaurant'
+        num_occupants: Number of people in the room (adds absorption)
 
     Returns:
         JSON with RT60 and acoustic quality assessment
     """
+    from physics.acoustic import AcousticAnalyzer, SurfaceMaterial, OccupancyType
+
     analyzer = AcousticAnalyzer()
 
-    result = analyzer.calculate_rt60(
-        room_volume_cf=room_volume_cf,
-        surface_areas=surface_areas,
-        occupancy_type=occupancy_type
+    # Map surface type strings to SurfaceMaterial objects
+    material_map = {
+        'drywall': SurfaceMaterial.drywall(),
+        'gypsum': SurfaceMaterial.drywall(),
+        'gypsum_wall': SurfaceMaterial.drywall(),
+        'concrete': SurfaceMaterial.concrete(),
+        'carpet': SurfaceMaterial.carpet(),
+        'acoustic_ceiling': SurfaceMaterial.acoustic_ceiling(),
+        'ceiling': SurfaceMaterial.acoustic_ceiling(),
+        'glass': SurfaceMaterial.glass(),
+        'window': SurfaceMaterial.glass(),
+        'heavy_curtain': SurfaceMaterial.heavy_curtain(),
+        'curtain': SurfaceMaterial.heavy_curtain(),
+    }
+
+    # Build surfaces list
+    surfaces = []
+    for surface_type, area in surface_areas.items():
+        material = material_map.get(surface_type.lower(), SurfaceMaterial.drywall())
+        surfaces.append({"material": material, "area_sqft": area})
+
+    # Map occupancy type string to enum
+    occupancy_map = {
+        'residential_bedroom': OccupancyType.RESIDENTIAL_BEDROOM,
+        'residential_living': OccupancyType.RESIDENTIAL_LIVING,
+        'office_private': OccupancyType.OFFICE_PRIVATE,
+        'office_open': OccupancyType.OFFICE_OPEN,
+        'office': OccupancyType.OFFICE_PRIVATE,
+        'classroom': OccupancyType.CLASSROOM,
+        'music_rehearsal': OccupancyType.MUSIC_REHEARSAL,
+        'auditorium': OccupancyType.AUDITORIUM,
+        'restaurant': OccupancyType.RESTAURANT,
+    }
+    occupancy = occupancy_map.get(occupancy_type.lower(), OccupancyType.OFFICE_PRIVATE)
+
+    result = analyzer.calculate_reverberation_time(
+        volume_cuft=room_volume_cuft,
+        surfaces=surfaces,
+        occupancy_type=occupancy,
+        num_occupants=num_occupants
     )
 
     return format_response({
         "status": "success",
         "analysis": "reverberation",
+        "input": {
+            "room_volume_cuft": room_volume_cuft,
+            "surfaces": surface_areas,
+            "occupancy_type": occupancy_type,
+            "num_occupants": num_occupants
+        },
         "result": {
-            "rt60_seconds": round(result.rt60, 2),
-            "target_rt60": round(result.target_rt60, 2),
-            "meets_target": result.meets_target,
-            "total_absorption_sabins": round(result.total_absorption, 1),
+            "rt60_seconds": round(result.rt60_seconds, 2),
+            "target_range": list(result.target_range),
+            "within_target": result.within_target,
+            "rt60_by_frequency": {str(k): round(v, 2) for k, v in result.rt60_by_frequency.items()},
             "recommendations": result.recommendations
         }
     })
@@ -784,8 +832,9 @@ async def get_assembly_details(
 @register_tool
 async def estimate_fasteners(
     assembly_type: str,
-    area_sf: float,
-    linear_ft: float = 0.0,
+    length_ft: float,
+    width_ft: float = 0.0,
+    height_ft: float = 9.0,
     ctx: Context = None
 ) -> str:
     """
@@ -793,31 +842,37 @@ async def estimate_fasteners(
 
     Args:
         assembly_type: 'wall', 'floor', or 'roof'
-        area_sf: Area in square feet
-        linear_ft: Linear feet of assembly (for walls, use perimeter)
+        length_ft: Length of assembly in feet (wall length, floor/roof length)
+        width_ft: Width in feet (for floor/roof, ignored for walls)
+        height_ft: Height in feet (for walls, default 9ft)
 
     Returns:
         JSON with fastener schedule and quantities
     """
+    import math
     estimator = FastenerEstimator()
 
     if assembly_type == "wall":
         schedule = estimator.estimate_wall_fasteners(
-            wall_area_sf=area_sf,
-            wall_height_ft=9.0,
+            wall_length_ft=length_ft,
+            wall_height_ft=height_ft,
             stud_spacing_in=16
         )
+        area_sf = length_ft * height_ft
     elif assembly_type == "floor":
         schedule = estimator.estimate_floor_fasteners(
-            floor_area_sf=area_sf,
+            floor_length_ft=length_ft,
+            floor_width_ft=width_ft,
             joist_spacing_in=16
         )
+        area_sf = length_ft * width_ft
     elif assembly_type == "roof":
         schedule = estimator.estimate_roof_fasteners(
-            roof_area_sf=area_sf,
-            rafter_spacing_in=24,
-            pitch=6.0
+            roof_length_ft=length_ft,
+            roof_width_ft=width_ft,
+            rafter_spacing_in=24
         )
+        area_sf = length_ft * width_ft
     else:
         return format_response({
             "status": "error",
@@ -825,25 +880,40 @@ async def estimate_fasteners(
             "valid_types": ["wall", "floor", "roof"]
         })
 
+    # Build fastener summary
+    fasteners = {}
+    if schedule.framing_nails:
+        for nail_type, qty in schedule.framing_nails.items():
+            fasteners[f"framing_{nail_type}"] = qty
+    if schedule.sheathing_nails:
+        for nail_type, qty in schedule.sheathing_nails.items():
+            fasteners[f"sheathing_{nail_type}"] = qty
+    if schedule.drywall_screws > 0:
+        fasteners["drywall_screws"] = schedule.drywall_screws
+    if schedule.siding_fasteners > 0:
+        fasteners["siding_fasteners"] = schedule.siding_fasteners
+    if schedule.roofing_fasteners > 0:
+        fasteners["roofing_fasteners"] = schedule.roofing_fasteners
+    if schedule.subfloor_fasteners > 0:
+        fasteners["subfloor_fasteners"] = schedule.subfloor_fasteners
+
+    # Build connector summary
+    connectors = {}
+    for connector, qty in schedule.connectors:
+        connectors[connector.type.value] = {
+            "quantity": qty,
+            "model": connector.model
+        }
+
     return format_response({
         "status": "success",
         "fastener_schedule": {
             "assembly_type": assembly_type,
+            "dimensions_ft": f"{length_ft} x {width_ft if assembly_type != 'wall' else height_ft}",
             "area_sf": area_sf,
-            "fasteners": {
-                f.fastener_type.value: {
-                    "quantity": f.quantity,
-                    "description": f.description
-                }
-                for f in schedule.fasteners
-            },
-            "connectors": {
-                c.connector_type.value: {
-                    "quantity": c.quantity,
-                    "model": c.model
-                }
-                for c in schedule.connectors
-            }
+            "fasteners": fasteners,
+            "connectors": connectors,
+            "estimated_cost": round(schedule.total_fastener_cost(), 2)
         }
     })
 
