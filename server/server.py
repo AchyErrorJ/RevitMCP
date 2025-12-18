@@ -35,8 +35,22 @@ def format_results_for_chat(execution_results: Dict) -> Dict:
         result_data = step_result.get("result", {})
         success = step_result.get("success", False)
 
+        # Handle list_available_tools specially (before generic list_ check)
+        if tool_name == "list_available_tools":
+            if isinstance(result_data, dict) and result_data.get("status") == "success":
+                categories = result_data.get("categories", {})
+                total = result_data.get("total_tools", 0)
+                summary_parts.append(f"Available Tools: {total} total")
+                for cat_name, tools in categories.items():
+                    all_items.append({
+                        "type": "tool_category",
+                        "name": cat_name,
+                        "tools": tools,
+                        "count": len(tools)
+                    })
+
         # Handle list operations - these should show data
-        if tool_name.startswith("list_"):
+        elif tool_name.startswith("list_"):
             items = format_list_result(tool_name, result_data)
             if items:
                 all_items.extend(items)
@@ -75,20 +89,6 @@ def format_results_for_chat(execution_results: Dict) -> Dict:
                     "type": "status",
                     "data": result_data
                 })
-
-        # Handle list_available_tools
-        elif tool_name == "list_available_tools":
-            if isinstance(result_data, dict) and result_data.get("status") == "success":
-                categories = result_data.get("categories", {})
-                total = result_data.get("total_tools", 0)
-                summary_parts.append(f"Available Tools: {total} total")
-                for cat_name, tools in categories.items():
-                    all_items.append({
-                        "type": "tool_category",
-                        "name": cat_name,
-                        "tools": tools,
-                        "count": len(tools)
-                    })
 
     # Build final summary
     if summary_parts:
