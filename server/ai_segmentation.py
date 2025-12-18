@@ -7,6 +7,20 @@ from PIL import Image
 from typing import Optional, List, Tuple, Dict
 import gc
 
+# Import GPU memory management
+try:
+    from gpu_memory import cleanup_gpu, resize_for_task, restore_size, GPUTask, get_vram_info
+    HAS_GPU_MANAGER = True
+except ImportError:
+    HAS_GPU_MANAGER = False
+    def cleanup_gpu(force=False): pass
+    def resize_for_task(img, task): return img, img.size
+    def restore_size(img, size): return img if img.size == size else img.resize(size, Image.Resampling.LANCZOS)
+    class GPUTask:
+        def __init__(self, *args, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+
 print("=== AI SEGMENTATION MODULE ===")
 
 # Global model instances
@@ -62,6 +76,10 @@ def get_oneformer_model():
         import torch
         from transformers import OneFormerProcessor, OneFormerForUniversalSegmentation
 
+        # Cleanup GPU before loading large model
+        print("Cleaning GPU memory before loading OneFormer...")
+        cleanup_gpu(force=True)
+
         print("Loading OneFormer model (first time downloads ~1GB)...")
 
         # ADE20k model has good outdoor/architectural classes
@@ -82,6 +100,8 @@ def get_oneformer_model():
         return None, None
     except Exception as e:
         print(f"Error loading OneFormer: {e}")
+        import traceback
+        traceback.print_exc()
         return None, None
 
 
@@ -120,20 +140,41 @@ def segment_with_oneformer(
         return None
 
     device = next(model.parameters()).device
+    original_size = image.size
 
-    # Prepare input
-    inputs = processor(images=image, task_inputs=["semantic"], return_tensors="pt")
-    inputs = {k: v.to(device) for k, v in inputs.items()}
+    # Resize image if too large for VRAM (prevents OOM errors)
+    work_image, _ = resize_for_task(image, "oneformer")
+    work_size = work_image.size
 
-    with torch.no_grad():
-        outputs = model(**inputs)
+    if work_size != original_size:
+        print(f"OneFormer: Processing at {work_size[0]}x{work_size[1]} (original: {original_size[0]}x{original_size[1]})")
 
-    # Get semantic segmentation
-    predicted_map = processor.post_process_semantic_segmentation(
-        outputs, target_sizes=[image.size[::-1]]
-    )[0]
+    try:
+        # Prepare input
+        inputs = processor(images=work_image, task_inputs=["semantic"], return_tensors="pt")
+        inputs = {k: v.to(device) for k, v in inputs.items()}
 
-    seg_map = predicted_map.cpu().numpy()
+        with torch.no_grad():
+            outputs = model(**inputs)
+
+        # Get semantic segmentation at working size
+        predicted_map = processor.post_process_semantic_segmentation(
+            outputs, target_sizes=[work_size[::-1]]
+        )[0]
+
+        seg_map = predicted_map.cpu().numpy()
+
+        # Clear intermediate tensors
+        del outputs, inputs
+        torch.cuda.empty_cache() if torch.cuda.is_available() else None
+
+    except RuntimeError as e:
+        if "out of memory" in str(e).lower():
+            print(f"CUDA OOM in OneFormer - trying CPU fallback")
+            cleanup_gpu(force=True)
+            # Fall back to heuristic
+            return None
+        raise
 
     # Create mask based on target
     if target == "exterior":
@@ -149,6 +190,12 @@ def segment_with_oneformer(
     mask = np.zeros_like(seg_map, dtype=np.uint8)
     for class_id in target_classes:
         mask[seg_map == class_id] = 255
+
+    # Resize mask back to original size if needed
+    if work_size != original_size:
+        mask_img = Image.fromarray(mask)
+        mask_img = mask_img.resize(original_size, Image.Resampling.NEAREST)
+        mask = np.array(mask_img)
 
     return mask
 
@@ -343,11 +390,46 @@ def segment_with_sam_points(
     return (mask * 255).astype(np.uint8)
 
 
+def sharpen_mask_edges(mask: np.ndarray, strength: float = 0.5) -> np.ndarray:
+    """
+    Sharpen mask edges by increasing contrast at boundaries.
+
+    Args:
+        mask: Input mask (0-255)
+        strength: 0 = no sharpening, 1 = maximum sharpening (binary edges)
+
+    Returns:
+        Sharpened mask (0-255)
+    """
+    if strength <= 0:
+        return mask
+
+    # Normalize to 0-1
+    normalized = mask.astype(np.float32) / 255.0
+
+    # Apply sigmoid-like curve to sharpen transitions
+    # Higher strength = steeper curve = sharper edges
+    # We use a contrast enhancement centered at 0.5
+    if strength >= 1.0:
+        # Maximum sharpening - threshold to binary
+        return ((normalized > 0.5) * 255).astype(np.uint8)
+
+    # Sigmoid steepness based on strength (2-10 range)
+    steepness = 2 + strength * 8
+
+    # Apply sigmoid: transforms gradual edges to sharper ones
+    sharpened = 1 / (1 + np.exp(-steepness * (normalized - 0.5)))
+
+    # Scale back to 0-255
+    return (sharpened * 255).astype(np.uint8)
+
+
 def segment_image(
     image: Image.Image,
     target: str = "sky",
     method: str = "auto",
     feather: int = 10,
+    sharpen: float = 0.0,
     points: List[Tuple[int, int]] = None
 ) -> Tuple[Optional[np.ndarray], str]:
     """
@@ -358,6 +440,7 @@ def segment_image(
         target: "sky", "building", "ground", "vegetation", "exterior"
         method: "auto" (pick best), "sam", "oneformer", "heuristic"
         feather: Gaussian blur radius for mask edges
+        sharpen: Edge sharpening strength (0 = none, 1 = binary edges)
         points: Optional click points for SAM point-based segmentation
 
     Returns:
@@ -398,10 +481,14 @@ def segment_image(
         mask = segment_heuristic(image, target)
         method_used = "heuristic"
 
-    # Apply feathering
+    # Apply feathering first (soft edges)
     if mask is not None and feather > 0:
         mask = gaussian_filter(mask.astype(float), sigma=feather)
         mask = (mask * 255 / mask.max()).astype(np.uint8) if mask.max() > 0 else mask.astype(np.uint8)
+
+    # Then apply edge sharpening if requested
+    if mask is not None and sharpen > 0:
+        mask = sharpen_mask_edges(mask, sharpen)
 
     return mask, method_used
 

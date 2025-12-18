@@ -165,6 +165,57 @@ def harmonize_colors(
     return Image.fromarray(adjusted)
 
 
+def extract_render_essence(base: Image.Image, mask: Image.Image) -> dict:
+    """
+    Extract the lighting/color ESSENCE from the building render.
+
+    This captures the aesthetic qualities without the content:
+    - Color temperature (warm/cool)
+    - Shadow character (lifted or deep)
+    - Saturation level
+    - Overall brightness/exposure
+
+    Returns:
+        Dict with essence properties
+    """
+    base_np = np.array(base.convert('RGB')).astype(np.float32)
+    mask_np = np.array(mask.convert('L'))
+
+    # Sample from building area (non-masked)
+    building_pixels = base_np[mask_np < 128]
+
+    if len(building_pixels) == 0:
+        return {
+            'warmth': 0,
+            'shadow_floor': 20,
+            'highlight_ceiling': 245,
+            'saturation': 0.5
+        }
+
+    # Color temperature (R-B difference normalized)
+    warmth = (building_pixels[:, 0].mean() - building_pixels[:, 2].mean()) / 255.0
+
+    # Shadow floor (5th percentile - how lifted are the darks)
+    luminance = 0.299 * building_pixels[:, 0] + 0.587 * building_pixels[:, 1] + 0.114 * building_pixels[:, 2]
+    shadow_floor = np.percentile(luminance, 5)
+
+    # Highlight ceiling (95th percentile - how compressed are highlights)
+    highlight_ceiling = np.percentile(luminance, 95)
+
+    # Saturation estimate
+    max_rgb = building_pixels.max(axis=1)
+    min_rgb = building_pixels.min(axis=1)
+    sat = np.where(max_rgb > 0, (max_rgb - min_rgb) / max_rgb, 0)
+    saturation = sat.mean()
+
+    return {
+        'warmth': float(warmth),
+        'shadow_floor': float(shadow_floor),
+        'highlight_ceiling': float(highlight_ceiling),
+        'saturation': float(saturation)
+    }
+
+
 def apply_render_style(
     result: Image.Image,
     base: Image.Image,
@@ -172,45 +223,76 @@ def apply_render_style(
     style_strength: float = 0.4
 ) -> Image.Image:
     """
-    Apply architectural rendering style to generated area.
+    Apply architectural rendering ESSENCE to generated area.
 
-    This makes photorealistic generations look more like renders:
-    - Slightly reduced contrast
-    - Softer shadows
-    - More uniform lighting feel
-    - Subtle color grading toward the building palette
+    This transfers the lighting/color character of the render without
+    copying its content. Focuses on:
+    - Matching shadow lift (renders don't have pure blacks)
+    - Matching highlight softness
+    - Matching color temperature (warm/cool tint)
+    - Matching saturation level
+
+    Does NOT:
+    - Blur or reduce contrast
+    - Copy textures or patterns
+    - Change the actual content
 
     Args:
         result: Inpainted result image
-        base: Original base image
-        mask: Inpainting mask
-        style_strength: How much to stylize (0-1)
+        base: Original base image (with building)
+        mask: Inpainting mask (white = generated area)
+        style_strength: How much to apply (0-1)
 
     Returns:
-        Stylized image
+        Stylized image with matched lighting character
     """
     result_np = np.array(result.convert('RGB')).astype(np.float32)
     mask_np = np.array(mask.convert('L')).astype(np.float32) / 255.0
     mask_3d = mask_np[:, :, np.newaxis]
 
-    # 1. Reduce local contrast (renders have more uniform lighting)
-    blurred = np.array(result.filter(ImageFilter.GaussianBlur(radius=20))).astype(np.float32)
+    # Extract the render's lighting essence
+    essence = extract_render_essence(base, mask)
 
-    # Blend toward blurred version in masked area
-    contrast_reduction = 0.15 * style_strength
-    styled = result_np * (1 - contrast_reduction * mask_3d) + blurred * (contrast_reduction * mask_3d)
+    # Get generated area stats for comparison
+    gen_pixels = result_np[mask_np > 0.5]
+    if len(gen_pixels) == 0:
+        return result
 
-    # 2. Slight lift to shadows (renders don't have pure blacks usually)
-    shadow_lift = 10 * style_strength
-    styled = styled + shadow_lift * mask_3d * (1 - styled / 255)
+    gen_luminance = 0.299 * gen_pixels[:, 0] + 0.587 * gen_pixels[:, 1] + 0.114 * gen_pixels[:, 2]
+    gen_shadow = np.percentile(gen_luminance, 5)
+    gen_highlight = np.percentile(gen_luminance, 95)
+    gen_warmth = (gen_pixels[:, 0].mean() - gen_pixels[:, 2].mean()) / 255.0
 
-    # 3. Reduce highlights slightly
-    highlight_mask = (styled > 220) * mask_3d
-    styled = styled - 8 * style_strength * highlight_mask
+    styled = result_np.copy()
 
-    # Clip and return
+    # 1. Shadow lift - match the render's lifted blacks
+    if gen_shadow < essence['shadow_floor']:
+        lift_amount = (essence['shadow_floor'] - gen_shadow) * style_strength
+        # Apply lift more to darker pixels
+        darkness = 1.0 - (styled / 255.0)
+        styled = styled + lift_amount * darkness * mask_3d
+
+    # 2. Highlight softening - match the render's compressed highlights
+    if gen_highlight > essence['highlight_ceiling']:
+        compress_amount = (gen_highlight - essence['highlight_ceiling']) * style_strength * 0.5
+        # Apply compression more to brighter pixels
+        brightness = styled / 255.0
+        highlight_factor = np.clip((brightness - 0.7) / 0.3, 0, 1)
+        styled = styled - compress_amount * highlight_factor * mask_3d
+
+    # 3. Color temperature match - subtle warm/cool shift
+    warmth_diff = essence['warmth'] - gen_warmth
+    temp_adjust = warmth_diff * style_strength * 15  # Subtle adjustment
+    styled[:, :, 0] += temp_adjust * mask_np  # Red channel
+    styled[:, :, 2] -= temp_adjust * mask_np  # Blue channel
+
+    # 4. Saturation matching (very subtle)
+    if essence['saturation'] < 0.4:  # If render is desaturated
+        gray = styled.mean(axis=2, keepdims=True)
+        desat = style_strength * 0.1  # Very subtle
+        styled = styled * (1 - desat * mask_3d) + gray * (desat * mask_3d)
+
     styled = np.clip(styled, 0, 255).astype(np.uint8)
-
     return Image.fromarray(styled)
 
 
@@ -335,26 +417,50 @@ def full_harmonization(
 
 
 # Architectural rendering prompt templates
+# IMPORTANT: Negative prompts must explicitly exclude buildings/architecture
+# to prevent model from generating more structures when it sees the existing building
+
+# Core negative terms to ALWAYS include - prevents generating buildings
+ARCH_NEGATIVE_CORE = (
+    "buildings, architecture, concrete walls, glass facade, windows, doors, "
+    "structure, urban buildings, skyscrapers, houses, construction, man-made structures, "
+    "apartment buildings, office buildings, modern architecture, building exterior"
+)
+
+# Photorealism negatives - keeps output in render style
+PHOTO_NEGATIVE = (
+    "photorealistic, photograph, camera shot, lens flare, film grain, "
+    "HDR photography, DSLR, realistic photo, stock photo"
+)
+
 ARCH_RENDER_PROMPTS = {
     'default': {
-        'prompt': 'architectural visualization environment, 3D render style, diffuse lighting, clean sky gradient, stylized vegetation, professional archviz, soft shadows, ambient occlusion',
-        'negative': 'photorealistic, photo, camera, lens flare, film grain, realistic trees, HDR, oversaturated, harsh shadows'
+        'prompt': 'natural landscape environment, trees and vegetation, blue sky with soft clouds, green grass lawn, 3D render lighting style, soft diffuse shadows, ambient occlusion, clean professional visualization',
+        'negative': f'{ARCH_NEGATIVE_CORE}, {PHOTO_NEGATIVE}, harsh shadows, oversaturated colors'
     },
     'sunny': {
-        'prompt': 'architectural visualization, warm sunlight, blue sky gradient, simple clouds, stylized landscaping, 3D render, soft ambient light, archviz style',
-        'negative': 'photorealistic, photo, camera, harsh contrast, dark shadows, realistic foliage'
+        'prompt': 'sunny natural landscape, warm daylight, blue sky gradient, white clouds, green trees and shrubs, manicured lawn, soft shadows, 3D render style lighting',
+        'negative': f'{ARCH_NEGATIVE_CORE}, {PHOTO_NEGATIVE}, harsh contrast, dark shadows'
     },
     'overcast': {
-        'prompt': 'architectural visualization, overcast sky, soft diffuse lighting, even illumination, stylized environment, 3D render style, professional archviz',
-        'negative': 'photorealistic, harsh shadows, sun glare, dramatic lighting, HDR'
+        'prompt': 'overcast sky environment, soft diffuse natural light, even illumination, green landscape, trees in soft light, 3D render style, no harsh shadows',
+        'negative': f'{ARCH_NEGATIVE_CORE}, {PHOTO_NEGATIVE}, sun glare, dramatic lighting, strong shadows'
     },
     'dusk': {
-        'prompt': 'architectural visualization, evening dusk lighting, warm ambient glow, gradient sky orange to blue, stylized trees silhouettes, 3D render archviz',
-        'negative': 'photorealistic, camera, photo, harsh contrast, noise, grain'
+        'prompt': 'evening dusk landscape, warm golden hour light, gradient sky orange to purple, tree silhouettes, soft ambient glow, 3D visualization style',
+        'negative': f'{ARCH_NEGATIVE_CORE}, {PHOTO_NEGATIVE}, harsh contrast, noise, grain'
     },
     'minimal': {
-        'prompt': 'minimal architectural visualization, clean white sky, simple ground plane, subtle shadows, professional 3D render, archviz style',
-        'negative': 'photorealistic, detailed vegetation, busy background, complex environment'
+        'prompt': 'minimal clean environment, simple sky gradient, subtle ground plane, sparse vegetation, clean professional 3D render style',
+        'negative': f'{ARCH_NEGATIVE_CORE}, {PHOTO_NEGATIVE}, busy background, complex details, cluttered'
+    },
+    'forest': {
+        'prompt': 'forest environment, tall trees, natural woodland, dappled light through leaves, forest floor, 3D render style soft lighting, lush vegetation',
+        'negative': f'{ARCH_NEGATIVE_CORE}, {PHOTO_NEGATIVE}, dead trees, harsh shadows'
+    },
+    'mountain': {
+        'prompt': 'mountain landscape background, distant peaks, alpine meadow, pine trees, clear sky, natural environment, 3D visualization lighting',
+        'negative': f'{ARCH_NEGATIVE_CORE}, {PHOTO_NEGATIVE}, snow, harsh weather'
     }
 }
 

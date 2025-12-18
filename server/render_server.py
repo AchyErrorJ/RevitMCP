@@ -1,4 +1,11 @@
 ﻿# render_server.py
+
+# Disable HuggingFace network checks to prevent startup hangs
+import os
+os.environ.setdefault('HF_HUB_OFFLINE', '1')
+os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
+os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY', '1')
+
 print("=== STARTING SERVER ===")
 import time
 import numpy as np
@@ -1192,7 +1199,237 @@ def api_postprocess():
         import traceback
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
-    
+
+
+@app.route('/api/postprocess_both_regions', methods=['POST'])
+def api_postprocess_both_regions():
+    """
+    Apply post-processing to both regions from the original image.
+
+    This recomputes the result fresh each time, so sliders represent
+    absolute values relative to the original, not stacked deltas.
+
+    POST body:
+        feather: Edge feathering in pixels
+        environment: {exposure, contrast, saturation, temperature, sharpness}
+        building: {exposure, contrast, saturation, temperature, sharpness}
+    """
+    data = request.json or {}
+
+    feather = int(data.get('feather', 10))
+    env_settings = data.get('environment', {})
+    bld_settings = data.get('building', {})
+
+    # Find the mask
+    mask_path = state.out_dir / "ai_mask.png"
+    if not mask_path.exists():
+        mask_path = state.out_dir / "element_mask.png"
+    if not mask_path.exists():
+        return jsonify({"error": "No mask available. Generate an AI mask first."}), 400
+
+    # Get ORIGINAL image - always start fresh
+    original_path = state.out_dir / "enhanced_original.png"
+    if not original_path.exists():
+        original_path = state.out_dir / "enhanced.png"
+    if not original_path.exists():
+        original_path = state.out_dir / "base.png"
+
+    if not original_path.exists():
+        return jsonify({"error": "No image to process"}), 400
+
+    t0 = time.time()
+
+    try:
+        pp = get_postprocessor()
+
+        img = Image.open(original_path).convert('RGB')
+        mask = Image.open(mask_path).convert('L')
+
+        # Check if environment has any non-zero settings
+        env_has_effects = any(env_settings.get(k, 0) != 0 for k in ['exposure', 'contrast', 'saturation', 'temperature', 'sharpness'])
+
+        # Check if building has any non-zero settings
+        bld_has_effects = any(bld_settings.get(k, 0) != 0 for k in ['exposure', 'contrast', 'saturation', 'temperature', 'sharpness'])
+
+        result = img
+
+        # Apply environment effects (mask as-is: white = environment)
+        if env_has_effects:
+            result = pp.process_masked(
+                image=result,
+                mask=mask,
+                invert_mask=False,  # white = environment
+                feather=feather,
+                exposure=float(env_settings.get('exposure', 0)),
+                contrast=float(env_settings.get('contrast', 0)),
+                saturation=float(env_settings.get('saturation', 0)),
+                temperature=float(env_settings.get('temperature', 0)),
+                sharpness=float(env_settings.get('sharpness', 0))
+            )
+
+        # Apply building effects (invert mask: black becomes white = building)
+        if bld_has_effects:
+            result = pp.process_masked(
+                image=result,
+                mask=mask,
+                invert_mask=True,  # black = building
+                feather=feather,
+                exposure=float(bld_settings.get('exposure', 0)),
+                contrast=float(bld_settings.get('contrast', 0)),
+                saturation=float(bld_settings.get('saturation', 0)),
+                temperature=float(bld_settings.get('temperature', 0)),
+                sharpness=float(bld_settings.get('sharpness', 0))
+            )
+
+        # Save
+        output_path = state.out_dir / "postprocessed.png"
+        result.save(output_path)
+        result.save(state.out_dir / "enhanced.png")
+
+        # Return as base64
+        buffer = io.BytesIO()
+        result.save(buffer, format='PNG')
+        result_b64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": time.time() - t0,
+            "image": result_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/reset_postprocess', methods=['POST'])
+def api_reset_postprocess():
+    """Reset postprocessed image back to original enhanced result."""
+    import shutil
+
+    # Find the original
+    original_path = state.out_dir / "enhanced_original.png"
+    if not original_path.exists():
+        original_path = state.out_dir / "enhanced.png"
+    if not original_path.exists():
+        original_path = state.out_dir / "base.png"
+
+    if not original_path.exists():
+        return jsonify({"error": "No original image found"}), 400
+
+    try:
+        # Copy original to postprocessed and enhanced
+        img = Image.open(original_path)
+        img.save(state.out_dir / "postprocessed.png")
+        img.save(state.out_dir / "enhanced.png")
+
+        with open(original_path, 'rb') as f:
+            result_b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "image": result_b64
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/postprocess_masked', methods=['POST'])
+def api_postprocess_masked():
+    """
+    Apply post-processing only to a specific region (building or environment).
+
+    Uses the AI-generated mask to selectively apply effects.
+
+    POST body:
+        region: "building" or "environment" - which area to affect
+        feather: Edge feathering in pixels (default 10)
+        preset: Optional preset name (subtle, vivid, warm, cool, dramatic, etc.)
+        ...individual settings (exposure, contrast, saturation, temperature, etc.)
+    """
+    data = request.json or {}
+
+    region = data.get('region', 'environment')  # 'building' or 'environment'
+    feather = int(data.get('feather', 10))
+
+    # Get preset or individual settings
+    preset_name = data.get('preset', 'none')
+    settings = POSTPROCESS_PRESETS.get(preset_name, {}).copy()
+
+    # Override with any individual settings
+    for key in ['exposure', 'contrast', 'saturation', 'temperature', 'vibrance',
+                'bloom_intensity', 'bloom_threshold', 'vignette', 'grain', 'sharpness',
+                'ao_strength', 'edge_darkening', 'shadow_boost', 'depth_fog', 'dof_amount', 'dof_focus']:
+        if key in data:
+            settings[key] = float(data[key])
+
+    # Find the mask
+    mask_path = state.out_dir / "ai_mask.png"
+    if not mask_path.exists():
+        mask_path = state.out_dir / "element_mask.png"
+    if not mask_path.exists():
+        return jsonify({"error": "No mask available. Generate an AI mask first."}), 400
+
+    # Get image to process - use CURRENT result so effects can stack
+    # Priority: postprocessed (current working image) > enhanced > base
+    input_path = state.out_dir / "postprocessed.png"
+    if not input_path.exists():
+        input_path = state.out_dir / "enhanced.png"
+    if not input_path.exists():
+        input_path = state.out_dir / "base.png"
+
+    if not input_path.exists():
+        return jsonify({"error": "No image to process"}), 400
+
+    t0 = time.time()
+
+    try:
+        pp = get_postprocessor()
+
+        img = Image.open(input_path).convert('RGB')
+        mask = Image.open(mask_path).convert('L')
+
+        # Determine if we should invert the mask
+        # Our masks are typically: white = environment (to be inpainted), black = building
+        # For "environment" region: use mask as-is (white = affected)
+        # For "building" region: invert mask (black becomes white = affected)
+        invert = (region == 'building')
+
+        print(f"Masked post-process: region={region}, invert={invert}, feather={feather}")
+        print(f"  Settings: {settings}")
+
+        # Apply masked processing
+        result = pp.process_masked(
+            image=img,
+            mask=mask,
+            invert_mask=invert,
+            feather=feather,
+            **settings
+        )
+
+        # Save
+        output_path = state.out_dir / "postprocessed.png"
+        result.save(output_path)
+        result.save(state.out_dir / "enhanced.png")
+
+        with open(output_path, 'rb') as f:
+            result_b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": time.time() - t0,
+            "image": result_b64,
+            "region": region,
+            "preset": preset_name
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route('/api/upscale', methods=['POST'])
 def api_upscale():
     """
@@ -1742,6 +1979,10 @@ def api_inpaint_environment():
 def get_channel(name):
     p = state.out_dir / f"{name}.png"
     if p.exists():
+        # Check if download is requested
+        if request.args.get('download'):
+            return send_file(p, mimetype='image/png', as_attachment=True,
+                           download_name=f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.png")
         return send_file(p, mimetype='image/png')
     return "Not found", 404
 
@@ -3987,6 +4228,7 @@ def ai_segment():
         target = data.get('target', 'sky')
         method = data.get('method', 'auto')
         feather = int(data.get('feather', 10))
+        sharpen = float(data.get('sharpen', 0.0))
         invert = data.get('invert', False)
         points = data.get('points', None)
 
@@ -3998,7 +4240,7 @@ def ai_segment():
         base_img = Image.open(base_path).convert('RGB')
         width, height = base_img.size
 
-        print(f"AI Segmentation: target={target}, method={method}, feather={feather}")
+        print(f"AI Segmentation: target={target}, method={method}, feather={feather}, sharpen={sharpen}")
 
         # Run segmentation
         mask, method_used = segment_image(
@@ -4006,6 +4248,7 @@ def ai_segment():
             target=target,
             method=method,
             feather=feather,
+            sharpen=sharpen,
             points=points
         )
 
@@ -4089,6 +4332,82 @@ def ai_mask_invert():
         return jsonify({"error": str(e)}), 500
 
 
+# ============================================================
+# GPU MEMORY MANAGEMENT
+# ============================================================
+@app.route('/api/gpu/status', methods=['GET'])
+def gpu_status():
+    """Get current GPU memory status."""
+    try:
+        from gpu_memory import get_vram_info, get_loaded_models
+        info = get_vram_info()
+        info["loaded_models"] = list(get_loaded_models())
+        return jsonify(info)
+    except ImportError:
+        return jsonify({"error": "GPU memory module not available"}), 500
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/gpu/cleanup', methods=['POST'])
+def gpu_cleanup():
+    """
+    Force GPU memory cleanup.
+
+    POST body:
+        force: bool - if true, also unloads cached models (default: false)
+    """
+    try:
+        from gpu_memory import cleanup_gpu, get_vram_info
+
+        data = request.json or {}
+        force = data.get('force', False)
+
+        result = cleanup_gpu(force=force)
+
+        return jsonify({
+            "status": "ok",
+            "freed_gb": round(result.get("freed_gb", 0), 2),
+            "before": result.get("before", {}),
+            "after": result.get("after", {})
+        })
+    except ImportError:
+        # Fallback if module not available
+        import gc
+        gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except:
+            pass
+        return jsonify({"status": "ok", "message": "Basic cleanup done"})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/gpu/unload_models', methods=['POST'])
+def gpu_unload_models():
+    """Unload all AI models from GPU to free memory."""
+    try:
+        from gpu_memory import cleanup_gpu
+        from ai_segmentation import unload_models as unload_seg
+
+        # Unload segmentation models
+        unload_seg()
+
+        # Force cleanup
+        result = cleanup_gpu(force=True)
+
+        return jsonify({
+            "status": "ok",
+            "message": "All models unloaded",
+            "freed_gb": round(result.get("freed_gb", 0), 2)
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route('/channel/ai_mask')
 def serve_ai_mask():
     """Serve the AI-generated mask."""
@@ -4096,6 +4415,222 @@ def serve_ai_mask():
     if mask_path.exists():
         return send_file(mask_path, mimetype='image/png')
     return "Not found", 404
+
+
+# ============================================================
+# EXPORT FOR TRAINING - Extract regions for LoRA training
+# ============================================================
+@app.route('/api/export_for_training', methods=['POST'])
+def export_for_training():
+    """
+    Export current image as training data for LoRA.
+
+    Automatically segments and saves:
+    - Full scene (complete_scenes/)
+    - Sky region (skies/)
+    - Vegetation region (vegetation/)
+    - Ground region (ground/)
+
+    Each image gets a caption .txt file for training.
+
+    POST body:
+        project_name: Optional name for the project (used in captions)
+        categories: List of categories to export (default: all)
+        min_coverage: Minimum mask coverage % to save (default: 5)
+    """
+    from datetime import datetime
+
+    data = request.json or {}
+    project_name = data.get('project_name', 'archviz_render')
+    categories = data.get('categories', ['complete_scenes', 'skies', 'vegetation', 'ground'])
+    min_coverage = float(data.get('min_coverage', 5))
+
+    # Training data output directory
+    training_dir = Path(__file__).parent.parent / "training" / "data" / "raw"
+    training_dir.mkdir(parents=True, exist_ok=True)
+
+    # Get base image
+    base_path = state.out_dir / "base.png"
+    if not base_path.exists():
+        return jsonify({"error": "No base image. Upload an image first."}), 404
+
+    base_img = Image.open(base_path).convert('RGB')
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    exported = []
+    errors = []
+
+    try:
+        from ai_segmentation import segment_image
+
+        # 1. Save complete scene
+        if 'complete_scenes' in categories:
+            scene_dir = training_dir / "complete_scenes"
+            scene_dir.mkdir(exist_ok=True)
+
+            filename = f"{project_name}_{timestamp}_scene.png"
+            filepath = scene_dir / filename
+
+            # Resize to training size (1024 max dimension)
+            img_resized = resize_for_training(base_img, 1024)
+            img_resized.save(filepath)
+
+            # Save caption
+            caption = f"archviz exterior render, architectural visualization, professional 3D render, {project_name}"
+            (scene_dir / f"{filename[:-4]}.txt").write_text(caption)
+
+            exported.append({"category": "complete_scenes", "file": filename})
+
+        # 2. Extract sky
+        if 'skies' in categories:
+            try:
+                mask, method = segment_image(base_img, target='sky', method='auto', feather=0)
+                if mask is not None:
+                    coverage = np.mean(mask) / 255 * 100
+                    if coverage >= min_coverage:
+                        sky_dir = training_dir / "skies"
+                        sky_dir.mkdir(exist_ok=True)
+
+                        # Extract sky region
+                        sky_img = extract_masked_region(base_img, mask)
+                        if sky_img:
+                            filename = f"{project_name}_{timestamp}_sky.png"
+                            sky_img.save(sky_dir / filename)
+
+                            caption = "archviz sky, architectural visualization, sky gradient, soft clouds, professional render style"
+                            (sky_dir / f"{filename[:-4]}.txt").write_text(caption)
+
+                            exported.append({"category": "skies", "file": filename, "coverage": round(coverage, 1)})
+            except Exception as e:
+                errors.append(f"Sky: {str(e)}")
+
+        # 3. Extract vegetation
+        if 'vegetation' in categories:
+            try:
+                mask, method = segment_image(base_img, target='vegetation', method='auto', feather=0)
+                if mask is not None:
+                    coverage = np.mean(mask) / 255 * 100
+                    if coverage >= min_coverage:
+                        veg_dir = training_dir / "vegetation"
+                        veg_dir.mkdir(exist_ok=True)
+
+                        veg_img = extract_masked_region(base_img, mask)
+                        if veg_img:
+                            filename = f"{project_name}_{timestamp}_vegetation.png"
+                            veg_img.save(veg_dir / filename)
+
+                            caption = "archviz vegetation, architectural visualization, stylized trees, landscaping, professional render style"
+                            (veg_dir / f"{filename[:-4]}.txt").write_text(caption)
+
+                            exported.append({"category": "vegetation", "file": filename, "coverage": round(coverage, 1)})
+            except Exception as e:
+                errors.append(f"Vegetation: {str(e)}")
+
+        # 4. Extract ground
+        if 'ground' in categories:
+            try:
+                mask, method = segment_image(base_img, target='ground', method='auto', feather=0)
+                if mask is not None:
+                    coverage = np.mean(mask) / 255 * 100
+                    if coverage >= min_coverage:
+                        ground_dir = training_dir / "ground"
+                        ground_dir.mkdir(exist_ok=True)
+
+                        ground_img = extract_masked_region(base_img, mask)
+                        if ground_img:
+                            filename = f"{project_name}_{timestamp}_ground.png"
+                            ground_img.save(ground_dir / filename)
+
+                            caption = "archviz ground, architectural visualization, lawn, paving, professional render style"
+                            (ground_dir / f"{filename[:-4]}.txt").write_text(caption)
+
+                            exported.append({"category": "ground", "file": filename, "coverage": round(coverage, 1)})
+            except Exception as e:
+                errors.append(f"Ground: {str(e)}")
+
+        return jsonify({
+            "status": "ok",
+            "exported": exported,
+            "errors": errors if errors else None,
+            "output_dir": str(training_dir)
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+def resize_for_training(img: Image.Image, max_size: int = 1024) -> Image.Image:
+    """Resize image keeping aspect ratio, max dimension = max_size."""
+    w, h = img.size
+    if max(w, h) <= max_size:
+        return img
+
+    if w > h:
+        new_w = max_size
+        new_h = int(h * max_size / w)
+    else:
+        new_h = max_size
+        new_w = int(w * max_size / h)
+
+    return img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+
+def extract_masked_region(img: Image.Image, mask: np.ndarray, padding: int = 50) -> Image.Image:
+    """
+    Extract the masked region with some padding.
+    Returns cropped image or None if region too small.
+    """
+    # Find bounding box of mask
+    rows = np.any(mask > 128, axis=1)
+    cols = np.any(mask > 128, axis=0)
+
+    if not np.any(rows) or not np.any(cols):
+        return None
+
+    y_min, y_max = np.where(rows)[0][[0, -1]]
+    x_min, x_max = np.where(cols)[0][[0, -1]]
+
+    # Add padding
+    h, w = mask.shape
+    y_min = max(0, y_min - padding)
+    y_max = min(h, y_max + padding)
+    x_min = max(0, x_min - padding)
+    x_max = min(w, x_max + padding)
+
+    # Check minimum size
+    if (x_max - x_min) < 128 or (y_max - y_min) < 128:
+        return None
+
+    # Crop
+    cropped = img.crop((x_min, y_min, x_max, y_max))
+
+    # Resize for training
+    return resize_for_training(cropped, 1024)
+
+
+@app.route('/api/training_stats', methods=['GET'])
+def training_stats():
+    """Get counts of training images per category."""
+    training_dir = Path(__file__).parent.parent / "training" / "data" / "raw"
+
+    counts = {}
+    categories = ['complete_scenes', 'skies', 'vegetation', 'ground', 'people']
+
+    for cat in categories:
+        cat_dir = training_dir / cat
+        if cat_dir.exists():
+            # Count .png files
+            count = len(list(cat_dir.glob("*.png")))
+            if count > 0:
+                counts[cat] = count
+
+    return jsonify({
+        "status": "ok",
+        "counts": counts,
+        "path": str(training_dir)
+    })
 
 
 # Pre-load default mesh

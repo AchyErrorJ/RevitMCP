@@ -66,10 +66,14 @@ class TileUpscaler:
     def _try_load_spandrel(self) -> bool:
         """Try loading Real-ESRGAN via spandrel (modern approach)."""
         try:
-            import spandrel
-            from huggingface_hub import hf_hub_download
+            # Disable HF hub network checks to prevent hangs
+            import os
+            os.environ.setdefault('HF_HUB_OFFLINE', '1')
+            os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
 
-            print(f"Loading Real-ESRGAN via spandrel...")
+            import spandrel
+
+            print(f"Loading Real-ESRGAN via spandrel...", flush=True)
 
             models_dir = Path(__file__).parent / "models"
             models_dir.mkdir(exist_ok=True)
@@ -77,14 +81,33 @@ class TileUpscaler:
 
             # Download model if needed
             if not model_path.exists():
-                print("Downloading RealESRGAN_x4plus model...")
+                print("Downloading RealESRGAN_x4plus model (~67MB)...", flush=True)
                 try:
                     import urllib.request
+                    import socket
+
                     url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
-                    print(f"Downloading from: {url}")
-                    urllib.request.urlretrieve(url, str(model_path))
+                    print(f"Downloading from: {url}", flush=True)
+
+                    # Set timeout to avoid hanging
+                    socket.setdefaulttimeout(30)  # 30 second timeout
+
+                    # Download with progress
+                    def show_progress(block_num, block_size, total_size):
+                        if total_size > 0:
+                            pct = min(100, block_num * block_size * 100 // total_size)
+                            print(f"\r  Progress: {pct}%", end="", flush=True)
+
+                    urllib.request.urlretrieve(url, str(model_path), reporthook=show_progress)
+                    print()  # Newline after progress
+
+                    # Reset timeout
+                    socket.setdefaulttimeout(None)
+                except socket.timeout:
+                    print(f"\nDownload timed out - using simple upscaler")
+                    return False
                 except Exception as e:
-                    print(f"Download failed: {e}")
+                    print(f"\nDownload failed: {e}")
                     return False
 
             # Load with spandrel
@@ -95,14 +118,14 @@ class TileUpscaler:
             self.model.eval()
             self._use_spandrel = True
 
-            print(f"Real-ESRGAN loaded via spandrel!")
+            print(f"Real-ESRGAN loaded via spandrel!", flush=True)
             return True
 
         except ImportError:
-            print("spandrel not installed, trying basicsr...")
+            print("spandrel not installed, trying basicsr...", flush=True)
             return False
         except Exception as e:
-            print(f"spandrel loading failed: {e}")
+            print(f"spandrel loading failed: {e}", flush=True)
             return False
 
     def _try_load_basicsr(self) -> bool:
@@ -125,9 +148,17 @@ class TileUpscaler:
             model_path = models_dir / "RealESRGAN_x4plus.pth"
             if not model_path.exists():
                 import urllib.request
+                import socket
+
                 url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
                 print(f"Downloading model from: {url}")
-                urllib.request.urlretrieve(url, str(model_path))
+
+                # Set timeout to avoid hanging
+                socket.setdefaulttimeout(30)
+                try:
+                    urllib.request.urlretrieve(url, str(model_path))
+                finally:
+                    socket.setdefaulttimeout(None)
 
             self.model = RealESRGANer(
                 scale=4,

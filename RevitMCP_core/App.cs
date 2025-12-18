@@ -20,8 +20,9 @@ namespace RevitMCP
         private static McpServer _internalServer;
         public static Process PythonServerProcess;
 
-        // Unique GUID for the Dockable Pane
+        // Unique GUID for the Dockable Panes
         public static DockablePaneId PaneId = new DockablePaneId(new Guid("9B0E3540-3C6F-4C43-868F-92F906703022"));
+        public static DockablePaneId EnhancerPaneId = new DockablePaneId(new Guid("9B0E3540-3C6F-4C43-868F-92F906703023"));
 
         // Name of the EXE process (without .exe)
         private const string SERVER_PROCESS_NAME = "RevitAI_Brain";
@@ -38,7 +39,7 @@ namespace RevitMCP
             }
             catch { /* Log error */ }
 
-            // 2. Register Dockable Pane
+            // 2. Register Dockable Panes
             try
             {
                 ChatPanel panel = new ChatPanel();
@@ -46,7 +47,17 @@ namespace RevitMCP
             }
             catch (Exception ex)
             {
-                TaskDialog.Show("Error", "Failed to register dockable pane: " + ex.Message);
+                TaskDialog.Show("Error", "Failed to register chat pane: " + ex.Message);
+            }
+
+            try
+            {
+                EnhancerPanel enhancerPanel = new EnhancerPanel();
+                application.RegisterDockablePane(EnhancerPaneId, "AI Render Enhancer", enhancerPanel);
+            }
+            catch (Exception ex)
+            {
+                // Silently fail - pane may already be registered from previous session
             }
 
             // 3. Create Ribbon Buttons
@@ -103,6 +114,14 @@ namespace RevitMCP
                 PushButtonData btnSettings = new PushButtonData("cmdSettings", "Settings\n& Config", assemblyPath, "RevitMCP.ShowSettingsCommand");
                 btnSettings.ToolTip = "Configure API Key, Library Path, and Database Indexing.";
 
+                // AI Enhancer (opens in external browser)
+                PushButtonData btnEnhancer = new PushButtonData("cmdAIEnhancer", "Enhancer\n(Browser)", assemblyPath, "RevitMCP.OpenAIEnhancerCommand");
+                btnEnhancer.ToolTip = "Open AI Render Enhancer in external browser window.";
+
+                // Show Enhancer Panel (docked inside Revit)
+                PushButtonData btnStartEnhancer = new PushButtonData("cmdStartEnhancer", "AI\nEnhancer", assemblyPath, "RevitMCP.StartEnhancerServerCommand");
+                btnStartEnhancer.ToolTip = "Open AI Render Enhancer panel inside Revit - Generate environments, upscale renders, and enhance visualizations.";
+
                 // Server Control
                 PushButtonData btnStartServer = new PushButtonData("cmdStartServer", "Start Server", assemblyPath, "RevitMCP.StartServerCommand");
                 btnStartServer.ToolTip = "Start the AI Brain manually";
@@ -120,9 +139,138 @@ namespace RevitMCP
                 splitButton.AddPushButton(btnCheckServer);
 
                 panel.AddItem(btnData);
+                panel.AddItem(btnStartEnhancer);
                 panel.AddItem(btnSettings);
+                panel.AddItem(btnEnhancer);
             }
             catch { }
+        }
+    }
+
+    // ---- COMMAND TO OPEN AI ENHANCER ----
+    [Transaction(TransactionMode.Manual)]
+    public class OpenAIEnhancerCommand : IExternalCommand
+    {
+        private static Process _renderServerProcess;
+        private const string RENDER_SERVER_URL = "http://localhost:5000";
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                // Check if server is already running
+                if (!IsServerRunning())
+                {
+                    // Start the render server
+                    if (!StartRenderServer())
+                    {
+                        TaskDialog.Show("AI Enhancer",
+                            "Could not start the AI Render Server.\n\n" +
+                            "Please start it manually:\n" +
+                            @"X:\ARCH\Software\RevitMCP-rendering\server\start_render_server.bat");
+                        return Result.Failed;
+                    }
+
+                    // Wait for server to be ready
+                    System.Threading.Thread.Sleep(2000);
+                }
+
+                // Open browser to render UI
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = RENDER_SERVER_URL,
+                    UseShellExecute = true
+                });
+
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("AI Enhancer Error", ex.Message);
+                return Result.Failed;
+            }
+        }
+
+        private bool IsServerRunning()
+        {
+            try
+            {
+                using (var client = new HttpClient())
+                {
+                    client.Timeout = TimeSpan.FromSeconds(2);
+                    var response = client.GetAsync(RENDER_SERVER_URL).Result;
+                    return response.IsSuccessStatusCode;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool StartRenderServer()
+        {
+            try
+            {
+                string[] possiblePaths = new string[]
+                {
+                    @"X:\ARCH\Software\RevitMCP-rendering\server\start_render_server.bat",
+                    @"C:\RevitMCP\server\start_render_server.bat",
+                    Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "start_render_server.bat")
+                };
+
+                string batPath = null;
+                foreach (string path in possiblePaths)
+                {
+                    if (File.Exists(path))
+                    {
+                        batPath = path;
+                        break;
+                    }
+                }
+
+                if (batPath == null) return false;
+
+                _renderServerProcess = Process.Start(new ProcessStartInfo
+                {
+                    FileName = batPath,
+                    UseShellExecute = true,
+                    WindowStyle = ProcessWindowStyle.Minimized
+                });
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    // ---- COMMAND TO SHOW ENHANCER PANEL ----
+    [Transaction(TransactionMode.Manual)]
+    public class StartEnhancerServerCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                DockablePane pane = commandData.Application.GetDockablePane(App.EnhancerPaneId);
+                if (pane != null)
+                {
+                    pane.Show();
+                }
+                else
+                {
+                    TaskDialog.Show("Error", "Enhancer panel not found. Please restart Revit.");
+                }
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Enhancer Error", ex.Message);
+                return Result.Failed;
+            }
         }
     }
 

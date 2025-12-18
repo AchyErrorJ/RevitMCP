@@ -807,11 +807,37 @@
             <div class="sidebar-left">
                 <h3>Import & Mask</h3>
 
+                <!-- GPU Status Bar -->
+                <div id="gpuStatusBar" style="background:#1a1a2e; padding:6px 8px; border-radius:4px; margin-bottom:10px; font-size:10px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span id="gpuStatusText" style="color:#888;">GPU: --</span>
+                        <button onclick="cleanupGPU()" style="font-size:9px; padding:2px 6px; background:#333; border:1px solid #444; color:#aaa; border-radius:3px; cursor:pointer;" title="Free GPU memory">🧹</button>
+                    </div>
+                    <div style="background:#333; height:4px; border-radius:2px; margin-top:4px;">
+                        <div id="gpuUsageBar" style="background:#4a8; height:100%; border-radius:2px; width:0%; transition:width 0.3s;"></div>
+                    </div>
+                </div>
+
                 <!-- Base Upload -->
                 <label for="baseFile" class="file-label" id="baseDropZone" style="margin-bottom:10px;">
                     📷 Drop image or click
                 </label>
                 <input type="file" id="baseFile" accept="image/*" onchange="handleBaseUpload(this.files[0])">
+
+                <!-- Extract Depth from Image (AI) -->
+                <button class="btn-secondary" id="extractFromImageBtn" onclick="extractFromImage()" style="width:100%; font-size:11px; margin:8px 0;">🖼️ Extract Depth (AI)</button>
+
+                <!-- Export for LoRA Training -->
+                <details style="margin:8px 0; background:#1a1a2e; padding:6px; border-radius:4px;">
+                    <summary style="color:#a8a; font-size:11px; cursor:pointer;">🎓 Export for Training</summary>
+                    <p style="font-size:9px; color:#666; margin:6px 0;">Extract regions for LoRA training</p>
+                    <input type="text" id="trainingProjectName" placeholder="Project name" value="" style="width:100%; font-size:10px; padding:4px; margin-bottom:6px;">
+                    <div style="display:flex; gap:4px;">
+                        <button class="btn-secondary" style="flex:1; font-size:10px; padding:6px;" onclick="exportForTraining()">📦 Export All</button>
+                        <button class="btn-secondary" style="flex:1; font-size:10px; padding:6px;" onclick="showTrainingStats()">📊 Stats</button>
+                    </div>
+                    <div id="trainingStatus" class="status" style="display:none; margin-top:6px; font-size:10px;"></div>
+                </details>
 
                 <!-- AI MASKING - Core Feature -->
                 <details open style="margin-top:10px;">
@@ -840,11 +866,34 @@
                         <span class="range-value" id="aiMaskFeatherVal">10px</span>
                     </div>
 
+                    <div class="slider-row">
+                        <label>Edge Sharpen</label>
+                        <input type="range" id="aiMaskSharpen" min="0" max="1" step="0.1" value="0" oninput="document.getElementById('aiMaskSharpenVal').textContent = this.value">
+                        <span class="range-value" id="aiMaskSharpenVal">0</span>
+                    </div>
+                    <p style="font-size:8px; color:#666; margin:2px 0 6px 0;">0 = soft edges, 1 = hard/binary edges</p>
+
                     <div style="display:flex; gap:4px; margin-top:6px;">
                         <button class="btn-secondary" style="flex:1; font-size:9px;" onclick="showMaskPreview()">👁️ Preview</button>
                         <button class="btn-secondary" style="flex:1; font-size:9px;" onclick="clearMask()">🗑️ Clear</button>
                     </div>
                     <div id="aiMaskStatus" class="status" style="display:none; margin-top:6px;"></div>
+
+                    <!-- Advanced Mask Settings -->
+                    <details style="margin-top:8px;">
+                        <summary style="color:#888; font-size:10px;">Advanced</summary>
+                        <div class="slider-row">
+                            <label>Edge Protection</label>
+                            <input type="range" id="inpaintExpand" min="0" max="30" step="5" value="10" oninput="document.getElementById('inpaintExpandVal').textContent = this.value + 'px'">
+                            <span class="range-value" id="inpaintExpandVal">10px</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Mask Feather</label>
+                            <input type="range" id="inpaintFeather" min="5" max="30" step="5" value="15" oninput="document.getElementById('inpaintFeatherVal').textContent = this.value + 'px'">
+                            <span class="range-value" id="inpaintFeatherVal">15px</span>
+                        </div>
+                    </details>
                 </details>
 
                 <!-- Style Presets -->
@@ -891,6 +940,8 @@
                                 <option value="sunny">Sunny Day</option>
                                 <option value="overcast">Overcast</option>
                                 <option value="dusk">Dusk/Evening</option>
+                                <option value="forest">Forest</option>
+                                <option value="mountain">Mountain</option>
                                 <option value="minimal">Minimal</option>
                                 <option value="custom">Custom Prompt</option>
                             </select>
@@ -899,7 +950,12 @@
                         <div class="slider-row">
                             <label>Environment Prompt</label>
                         </div>
-                        <textarea id="inpaintPrompt" rows="2" style="width:100%; font-size:11px;">architectural visualization environment, 3D render style, diffuse lighting, clean sky gradient, stylized vegetation, professional archviz</textarea>
+                        <textarea id="inpaintPrompt" rows="2" style="width:100%; font-size:11px;">natural landscape environment, trees and vegetation, blue sky with soft clouds, green grass lawn, 3D render lighting style, soft diffuse shadows</textarea>
+
+                        <details style="margin-top:6px;">
+                            <summary style="font-size:10px; color:#a88;">Negative Prompt (Avoid)</summary>
+                            <textarea id="inpaintNegative" rows="2" style="width:100%; font-size:10px; margin-top:4px;">buildings, architecture, concrete walls, glass facade, windows, structure, urban buildings, photorealistic, photograph, camera shot</textarea>
+                        </details>
 
                         <div class="slider-row" style="margin-top:8px;">
                             <label>Model</label>
@@ -947,20 +1003,73 @@
                         </div>
                     </details>
 
-                    <!-- Advanced Mask Settings (collapsed by default) -->
+                    <!-- Selective Post-Processing -->
                     <details>
-                        <summary style="color:#888;">Advanced Mask</summary>
-                        <div class="slider-row">
-                            <label>Edge Protection</label>
-                            <input type="range" id="inpaintExpand" min="0" max="30" step="5" value="10" oninput="document.getElementById('inpaintExpandVal').textContent = this.value + 'px'">
-                            <span class="range-value" id="inpaintExpandVal">10px</span>
+                        <summary style="color:#a8a;">Selective Post-Process</summary>
+                        <p style="font-size:9px; color:#666; margin:4px 0 8px 0;">Apply effects to building OR environment separately (requires mask)</p>
+
+                        <div class="slider-row" style="margin-bottom:8px;">
+                            <label>Region</label>
+                            <select id="selectiveRegion" style="flex:1;" onchange="onRegionChange()">
+                                <option value="environment">Environment (grass, sky, trees)</option>
+                                <option value="building">Building only</option>
+                            </select>
+                        </div>
+
+                        <div class="slider-row" style="margin-bottom:8px;">
+                            <label>Preset</label>
+                            <select id="selectivePreset" style="flex:1;" onchange="applySelectivePreset()">
+                                <option value="none">None (manual)</option>
+                                <option value="subtle">Subtle</option>
+                                <option value="vivid">Vivid</option>
+                                <option value="warm">Warm</option>
+                                <option value="cool">Cool</option>
+                                <option value="dramatic">Dramatic</option>
+                                <option value="film">Film Look</option>
+                            </select>
                         </div>
 
                         <div class="slider-row">
-                            <label>Mask Feather</label>
-                            <input type="range" id="inpaintFeather" min="5" max="30" step="5" value="15" oninput="document.getElementById('inpaintFeatherVal').textContent = this.value + 'px'">
-                            <span class="range-value" id="inpaintFeatherVal">15px</span>
+                            <label>Exposure</label>
+                            <input type="range" id="selectiveExposure" min="-0.5" max="0.5" step="0.05" value="0" oninput="document.getElementById('selectiveExposureVal').textContent = this.value">
+                            <span class="range-value" id="selectiveExposureVal">0</span>
                         </div>
+
+                        <div class="slider-row">
+                            <label>Contrast</label>
+                            <input type="range" id="selectiveContrast" min="-0.3" max="0.5" step="0.05" value="0" oninput="document.getElementById('selectiveContrastVal').textContent = this.value">
+                            <span class="range-value" id="selectiveContrastVal">0</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Saturation</label>
+                            <input type="range" id="selectiveSaturation" min="-0.5" max="0.5" step="0.05" value="0" oninput="document.getElementById('selectiveSaturationVal').textContent = this.value">
+                            <span class="range-value" id="selectiveSaturationVal">0</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Temperature</label>
+                            <input type="range" id="selectiveTemperature" min="-0.5" max="0.5" step="0.05" value="0" oninput="document.getElementById('selectiveTemperatureVal').textContent = this.value">
+                            <span class="range-value" id="selectiveTemperatureVal">0</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Sharpness</label>
+                            <input type="range" id="selectiveSharpness" min="0" max="0.5" step="0.05" value="0" oninput="document.getElementById('selectiveSharpnessVal').textContent = this.value">
+                            <span class="range-value" id="selectiveSharpnessVal">0</span>
+                        </div>
+
+                        <div class="slider-row">
+                            <label>Edge Feather</label>
+                            <input type="range" id="selectiveFeather" min="0" max="30" step="5" value="10" oninput="document.getElementById('selectiveFeatherVal').textContent = this.value + 'px'">
+                            <span class="range-value" id="selectiveFeatherVal">10px</span>
+                        </div>
+
+                        <div style="display:flex; gap:6px; margin-top:8px;">
+                            <button class="btn-secondary" style="flex:1;" onclick="resetSelectivePostProcess()">↺ Reset</button>
+                            <button class="btn-primary" style="flex:2;" onclick="applySelectivePostProcess()">🎨 Apply</button>
+                        </div>
+                        <div id="selectiveStatus" class="status" style="display:none; margin-top:6px;"></div>
                     </details>
                 </div>
 
@@ -1034,9 +1143,6 @@
                     <button class="btn-primary" id="enhanceBtn" onclick="enhance()" style="flex:2;">🎨 Enhance</button>
                     <button class="btn-cancel" id="cancelBtn" onclick="cancelEnhance()" style="flex:1;">✕ Cancel</button>
                 </div>
-
-                <!-- Extract from Image -->
-                <button class="btn-secondary" id="extractFromImageBtn" onclick="extractFromImage()" style="width:100%; font-size:11px; margin-top:5px;">🖼️ Extract Depth (AI)</button>
 
             </div>
             <!-- END LEFT SIDEBAR -->
@@ -1114,7 +1220,10 @@
                     <div class="slider-row"><label>Passes</label><input type="range" id="ultraPasses" min="1" max="3" step="1" value="2" oninput="document.getElementById('ultraPassesVal').textContent = this.value"><span class="range-value" id="ultraPassesVal">2</span></div>
                     <div class="slider-row"><label>Strength</label><input type="range" id="ultraStrength" min="0.15" max="0.35" step="0.05" value="0.25" oninput="document.getElementById('ultraStrengthVal').textContent = this.value"><span class="range-value" id="ultraStrengthVal">0.25</span></div>
                 </div>
-                <button class="btn-warning" id="upscaleBtn" onclick="upscale()" style="width:100%;">⬆️ 4x Upscale</button>
+                <div style="display:flex; gap:6px;">
+                    <button class="btn-warning" id="upscaleBtn" onclick="upscale()" style="flex:1;">⬆️ 4x Upscale</button>
+                    <button class="btn-secondary" id="downloadUpscaledBtn" onclick="downloadUpscaled()" style="display:none; padding:8px 12px;" title="Download upscaled image">💾</button>
+                </div>
 
                 <!-- Revit Tools (collapsed) -->
                 <details style="margin-top:15px;">
@@ -2315,6 +2424,7 @@
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             prompt: document.getElementById('inpaintPrompt').value,
+                            negative_prompt: document.getElementById('inpaintNegative')?.value || '',
                             model: model,
                             style_preset: stylePreset !== 'custom' ? stylePreset : 'default',
                             threshold: parseFloat(document.getElementById('inpaintThreshold').value),
@@ -2513,9 +2623,12 @@
                         document.getElementById('ai-result').src = 'data:image/png;base64,' + data.image;
                     }
 
+                    // Show download button
+                    document.getElementById('downloadUpscaledBtn').style.display = 'block';
+
                     // Show path for user to find file
                     if (data.path) {
-                        status.textContent += ` - Saved to: ${data.path}`;
+                        status.textContent += ` - Click 💾 to download`;
                     }
                 }
             } catch (e) {
@@ -2526,6 +2639,16 @@
                 btn.disabled = false;
                 btn.textContent = '⬆️ 4x Upscale';
             }
+        }
+
+        // Download upscaled image
+        function downloadUpscaled() {
+            const link = document.createElement('a');
+            link.href = '/channel/upscaled?download=1';
+            link.download = 'upscaled_' + new Date().toISOString().slice(0,10) + '.png';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
         }
 
         // Extract channels from image using AI (no mesh needed)
@@ -2622,6 +2745,88 @@
 
         // Initialize on page load
         updateHistoryUI();
+        updateGPUStatus();
+        setInterval(updateGPUStatus, 10000);  // Update every 10 seconds
+
+        // ============================================================
+        // GPU MEMORY MANAGEMENT
+        // ============================================================
+        async function updateGPUStatus() {
+            try {
+                const resp = await fetch('/api/gpu/status');
+                const data = await resp.json();
+
+                const statusText = document.getElementById('gpuStatusText');
+                const usageBar = document.getElementById('gpuUsageBar');
+
+                if (data.available) {
+                    const usedPct = ((data.total_gb - data.free_gb) / data.total_gb * 100).toFixed(0);
+                    const freeGB = data.free_gb.toFixed(1);
+                    statusText.textContent = `GPU: ${freeGB}GB free`;
+                    usageBar.style.width = usedPct + '%';
+
+                    // Color based on usage
+                    if (usedPct > 80) {
+                        usageBar.style.background = '#a44';  // Red - danger
+                        statusText.style.color = '#f88';
+                    } else if (usedPct > 60) {
+                        usageBar.style.background = '#a84';  // Orange - warning
+                        statusText.style.color = '#fa8';
+                    } else {
+                        usageBar.style.background = '#4a8';  // Green - good
+                        statusText.style.color = '#8f8';
+                    }
+                } else {
+                    statusText.textContent = 'GPU: CPU mode';
+                    statusText.style.color = '#888';
+                    usageBar.style.width = '0%';
+                }
+            } catch (e) {
+                document.getElementById('gpuStatusText').textContent = 'GPU: --';
+            }
+        }
+
+        async function cleanupGPU(force = false) {
+            const statusText = document.getElementById('gpuStatusText');
+            const originalText = statusText.textContent;
+            statusText.textContent = 'Cleaning...';
+            statusText.style.color = '#88f';
+
+            try {
+                const resp = await fetch('/api/gpu/cleanup', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ force: force })
+                });
+                const data = await resp.json();
+
+                if (data.freed_gb > 0.1) {
+                    statusText.textContent = `Freed ${data.freed_gb}GB`;
+                    statusText.style.color = '#8f8';
+                } else {
+                    statusText.textContent = 'Already clean';
+                    statusText.style.color = '#888';
+                }
+
+                // Refresh status after short delay
+                setTimeout(updateGPUStatus, 1000);
+            } catch (e) {
+                statusText.textContent = 'Cleanup error';
+                statusText.style.color = '#f88';
+                setTimeout(updateGPUStatus, 2000);
+            }
+        }
+
+        async function unloadAllModels() {
+            try {
+                const resp = await fetch('/api/gpu/unload_models', { method: 'POST' });
+                const data = await resp.json();
+                alert(`Models unloaded. Freed ${data.freed_gb || 0}GB`);
+                updateGPUStatus();
+            } catch (e) {
+                alert('Error unloading models: ' + e.message);
+            }
+        }
 
         // ============================================================
         // IFC ELEMENT SELECTION FUNCTIONS
@@ -3038,23 +3243,288 @@
         // ============================================================
         let currentEnhanceController = null;  // AbortController for cancelling enhancement
 
-        // Architectural rendering style presets
+        // Architectural rendering style presets - focus on LANDSCAPE, not buildings
+        // Negative prompts explicitly exclude architecture to prevent model from generating buildings
         const ARCH_STYLE_PRESETS = {
-            'default': 'architectural visualization environment, 3D render style, diffuse lighting, clean sky gradient, stylized vegetation, professional archviz, soft shadows',
-            'sunny': 'architectural visualization, warm sunlight, blue sky gradient, simple clouds, stylized landscaping, 3D render, soft ambient light, archviz style',
-            'overcast': 'architectural visualization, overcast sky, soft diffuse lighting, even illumination, stylized environment, 3D render style, professional archviz',
-            'dusk': 'architectural visualization, evening dusk lighting, warm ambient glow, gradient sky orange to blue, stylized trees silhouettes, 3D render archviz',
-            'minimal': 'minimal architectural visualization, clean white sky, simple ground plane, subtle shadows, professional 3D render, archviz style'
+            'default': {
+                prompt: 'natural landscape environment, trees and vegetation, blue sky with soft clouds, green grass lawn, 3D render lighting style, soft diffuse shadows, ambient occlusion, clean professional visualization',
+                negative: 'buildings, architecture, concrete walls, glass facade, windows, doors, structure, urban buildings, skyscrapers, houses, construction, photorealistic, photograph, camera shot'
+            },
+            'sunny': {
+                prompt: 'sunny natural landscape, warm daylight, blue sky gradient, white clouds, green trees and shrubs, manicured lawn, soft shadows, 3D render style lighting',
+                negative: 'buildings, architecture, concrete walls, glass facade, windows, structure, urban buildings, photorealistic, photograph, harsh contrast, dark shadows'
+            },
+            'overcast': {
+                prompt: 'overcast sky environment, soft diffuse natural light, even illumination, green landscape, trees in soft light, 3D render style, no harsh shadows',
+                negative: 'buildings, architecture, concrete walls, windows, structure, urban, photorealistic, sun glare, dramatic lighting, strong shadows'
+            },
+            'dusk': {
+                prompt: 'evening dusk landscape, warm golden hour light, gradient sky orange to purple, tree silhouettes, soft ambient glow, 3D visualization style',
+                negative: 'buildings, architecture, concrete, glass facade, structure, urban, photorealistic, photograph, harsh contrast, noise'
+            },
+            'forest': {
+                prompt: 'forest environment, tall trees, natural woodland, dappled light through leaves, forest floor, 3D render style soft lighting, lush vegetation',
+                negative: 'buildings, architecture, concrete, windows, structure, urban, construction, photorealistic, dead trees, harsh shadows'
+            },
+            'mountain': {
+                prompt: 'mountain landscape background, distant peaks, alpine meadow, pine trees, clear sky, natural environment, 3D visualization lighting',
+                negative: 'buildings, architecture, concrete, structure, urban, construction, photorealistic, photograph, snow, harsh weather'
+            },
+            'minimal': {
+                prompt: 'minimal clean environment, simple sky gradient, subtle ground plane, sparse vegetation, clean professional 3D render style',
+                negative: 'buildings, architecture, structure, urban, construction, photorealistic, busy background, complex details, cluttered'
+            }
         };
 
         function applyInpaintStylePreset() {
             const preset = document.getElementById('inpaintStylePreset').value;
             const promptArea = document.getElementById('inpaintPrompt');
+            const negativeArea = document.getElementById('inpaintNegative');
 
             if (preset !== 'custom' && ARCH_STYLE_PRESETS[preset]) {
-                promptArea.value = ARCH_STYLE_PRESETS[preset];
+                promptArea.value = ARCH_STYLE_PRESETS[preset].prompt;
+                if (negativeArea) {
+                    negativeArea.value = ARCH_STYLE_PRESETS[preset].negative;
+                }
             }
-            // If 'custom', leave the prompt as-is for user editing
+            // If 'custom', leave prompts as-is for user editing
+        }
+
+        // ============================================================
+        // SELECTIVE POST-PROCESSING - Apply effects to building or environment
+        // ============================================================
+        const SELECTIVE_PRESETS = {
+            'none': { exposure: 0, contrast: 0, saturation: 0, temperature: 0, sharpness: 0 },
+            'subtle': { exposure: 0, contrast: 0.1, saturation: 0.1, temperature: 0, sharpness: 0.2 },
+            'vivid': { exposure: 0.1, contrast: 0.2, saturation: 0.3, temperature: 0, sharpness: 0.3 },
+            'warm': { exposure: 0.05, contrast: 0.1, saturation: 0.15, temperature: 0.3, sharpness: 0 },
+            'cool': { exposure: 0, contrast: 0.15, saturation: -0.1, temperature: -0.2, sharpness: 0.2 },
+            'dramatic': { exposure: -0.1, contrast: 0.3, saturation: 0.1, temperature: 0, sharpness: 0.3 },
+            'film': { exposure: 0, contrast: 0.15, saturation: -0.1, temperature: 0.1, sharpness: 0 }
+        };
+
+        // Store applied settings per region - these represent what's currently applied
+        const appliedRegionSettings = {
+            environment: { exposure: 0, contrast: 0, saturation: 0, temperature: 0, sharpness: 0 },
+            building: { exposure: 0, contrast: 0, saturation: 0, temperature: 0, sharpness: 0 }
+        };
+
+        function applySelectivePreset() {
+            const preset = document.getElementById('selectivePreset').value;
+            if (SELECTIVE_PRESETS[preset]) {
+                const p = SELECTIVE_PRESETS[preset];
+                document.getElementById('selectiveExposure').value = p.exposure;
+                document.getElementById('selectiveExposureVal').textContent = p.exposure;
+                document.getElementById('selectiveContrast').value = p.contrast;
+                document.getElementById('selectiveContrastVal').textContent = p.contrast;
+                document.getElementById('selectiveSaturation').value = p.saturation;
+                document.getElementById('selectiveSaturationVal').textContent = p.saturation;
+                document.getElementById('selectiveTemperature').value = p.temperature;
+                document.getElementById('selectiveTemperatureVal').textContent = p.temperature;
+                document.getElementById('selectiveSharpness').value = p.sharpness;
+                document.getElementById('selectiveSharpnessVal').textContent = p.sharpness;
+            }
+        }
+
+        // When switching regions, load that region's current settings into sliders
+        function onRegionChange() {
+            const region = document.getElementById('selectiveRegion').value;
+            const settings = appliedRegionSettings[region];
+            document.getElementById('selectiveExposure').value = settings.exposure;
+            document.getElementById('selectiveExposureVal').textContent = settings.exposure;
+            document.getElementById('selectiveContrast').value = settings.contrast;
+            document.getElementById('selectiveContrastVal').textContent = settings.contrast;
+            document.getElementById('selectiveSaturation').value = settings.saturation;
+            document.getElementById('selectiveSaturationVal').textContent = settings.saturation;
+            document.getElementById('selectiveTemperature').value = settings.temperature;
+            document.getElementById('selectiveTemperatureVal').textContent = settings.temperature;
+            document.getElementById('selectiveSharpness').value = settings.sharpness;
+            document.getElementById('selectiveSharpnessVal').textContent = settings.sharpness;
+            document.getElementById('selectivePreset').value = 'none';
+        }
+
+        async function resetSelectivePostProcess() {
+            const status = document.getElementById('selectiveStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Resetting to original...';
+
+            try {
+                // Copy enhanced_original back to postprocessed and enhanced
+                const resp = await fetch('/api/reset_postprocess', { method: 'POST' });
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                // Reset stored settings for both regions
+                appliedRegionSettings.environment = { exposure: 0, contrast: 0, saturation: 0, temperature: 0, sharpness: 0 };
+                appliedRegionSettings.building = { exposure: 0, contrast: 0, saturation: 0, temperature: 0, sharpness: 0 };
+
+                // Reset sliders to 0
+                document.getElementById('selectiveExposure').value = 0;
+                document.getElementById('selectiveExposureVal').textContent = '0';
+                document.getElementById('selectiveContrast').value = 0;
+                document.getElementById('selectiveContrastVal').textContent = '0';
+                document.getElementById('selectiveSaturation').value = 0;
+                document.getElementById('selectiveSaturationVal').textContent = '0';
+                document.getElementById('selectiveTemperature').value = 0;
+                document.getElementById('selectiveTemperatureVal').textContent = '0';
+                document.getElementById('selectiveSharpness').value = 0;
+                document.getElementById('selectiveSharpnessVal').textContent = '0';
+                document.getElementById('selectivePreset').value = 'none';
+
+                status.className = 'status success';
+                status.textContent = 'Reset to original';
+
+                // Update preview
+                if (data.image) {
+                    const preview = document.getElementById('ai-result');
+                    if (preview) {
+                        preview.src = 'data:image/png;base64,' + data.image;
+                    }
+                }
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function applySelectivePostProcess() {
+            const status = document.getElementById('selectiveStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+
+            const region = document.getElementById('selectiveRegion').value;
+            status.textContent = `Applying effects...`;
+
+            // Get current slider values
+            const currentSettings = {
+                exposure: parseFloat(document.getElementById('selectiveExposure').value),
+                contrast: parseFloat(document.getElementById('selectiveContrast').value),
+                saturation: parseFloat(document.getElementById('selectiveSaturation').value),
+                temperature: parseFloat(document.getElementById('selectiveTemperature').value),
+                sharpness: parseFloat(document.getElementById('selectiveSharpness').value)
+            };
+
+            // Store settings for this region
+            appliedRegionSettings[region] = { ...currentSettings };
+
+            try {
+                // Send BOTH region settings to server - it will recompute from original
+                const resp = await fetch('/api/postprocess_both_regions', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        feather: parseInt(document.getElementById('selectiveFeather').value),
+                        environment: appliedRegionSettings.environment,
+                        building: appliedRegionSettings.building
+                    })
+                });
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                status.className = 'status success';
+                status.textContent = `Applied (${data.time.toFixed(1)}s)`;
+
+                // Update preview
+                if (data.image) {
+                    const preview = document.getElementById('ai-result');
+                    if (preview) {
+                        preview.src = 'data:image/png;base64,' + data.image;
+                    }
+                }
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        // ============================================================
+        // EXPORT FOR TRAINING - Extract regions for LoRA training
+        // ============================================================
+        async function exportForTraining() {
+            const status = document.getElementById('trainingStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Extracting regions for training...';
+
+            const projectName = document.getElementById('trainingProjectName').value || 'archviz_render';
+
+            try {
+                const resp = await fetch('/api/export_for_training', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        project_name: projectName,
+                        categories: ['complete_scenes', 'skies', 'vegetation', 'ground'],
+                        min_coverage: 5
+                    })
+                });
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                const count = data.exported ? data.exported.length : 0;
+                status.className = 'status success';
+                status.innerHTML = `Exported ${count} images<br><small>${data.exported.map(e => e.category).join(', ')}</small>`;
+
+                if (data.errors && data.errors.length > 0) {
+                    status.innerHTML += `<br><small style="color:#f88;">Warnings: ${data.errors.join(', ')}</small>`;
+                }
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        async function showTrainingStats() {
+            const status = document.getElementById('trainingStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Counting training images...';
+
+            try {
+                const resp = await fetch('/api/training_stats');
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                let html = '<b>Training Data:</b><br>';
+                let total = 0;
+                for (const [cat, count] of Object.entries(data.counts || {})) {
+                    html += `${cat}: ${count}<br>`;
+                    total += count;
+                }
+                html += `<b>Total: ${total}</b>`;
+
+                status.className = 'status success';
+                status.innerHTML = html;
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
         }
 
         // ============================================================
@@ -3089,6 +3559,7 @@
             status.textContent = `Generating ${target} mask...`;
 
             const feather = parseInt(document.getElementById('aiMaskFeather').value);
+            const sharpen = parseFloat(document.getElementById('aiMaskSharpen').value);
             const method = document.getElementById('aiMaskMethod').value;
 
             try {
@@ -3099,6 +3570,7 @@
                         target: target,
                         method: method,
                         feather: feather,
+                        sharpen: sharpen,
                         invert: false
                     })
                 });

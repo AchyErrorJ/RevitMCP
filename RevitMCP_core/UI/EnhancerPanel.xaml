@@ -1,0 +1,53 @@
+<UserControl x:Class="RevitMCP.UI.EnhancerPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+             mc:Ignorable="d"
+             d:DesignHeight="900" d:DesignWidth="1200">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Status Bar -->
+        <Border Grid.Row="0" Background="#1a1a2e" Padding="8,4">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="StatusText" Grid.Column="0"
+                           Foreground="#888" FontSize="11" VerticalAlignment="Center"
+                           Text="AI Render Enhancer"/>
+
+                <Button x:Name="RefreshBtn" Grid.Column="1"
+                        Content="↻" FontSize="14" Padding="8,2" Margin="4,0"
+                        Click="RefreshBtn_Click" ToolTip="Refresh"
+                        Background="#333" Foreground="#aaa" BorderBrush="#444"/>
+
+                <Button x:Name="OpenExternalBtn" Grid.Column="2"
+                        Content="↗" FontSize="14" Padding="8,2"
+                        Click="OpenExternalBtn_Click" ToolTip="Open in Browser"
+                        Background="#333" Foreground="#aaa" BorderBrush="#444"/>
+            </Grid>
+        </Border>
+
+        <!-- WebView2 Browser -->
+        <wv2:WebView2 x:Name="Browser" Grid.Row="1"/>
+
+        <!-- Loading Overlay -->
+        <Border x:Name="LoadingOverlay" Grid.Row="1" Background="#1a1a2e" Visibility="Visible">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock Text="Starting AI Render Server..."
+                           Foreground="#888" FontSize="14" HorizontalAlignment="Center"/>
+                <TextBlock Text="Please wait..."
+                           Foreground="#666" FontSize="11" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

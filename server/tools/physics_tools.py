@@ -328,61 +328,87 @@ async def analyze_thermal_assembly(
 @mcp.tool()
 @register_tool
 async def calculate_heat_loss(
-    floor_area_sf: float,
-    wall_area_sf: float,
-    window_area_sf: float,
-    ceiling_area_sf: float,
-    wall_r_value: float = 21.0,
-    ceiling_r_value: float = 49.0,
-    window_u_factor: float = 0.30,
-    design_temp_diff_f: float = 70.0,
-    ach50: float = 3.0,
-    ceiling_height_ft: float = 9.0,
+    climate_zone: int,
+    floor_area_sqft: float,
+    wall_area_sqft: float,
+    roof_area_sqft: float,
+    window_area_sqft: float,
+    volume_cuft: float,
+    wall_r_value: float = 13.0,
+    roof_r_value: float = 38.0,
+    window_type: str = "double_pane_low_e",
+    ach_natural: float = 0.35,
     ctx: Context = None
 ) -> str:
     """
     Calculate building heat loss using simplified Manual J method.
 
     Args:
-        floor_area_sf: Floor area in square feet
-        wall_area_sf: Gross wall area in square feet
-        window_area_sf: Window area in square feet
-        ceiling_area_sf: Ceiling area in square feet
-        wall_r_value: Wall assembly R-value
-        ceiling_r_value: Ceiling assembly R-value
-        window_u_factor: Window U-factor
-        design_temp_diff_f: Indoor-outdoor temperature difference
-        ach50: Air changes per hour at 50 Pa (blower door test)
-        ceiling_height_ft: Ceiling height in feet
+        climate_zone: IECC climate zone (1-8)
+        floor_area_sqft: Conditioned floor area in square feet
+        wall_area_sqft: Gross exterior wall area (excluding windows) in square feet
+        roof_area_sqft: Ceiling/roof area in square feet
+        window_area_sqft: Total window area in square feet
+        volume_cuft: Conditioned volume in cubic feet
+        wall_r_value: Wall R-value (default R-13 for 2x4 wall)
+        roof_r_value: Roof/attic R-value (default R-38)
+        window_type: Window type - 'single_pane', 'double_pane_clear', 'double_pane_low_e', 'triple_pane_low_e'
+        ach_natural: Natural air infiltration rate (default 0.35)
 
     Returns:
         JSON with heat loss breakdown and total BTU/hr
     """
+    from physics.thermal import ThermalAnalyzer, ClimateZone, Assembly, Window as ThermalWindow
+
     analyzer = ThermalAnalyzer()
 
+    # Map climate zone integer to enum
+    zone_map = {i: ClimateZone(i) for i in range(1, 9)}
+    zone = zone_map.get(climate_zone, ClimateZone.ZONE_5)
+
+    # Create assemblies from R-values
+    wall_assembly = Assembly(f"Wall R-{wall_r_value}", wall_r_value, 4.5)
+    roof_assembly = Assembly(f"Roof R-{roof_r_value}", roof_r_value, 12.0)
+
+    # Map window type to Window object
+    window_types = {
+        'single_pane': ThermalWindow.single_pane(),
+        'double_pane_clear': ThermalWindow.double_pane_clear(),
+        'double_pane_low_e': ThermalWindow.double_pane_low_e(),
+        'triple_pane_low_e': ThermalWindow.triple_pane_low_e(),
+    }
+    window = window_types.get(window_type, ThermalWindow.double_pane_low_e())
+
     result = analyzer.calculate_heat_loss(
-        floor_area_sf=floor_area_sf,
-        wall_area_sf=wall_area_sf,
-        window_area_sf=window_area_sf,
-        ceiling_area_sf=ceiling_area_sf,
-        wall_r_value=wall_r_value,
-        ceiling_r_value=ceiling_r_value,
-        window_u_factor=window_u_factor,
-        design_temp_diff=design_temp_diff_f,
-        ach50=ach50,
-        ceiling_height_ft=ceiling_height_ft
+        climate_zone=zone,
+        floor_area_sqft=floor_area_sqft,
+        wall_area_sqft=wall_area_sqft,
+        wall_assembly=wall_assembly,
+        roof_area_sqft=roof_area_sqft,
+        roof_assembly=roof_assembly,
+        window_area_sqft=window_area_sqft,
+        window=window,
+        volume_cuft=volume_cuft,
+        ach_natural=ach_natural
     )
 
     return format_response({
         "status": "success",
         "analysis": "heat_loss",
+        "input": {
+            "climate_zone": climate_zone,
+            "floor_area_sqft": floor_area_sqft,
+            "wall_r_value": wall_r_value,
+            "roof_r_value": roof_r_value,
+            "window_type": window_type
+        },
         "result": {
-            "wall_loss_btuh": round(result.wall_loss, 0),
-            "window_loss_btuh": round(result.window_loss, 0),
-            "ceiling_loss_btuh": round(result.ceiling_loss, 0),
-            "infiltration_loss_btuh": round(result.infiltration_loss, 0),
-            "total_loss_btuh": round(result.total_loss, 0),
-            "btuh_per_sf": round(result.btuh_per_sf, 2),
+            "total_btuh": round(result.total_btuh, 0),
+            "envelope_btuh": round(result.envelope_btuh, 0),
+            "infiltration_btuh": round(result.infiltration_btuh, 0),
+            "ventilation_btuh": round(result.ventilation_btuh, 0),
+            "component_breakdown": {k: round(v, 0) for k, v in result.component_breakdown.items()},
+            "btuh_per_sqft": round(result.total_btuh / floor_area_sqft, 2),
             "recommendations": result.recommendations
         }
     })
@@ -395,51 +421,57 @@ async def calculate_heat_loss(
 @mcp.tool()
 @register_tool
 async def analyze_daylighting(
-    room_depth_ft: float,
     room_width_ft: float,
-    ceiling_height_ft: float,
-    window_area_sf: float,
-    window_head_height_ft: float,
-    glazing_vlt: float = 0.70,
-    space_type: str = "office",
+    room_depth_ft: float,
+    room_height_ft: float,
+    window_area_sqft: float,
+    window_height_ft: float,
+    glazing_transmittance: float = 0.6,
     ctx: Context = None
 ) -> str:
     """
-    Analyze daylighting potential for a space.
+    Analyze daylighting potential for a space using BRE daylight factor method.
 
     Args:
-        room_depth_ft: Room depth (perpendicular to window) in feet
-        room_width_ft: Room width (parallel to window) in feet
-        ceiling_height_ft: Ceiling height in feet
-        window_area_sf: Total window area in square feet
-        window_head_height_ft: Window head height from floor
-        glazing_vlt: Visible light transmittance (0-1, typical 0.70)
-        space_type: 'office', 'residential', 'classroom', 'retail', 'warehouse'
+        room_width_ft: Room width (parallel to windows) in feet
+        room_depth_ft: Room depth (perpendicular to windows) in feet
+        room_height_ft: Floor to ceiling height in feet
+        window_area_sqft: Total glazing area in square feet
+        window_height_ft: Head height of window from floor
+        glazing_transmittance: Light transmission of glass (0-1, typical 0.6)
 
     Returns:
-        JSON with daylight factor, daylight zone depth, and recommendations
+        JSON with daylight factor, uniformity, and recommendations
     """
     analyzer = LightingAnalyzer()
 
-    result = analyzer.analyze_daylight(
-        room_depth_ft=room_depth_ft,
+    result = analyzer.calculate_daylight_factor(
         room_width_ft=room_width_ft,
-        ceiling_height_ft=ceiling_height_ft,
-        window_area_sf=window_area_sf,
-        window_head_height_ft=window_head_height_ft,
-        glazing_vlt=glazing_vlt,
-        space_type=space_type
+        room_depth_ft=room_depth_ft,
+        room_height_ft=room_height_ft,
+        window_area_sqft=window_area_sqft,
+        window_height_ft=window_height_ft,
+        glazing_transmittance=glazing_transmittance
     )
+
+    # Calculate window-to-floor ratio
+    floor_area = room_width_ft * room_depth_ft
+    wfr = window_area_sqft / floor_area
 
     return format_response({
         "status": "success",
         "analysis": "daylighting",
+        "input": {
+            "room_dimensions_ft": f"{room_width_ft} x {room_depth_ft} x {room_height_ft}",
+            "window_area_sqft": window_area_sqft,
+            "glazing_transmittance": glazing_transmittance
+        },
         "result": {
-            "daylight_factor_pct": round(result.daylight_factor * 100, 1),
-            "daylight_zone_depth_ft": round(result.daylight_zone_depth, 1),
-            "window_to_floor_ratio": round(result.window_to_floor_ratio, 3),
-            "meets_target": result.meets_target,
-            "target_lux": result.target_lux,
+            "daylight_factor_pct": round(result.daylight_factor_pct, 1),
+            "uniformity_ratio": round(result.uniformity_ratio, 2),
+            "sda_pct": round(result.sda_pct, 1),
+            "meets_criteria": result.meets_criteria,
+            "window_to_floor_ratio": round(wfr, 3),
             "recommendations": result.recommendations
         }
     })
@@ -448,10 +480,11 @@ async def analyze_daylighting(
 @mcp.tool()
 @register_tool
 async def calculate_electric_lighting(
-    room_area_sf: float,
-    target_footcandles: float,
-    fixture_lumens: float = 3000.0,
-    coefficient_of_utilization: float = 0.70,
+    floor_area_sqft: float,
+    space_type: str = "office_general",
+    ceiling_height_ft: float = 9.0,
+    fixture_lumens: int = 3000,
+    fixture_watts: int = 30,
     light_loss_factor: float = 0.85,
     ctx: Context = None
 ) -> str:
@@ -459,33 +492,59 @@ async def calculate_electric_lighting(
     Calculate required electric lighting using lumen method.
 
     Args:
-        room_area_sf: Room area in square feet
-        target_footcandles: Target illumination in footcandles
-        fixture_lumens: Lumens per fixture
-        coefficient_of_utilization: CU factor (0.5-0.9, typical 0.70)
+        floor_area_sqft: Room floor area in square feet
+        space_type: Type of space - 'office_general', 'office_detailed', 'residential_living',
+                   'residential_kitchen', 'residential_bedroom', 'classroom', 'retail',
+                   'warehouse', 'corridor'
+        ceiling_height_ft: Ceiling height in feet (default 9)
+        fixture_lumens: Lumens per fixture (default 3000)
+        fixture_watts: Watts per fixture (default 30)
         light_loss_factor: LLF for maintenance (typical 0.85)
 
     Returns:
         JSON with number of fixtures needed and lighting power density
     """
+    from physics.lighting import LightingAnalyzer, SpaceType
+
     analyzer = LightingAnalyzer()
 
+    # Map string to SpaceType enum
+    space_type_map = {
+        'office_general': SpaceType.OFFICE_GENERAL,
+        'office_detailed': SpaceType.OFFICE_DETAILED,
+        'residential_living': SpaceType.RESIDENTIAL_LIVING,
+        'residential_kitchen': SpaceType.RESIDENTIAL_KITCHEN,
+        'residential_bedroom': SpaceType.RESIDENTIAL_BEDROOM,
+        'classroom': SpaceType.CLASSROOM,
+        'retail': SpaceType.RETAIL,
+        'warehouse': SpaceType.WAREHOUSE,
+        'corridor': SpaceType.CORRIDOR,
+    }
+    space = space_type_map.get(space_type.lower(), SpaceType.OFFICE_GENERAL)
+
     result = analyzer.calculate_electric_lighting(
-        room_area_sf=room_area_sf,
-        target_fc=target_footcandles,
+        floor_area_sqft=floor_area_sqft,
+        space_type=space,
+        ceiling_height_ft=ceiling_height_ft,
         fixture_lumens=fixture_lumens,
-        cu=coefficient_of_utilization,
-        llf=light_loss_factor
+        fixture_watts=fixture_watts,
+        light_loss_factor=light_loss_factor
     )
 
     return format_response({
         "status": "success",
         "analysis": "electric_lighting",
+        "input": {
+            "floor_area_sqft": floor_area_sqft,
+            "space_type": space_type,
+            "fixture_lumens": fixture_lumens,
+            "fixture_watts": fixture_watts
+        },
         "result": {
-            "fixtures_required": result.fixtures_required,
-            "total_lumens": round(result.total_lumens, 0),
-            "watts_per_sf": round(result.watts_per_sf, 2),
-            "achieved_footcandles": round(result.achieved_fc, 1),
+            "recommended_fixtures": result.recommended_fixtures,
+            "required_lumens": round(result.required_lumens, 0),
+            "watts_per_sqft": round(result.watts_per_sqft, 2),
+            "meets_target": result.meets_target,
             "recommendations": result.recommendations
         }
     })
@@ -573,39 +632,87 @@ async def analyze_wall_stc(
 @mcp.tool()
 @register_tool
 async def calculate_reverberation_time(
-    room_volume_cf: float,
+    room_volume_cuft: float,
     surface_areas: Dict[str, float],
-    occupancy_type: str = "office",
+    occupancy_type: str = "office_private",
+    num_occupants: int = 0,
     ctx: Context = None
 ) -> str:
     """
     Calculate room reverberation time (RT60) using Sabine equation.
 
     Args:
-        room_volume_cf: Room volume in cubic feet
+        room_volume_cuft: Room volume in cubic feet
         surface_areas: Dict of surface type to area in SF
-            Example: {"gypsum_wall": 500, "carpet": 200, "acoustic_ceiling": 200}
-        occupancy_type: 'office', 'classroom', 'auditorium', 'restaurant'
+            Valid types: 'drywall', 'concrete', 'carpet', 'acoustic_ceiling', 'glass', 'heavy_curtain'
+            Example: {"drywall": 500, "carpet": 200, "acoustic_ceiling": 200}
+        occupancy_type: Space type - 'residential_bedroom', 'residential_living', 'office_private',
+                       'office_open', 'classroom', 'music_rehearsal', 'auditorium', 'restaurant'
+        num_occupants: Number of people in the room (adds absorption)
 
     Returns:
         JSON with RT60 and acoustic quality assessment
     """
+    from physics.acoustic import AcousticAnalyzer, SurfaceMaterial, OccupancyType
+
     analyzer = AcousticAnalyzer()
 
-    result = analyzer.calculate_rt60(
-        room_volume_cf=room_volume_cf,
-        surface_areas=surface_areas,
-        occupancy_type=occupancy_type
+    # Map surface type strings to SurfaceMaterial objects
+    material_map = {
+        'drywall': SurfaceMaterial.drywall(),
+        'gypsum': SurfaceMaterial.drywall(),
+        'gypsum_wall': SurfaceMaterial.drywall(),
+        'concrete': SurfaceMaterial.concrete(),
+        'carpet': SurfaceMaterial.carpet(),
+        'acoustic_ceiling': SurfaceMaterial.acoustic_ceiling(),
+        'ceiling': SurfaceMaterial.acoustic_ceiling(),
+        'glass': SurfaceMaterial.glass(),
+        'window': SurfaceMaterial.glass(),
+        'heavy_curtain': SurfaceMaterial.heavy_curtain(),
+        'curtain': SurfaceMaterial.heavy_curtain(),
+    }
+
+    # Build surfaces list
+    surfaces = []
+    for surface_type, area in surface_areas.items():
+        material = material_map.get(surface_type.lower(), SurfaceMaterial.drywall())
+        surfaces.append({"material": material, "area_sqft": area})
+
+    # Map occupancy type string to enum
+    occupancy_map = {
+        'residential_bedroom': OccupancyType.RESIDENTIAL_BEDROOM,
+        'residential_living': OccupancyType.RESIDENTIAL_LIVING,
+        'office_private': OccupancyType.OFFICE_PRIVATE,
+        'office_open': OccupancyType.OFFICE_OPEN,
+        'office': OccupancyType.OFFICE_PRIVATE,
+        'classroom': OccupancyType.CLASSROOM,
+        'music_rehearsal': OccupancyType.MUSIC_REHEARSAL,
+        'auditorium': OccupancyType.AUDITORIUM,
+        'restaurant': OccupancyType.RESTAURANT,
+    }
+    occupancy = occupancy_map.get(occupancy_type.lower(), OccupancyType.OFFICE_PRIVATE)
+
+    result = analyzer.calculate_reverberation_time(
+        volume_cuft=room_volume_cuft,
+        surfaces=surfaces,
+        occupancy_type=occupancy,
+        num_occupants=num_occupants
     )
 
     return format_response({
         "status": "success",
         "analysis": "reverberation",
+        "input": {
+            "room_volume_cuft": room_volume_cuft,
+            "surfaces": surface_areas,
+            "occupancy_type": occupancy_type,
+            "num_occupants": num_occupants
+        },
         "result": {
-            "rt60_seconds": round(result.rt60, 2),
-            "target_rt60": round(result.target_rt60, 2),
-            "meets_target": result.meets_target,
-            "total_absorption_sabins": round(result.total_absorption, 1),
+            "rt60_seconds": round(result.rt60_seconds, 2),
+            "target_range": list(result.target_range),
+            "within_target": result.within_target,
+            "rt60_by_frequency": {str(k): round(v, 2) for k, v in result.rt60_by_frequency.items()},
             "recommendations": result.recommendations
         }
     })
@@ -725,8 +832,9 @@ async def get_assembly_details(
 @register_tool
 async def estimate_fasteners(
     assembly_type: str,
-    area_sf: float,
-    linear_ft: float = 0.0,
+    length_ft: float,
+    width_ft: float = 0.0,
+    height_ft: float = 9.0,
     ctx: Context = None
 ) -> str:
     """
@@ -734,31 +842,37 @@ async def estimate_fasteners(
 
     Args:
         assembly_type: 'wall', 'floor', or 'roof'
-        area_sf: Area in square feet
-        linear_ft: Linear feet of assembly (for walls, use perimeter)
+        length_ft: Length of assembly in feet (wall length, floor/roof length)
+        width_ft: Width in feet (for floor/roof, ignored for walls)
+        height_ft: Height in feet (for walls, default 9ft)
 
     Returns:
         JSON with fastener schedule and quantities
     """
+    import math
     estimator = FastenerEstimator()
 
     if assembly_type == "wall":
         schedule = estimator.estimate_wall_fasteners(
-            wall_area_sf=area_sf,
-            wall_height_ft=9.0,
+            wall_length_ft=length_ft,
+            wall_height_ft=height_ft,
             stud_spacing_in=16
         )
+        area_sf = length_ft * height_ft
     elif assembly_type == "floor":
         schedule = estimator.estimate_floor_fasteners(
-            floor_area_sf=area_sf,
+            floor_length_ft=length_ft,
+            floor_width_ft=width_ft,
             joist_spacing_in=16
         )
+        area_sf = length_ft * width_ft
     elif assembly_type == "roof":
         schedule = estimator.estimate_roof_fasteners(
-            roof_area_sf=area_sf,
-            rafter_spacing_in=24,
-            pitch=6.0
+            roof_length_ft=length_ft,
+            roof_width_ft=width_ft,
+            rafter_spacing_in=24
         )
+        area_sf = length_ft * width_ft
     else:
         return format_response({
             "status": "error",
@@ -766,25 +880,40 @@ async def estimate_fasteners(
             "valid_types": ["wall", "floor", "roof"]
         })
 
+    # Build fastener summary
+    fasteners = {}
+    if schedule.framing_nails:
+        for nail_type, qty in schedule.framing_nails.items():
+            fasteners[f"framing_{nail_type}"] = qty
+    if schedule.sheathing_nails:
+        for nail_type, qty in schedule.sheathing_nails.items():
+            fasteners[f"sheathing_{nail_type}"] = qty
+    if schedule.drywall_screws > 0:
+        fasteners["drywall_screws"] = schedule.drywall_screws
+    if schedule.siding_fasteners > 0:
+        fasteners["siding_fasteners"] = schedule.siding_fasteners
+    if schedule.roofing_fasteners > 0:
+        fasteners["roofing_fasteners"] = schedule.roofing_fasteners
+    if schedule.subfloor_fasteners > 0:
+        fasteners["subfloor_fasteners"] = schedule.subfloor_fasteners
+
+    # Build connector summary
+    connectors = {}
+    for connector, qty in schedule.connectors:
+        connectors[connector.type.value] = {
+            "quantity": qty,
+            "model": connector.model
+        }
+
     return format_response({
         "status": "success",
         "fastener_schedule": {
             "assembly_type": assembly_type,
+            "dimensions_ft": f"{length_ft} x {width_ft if assembly_type != 'wall' else height_ft}",
             "area_sf": area_sf,
-            "fasteners": {
-                f.fastener_type.value: {
-                    "quantity": f.quantity,
-                    "description": f.description
-                }
-                for f in schedule.fasteners
-            },
-            "connectors": {
-                c.connector_type.value: {
-                    "quantity": c.quantity,
-                    "model": c.model
-                }
-                for c in schedule.connectors
-            }
+            "fasteners": fasteners,
+            "connectors": connectors,
+            "estimated_cost": round(schedule.total_fastener_cost(), 2)
         }
     })
 

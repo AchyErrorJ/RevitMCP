@@ -185,15 +185,64 @@ class ArchitecturalPostProcessor:
     def _apply_grain(self, image: Image.Image, strength: float) -> Image.Image:
         """Apply film grain."""
         img = np.array(image).astype(np.float32)
-        
+
         # Generate noise
         noise = np.random.normal(0, strength * 25, img.shape)
-        
+
         # Add noise
         img = img + noise
         img = np.clip(img, 0, 255)
-        
+
         return Image.fromarray(img.astype(np.uint8))
+
+    def process_masked(
+        self,
+        image: Image.Image,
+        mask: Image.Image,
+        invert_mask: bool = False,
+        feather: int = 10,
+        **kwargs
+    ) -> Image.Image:
+        """
+        Apply post-processing only to masked region.
+
+        Args:
+            image: Input image
+            mask: Mask image (white = affected area)
+            invert_mask: If True, affect the black area instead
+            feather: Edge feathering in pixels
+            **kwargs: All standard process() parameters
+
+        Returns:
+            Image with selective post-processing applied
+        """
+        # Ensure same size
+        if mask.size != image.size:
+            mask = mask.resize(image.size, Image.Resampling.LANCZOS)
+
+        # Convert mask to float
+        mask_np = np.array(mask.convert('L')).astype(np.float32) / 255.0
+
+        # Invert if needed
+        if invert_mask:
+            mask_np = 1.0 - mask_np
+
+        # Feather the mask edges
+        if feather > 0:
+            mask_np = ndimage.gaussian_filter(mask_np, sigma=feather / 2)
+
+        # Process the full image
+        processed = self.process(image, **kwargs)
+
+        # Blend original and processed using mask
+        original_np = np.array(image).astype(np.float32)
+        processed_np = np.array(processed).astype(np.float32)
+        mask_3d = mask_np[:, :, np.newaxis]
+
+        result_np = original_np * (1 - mask_3d) + processed_np * mask_3d
+        result_np = np.clip(result_np, 0, 255).astype(np.uint8)
+
+        return Image.fromarray(result_np)
 
 
 # Presets for quick access

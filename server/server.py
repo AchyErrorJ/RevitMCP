@@ -11,6 +11,9 @@ import json
 # Connect to your Orchestrator
 from client_orchestrator import create_orchestrator
 
+# Import all registered MCP tools
+from tools import TOOL_FUNCTIONS
+
 
 # =============================================================================
 # CHAT RESPONSE FORMATTING
@@ -305,6 +308,45 @@ TOOL_REGISTRY = {
                 {"name": "delete_element", "description": "Delete a single element"},
                 {"name": "delete_elements", "description": "Delete multiple elements"},
             ]
+        },
+        "physics_structural": {
+            "description": "Structural analysis - beams, columns, floors",
+            "tools": [
+                {"name": "analyze_beam", "description": "Analyze beam for bending/deflection"},
+                {"name": "analyze_column", "description": "Analyze column for buckling"},
+                {"name": "analyze_floor_system", "description": "Analyze floor joist system"},
+            ]
+        },
+        "physics_thermal": {
+            "description": "Thermal analysis - R-values, heat loss, condensation",
+            "tools": [
+                {"name": "analyze_thermal_assembly", "description": "Get R-value, U-factor, condensation risk"},
+                {"name": "calculate_heat_loss", "description": "Calculate building heat loss (Manual J)"},
+                {"name": "list_assembly_presets", "description": "List wall/floor/roof assembly presets"},
+                {"name": "get_assembly_details", "description": "Get layer-by-layer assembly breakdown"},
+            ]
+        },
+        "physics_lighting": {
+            "description": "Lighting analysis - daylighting, electric lighting",
+            "tools": [
+                {"name": "analyze_daylighting", "description": "Calculate daylight factor"},
+                {"name": "calculate_electric_lighting", "description": "Calculate fixture requirements"},
+            ]
+        },
+        "physics_acoustic": {
+            "description": "Acoustic analysis - STC, reverberation",
+            "tools": [
+                {"name": "analyze_wall_stc", "description": "Estimate wall STC rating"},
+                {"name": "calculate_reverberation_time", "description": "Calculate room RT60"},
+            ]
+        },
+        "physics_materials": {
+            "description": "Materials and construction takeoff",
+            "tools": [
+                {"name": "list_materials", "description": "List material thermal properties"},
+                {"name": "estimate_fasteners", "description": "Estimate fastener quantities"},
+                {"name": "check_ifc_support", "description": "Check IFC import availability"},
+            ]
         }
     }
 }
@@ -313,7 +355,14 @@ TOOL_REGISTRY = {
 @app.get("/list-tools")
 async def list_tools():
     """Return all available tools organized by category"""
-    return TOOL_REGISTRY
+    # Combine static registry with dynamically registered tools
+    result = dict(TOOL_REGISTRY)
+
+    # Add all MCP tools count
+    result["mcp_tools_count"] = len(TOOL_FUNCTIONS)
+    result["mcp_tools"] = sorted(TOOL_FUNCTIONS.keys())
+
+    return result
 
 
 @app.get("/tools/{category}")
@@ -323,6 +372,57 @@ async def list_tools_by_category(category: str):
     if not cat_data:
         return {"error": f"Unknown category: {category}", "available": list(TOOL_REGISTRY["categories"].keys())}
     return cat_data
+
+
+class MCPToolRequest(BaseModel):
+    """Request model for MCP tool calls"""
+    tool_name: str
+    arguments: Dict[str, Any] = {}
+
+
+@app.post("/mcp/call")
+async def call_mcp_tool(request: MCPToolRequest):
+    """Call an MCP tool directly"""
+    tool_name = request.tool_name
+    arguments = request.arguments
+
+    if tool_name not in TOOL_FUNCTIONS:
+        return {
+            "status": "error",
+            "message": f"Unknown tool: {tool_name}",
+            "available_tools": sorted(TOOL_FUNCTIONS.keys())
+        }
+
+    try:
+        tool_func = TOOL_FUNCTIONS[tool_name]
+        # Call the async tool function
+        result = await tool_func(**arguments)
+        return {
+            "status": "success",
+            "tool": tool_name,
+            "result": json.loads(result) if isinstance(result, str) else result
+        }
+    except Exception as e:
+        return {
+            "status": "error",
+            "tool": tool_name,
+            "message": str(e)
+        }
+
+
+@app.get("/mcp/tools")
+async def list_mcp_tools():
+    """List all MCP tools with their docstrings"""
+    tools = {}
+    for name, func in TOOL_FUNCTIONS.items():
+        tools[name] = {
+            "name": name,
+            "description": (func.__doc__ or "").split("\n")[0].strip()
+        }
+    return {
+        "count": len(tools),
+        "tools": tools
+    }
 
 
 # --- 3. UPDATED: Real Log Stream ---
