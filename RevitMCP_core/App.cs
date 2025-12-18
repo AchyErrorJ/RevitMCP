@@ -103,6 +103,10 @@ namespace RevitMCP
                 PushButtonData btnSettings = new PushButtonData("cmdSettings", "Settings\n& Config", assemblyPath, "RevitMCP.ShowSettingsCommand");
                 btnSettings.ToolTip = "Configure API Key, Library Path, and Database Indexing.";
 
+                // AI Enhancer
+                PushButtonData btnEnhancer = new PushButtonData("cmdAIEnhancer", "AI\nEnhancer", assemblyPath, "RevitMCP.OpenAIEnhancerCommand");
+                btnEnhancer.ToolTip = "Open AI Render Enhancer - Generate environments, upscale renders, and enhance architectural visualizations.";
+
                 // Server Control
                 PushButtonData btnStartServer = new PushButtonData("cmdStartServer", "Start Server", assemblyPath, "RevitMCP.StartServerCommand");
                 btnStartServer.ToolTip = "Start the AI Brain manually";
@@ -121,8 +125,109 @@ namespace RevitMCP
 
                 panel.AddItem(btnData);
                 panel.AddItem(btnSettings);
+                panel.AddItem(btnEnhancer);
             }
             catch { }
+        }
+    }
+
+    // ---- COMMAND TO OPEN AI ENHANCER ----
+    [Transaction(TransactionMode.Manual)]
+    public class OpenAIEnhancerCommand : IExternalCommand
+    {
+        private static Process _renderServerProcess;
+        private const string RENDER_SERVER_URL = "http://localhost:5000";
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                // Check if server is already running
+                if (!IsServerRunning())
+                {
+                    // Start the render server
+                    if (!StartRenderServer())
+                    {
+                        TaskDialog.Show("AI Enhancer",
+                            "Could not start the AI Render Server.\n\n" +
+                            "Please start it manually:\n" +
+                            @"X:\ARCH\Software\RevitMCP-rendering\server\start_render_server.bat");
+                        return Result.Failed;
+                    }
+
+                    // Wait for server to be ready
+                    System.Threading.Thread.Sleep(2000);
+                }
+
+                // Open browser to render UI
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = RENDER_SERVER_URL,
+                    UseShellExecute = true
+                });
+
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("AI Enhancer Error", ex.Message);
+                return Result.Failed;
+            }
+        }
+
+        private bool IsServerRunning()
+        {
+            try
+            {
+                using (var client = new HttpClient())
+                {
+                    client.Timeout = TimeSpan.FromSeconds(2);
+                    var response = client.GetAsync(RENDER_SERVER_URL).Result;
+                    return response.IsSuccessStatusCode;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool StartRenderServer()
+        {
+            try
+            {
+                string[] possiblePaths = new string[]
+                {
+                    @"X:\ARCH\Software\RevitMCP-rendering\server\start_render_server.bat",
+                    @"C:\RevitMCP\server\start_render_server.bat",
+                    Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "start_render_server.bat")
+                };
+
+                string batPath = null;
+                foreach (string path in possiblePaths)
+                {
+                    if (File.Exists(path))
+                    {
+                        batPath = path;
+                        break;
+                    }
+                }
+
+                if (batPath == null) return false;
+
+                _renderServerProcess = Process.Start(new ProcessStartInfo
+                {
+                    FileName = batPath,
+                    UseShellExecute = true,
+                    WindowStyle = ProcessWindowStyle.Minimized
+                });
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 

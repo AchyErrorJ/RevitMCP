@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>RevitMCP</Name>
+    <Assembly>C:\RevitMCP\RevitMCP.dll</Assembly>
+    <FullClassName>RevitMCP.App</FullClassName>
+    <ClientId>9B0E3540-3C6F-4C43-868F-92F906703022</ClientId>
+    <VendorId>RevitMCP</VendorId>
+    <VendorDescription>RevitMCP AI Assistant</VendorDescription>
+  </AddIn>
+</RevitAddIns>

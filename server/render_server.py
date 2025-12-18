@@ -1192,7 +1192,237 @@ def api_postprocess():
         import traceback
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
-    
+
+
+@app.route('/api/postprocess_both_regions', methods=['POST'])
+def api_postprocess_both_regions():
+    """
+    Apply post-processing to both regions from the original image.
+
+    This recomputes the result fresh each time, so sliders represent
+    absolute values relative to the original, not stacked deltas.
+
+    POST body:
+        feather: Edge feathering in pixels
+        environment: {exposure, contrast, saturation, temperature, sharpness}
+        building: {exposure, contrast, saturation, temperature, sharpness}
+    """
+    data = request.json or {}
+
+    feather = int(data.get('feather', 10))
+    env_settings = data.get('environment', {})
+    bld_settings = data.get('building', {})
+
+    # Find the mask
+    mask_path = state.out_dir / "ai_mask.png"
+    if not mask_path.exists():
+        mask_path = state.out_dir / "element_mask.png"
+    if not mask_path.exists():
+        return jsonify({"error": "No mask available. Generate an AI mask first."}), 400
+
+    # Get ORIGINAL image - always start fresh
+    original_path = state.out_dir / "enhanced_original.png"
+    if not original_path.exists():
+        original_path = state.out_dir / "enhanced.png"
+    if not original_path.exists():
+        original_path = state.out_dir / "base.png"
+
+    if not original_path.exists():
+        return jsonify({"error": "No image to process"}), 400
+
+    t0 = time.time()
+
+    try:
+        pp = get_postprocessor()
+
+        img = Image.open(original_path).convert('RGB')
+        mask = Image.open(mask_path).convert('L')
+
+        # Check if environment has any non-zero settings
+        env_has_effects = any(env_settings.get(k, 0) != 0 for k in ['exposure', 'contrast', 'saturation', 'temperature', 'sharpness'])
+
+        # Check if building has any non-zero settings
+        bld_has_effects = any(bld_settings.get(k, 0) != 0 for k in ['exposure', 'contrast', 'saturation', 'temperature', 'sharpness'])
+
+        result = img
+
+        # Apply environment effects (mask as-is: white = environment)
+        if env_has_effects:
+            result = pp.process_masked(
+                image=result,
+                mask=mask,
+                invert_mask=False,  # white = environment
+                feather=feather,
+                exposure=float(env_settings.get('exposure', 0)),
+                contrast=float(env_settings.get('contrast', 0)),
+                saturation=float(env_settings.get('saturation', 0)),
+                temperature=float(env_settings.get('temperature', 0)),
+                sharpness=float(env_settings.get('sharpness', 0))
+            )
+
+        # Apply building effects (invert mask: black becomes white = building)
+        if bld_has_effects:
+            result = pp.process_masked(
+                image=result,
+                mask=mask,
+                invert_mask=True,  # black = building
+                feather=feather,
+                exposure=float(bld_settings.get('exposure', 0)),
+                contrast=float(bld_settings.get('contrast', 0)),
+                saturation=float(bld_settings.get('saturation', 0)),
+                temperature=float(bld_settings.get('temperature', 0)),
+                sharpness=float(bld_settings.get('sharpness', 0))
+            )
+
+        # Save
+        output_path = state.out_dir / "postprocessed.png"
+        result.save(output_path)
+        result.save(state.out_dir / "enhanced.png")
+
+        # Return as base64
+        buffer = io.BytesIO()
+        result.save(buffer, format='PNG')
+        result_b64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": time.time() - t0,
+            "image": result_b64
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/reset_postprocess', methods=['POST'])
+def api_reset_postprocess():
+    """Reset postprocessed image back to original enhanced result."""
+    import shutil
+
+    # Find the original
+    original_path = state.out_dir / "enhanced_original.png"
+    if not original_path.exists():
+        original_path = state.out_dir / "enhanced.png"
+    if not original_path.exists():
+        original_path = state.out_dir / "base.png"
+
+    if not original_path.exists():
+        return jsonify({"error": "No original image found"}), 400
+
+    try:
+        # Copy original to postprocessed and enhanced
+        img = Image.open(original_path)
+        img.save(state.out_dir / "postprocessed.png")
+        img.save(state.out_dir / "enhanced.png")
+
+        with open(original_path, 'rb') as f:
+            result_b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "image": result_b64
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/postprocess_masked', methods=['POST'])
+def api_postprocess_masked():
+    """
+    Apply post-processing only to a specific region (building or environment).
+
+    Uses the AI-generated mask to selectively apply effects.
+
+    POST body:
+        region: "building" or "environment" - which area to affect
+        feather: Edge feathering in pixels (default 10)
+        preset: Optional preset name (subtle, vivid, warm, cool, dramatic, etc.)
+        ...individual settings (exposure, contrast, saturation, temperature, etc.)
+    """
+    data = request.json or {}
+
+    region = data.get('region', 'environment')  # 'building' or 'environment'
+    feather = int(data.get('feather', 10))
+
+    # Get preset or individual settings
+    preset_name = data.get('preset', 'none')
+    settings = POSTPROCESS_PRESETS.get(preset_name, {}).copy()
+
+    # Override with any individual settings
+    for key in ['exposure', 'contrast', 'saturation', 'temperature', 'vibrance',
+                'bloom_intensity', 'bloom_threshold', 'vignette', 'grain', 'sharpness',
+                'ao_strength', 'edge_darkening', 'shadow_boost', 'depth_fog', 'dof_amount', 'dof_focus']:
+        if key in data:
+            settings[key] = float(data[key])
+
+    # Find the mask
+    mask_path = state.out_dir / "ai_mask.png"
+    if not mask_path.exists():
+        mask_path = state.out_dir / "element_mask.png"
+    if not mask_path.exists():
+        return jsonify({"error": "No mask available. Generate an AI mask first."}), 400
+
+    # Get image to process - use CURRENT result so effects can stack
+    # Priority: postprocessed (current working image) > enhanced > base
+    input_path = state.out_dir / "postprocessed.png"
+    if not input_path.exists():
+        input_path = state.out_dir / "enhanced.png"
+    if not input_path.exists():
+        input_path = state.out_dir / "base.png"
+
+    if not input_path.exists():
+        return jsonify({"error": "No image to process"}), 400
+
+    t0 = time.time()
+
+    try:
+        pp = get_postprocessor()
+
+        img = Image.open(input_path).convert('RGB')
+        mask = Image.open(mask_path).convert('L')
+
+        # Determine if we should invert the mask
+        # Our masks are typically: white = environment (to be inpainted), black = building
+        # For "environment" region: use mask as-is (white = affected)
+        # For "building" region: invert mask (black becomes white = affected)
+        invert = (region == 'building')
+
+        print(f"Masked post-process: region={region}, invert={invert}, feather={feather}")
+        print(f"  Settings: {settings}")
+
+        # Apply masked processing
+        result = pp.process_masked(
+            image=img,
+            mask=mask,
+            invert_mask=invert,
+            feather=feather,
+            **settings
+        )
+
+        # Save
+        output_path = state.out_dir / "postprocessed.png"
+        result.save(output_path)
+        result.save(state.out_dir / "enhanced.png")
+
+        with open(output_path, 'rb') as f:
+            result_b64 = base64.b64encode(f.read()).decode('utf-8')
+
+        return jsonify({
+            "status": "ok",
+            "time": time.time() - t0,
+            "image": result_b64,
+            "region": region,
+            "preset": preset_name
+        })
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route('/api/upscale', methods=['POST'])
 def api_upscale():
     """
@@ -1742,6 +1972,10 @@ def api_inpaint_environment():
 def get_channel(name):
     p = state.out_dir / f"{name}.png"
     if p.exists():
+        # Check if download is requested
+        if request.args.get('download'):
+            return send_file(p, mimetype='image/png', as_attachment=True,
+                           download_name=f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.png")
         return send_file(p, mimetype='image/png')
     return "Not found", 404
 
