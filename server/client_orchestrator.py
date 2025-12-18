@@ -641,7 +641,7 @@ class PlanExecutor:
                 ],
                 "listing": [
                     "list_levels", "list_walls", "list_wall_types", "list_door_types",
-                    "list_window_types", "list_views", "list_families", "list_elements"
+                    "list_window_types", "list_views", "list_families", "list_elements", "list_schedules"
                 ],
                 "discovery": [
                     "analyze_geometry_bounds", "get_revit_status", "get_revit_model_info"
@@ -655,6 +655,14 @@ class PlanExecutor:
                 "details": [
                     "create_assembly_wall", "create_explosion_view", "generate_section_detail",
                     "list_construction_assemblies", "get_assembly_info"
+                ],
+                "schedules": [
+                    "create_schedule", "list_schedules", "get_schedulable_fields", "add_schedule_fields",
+                    "set_schedule_filter", "set_schedule_grouping", "set_schedule_sorting",
+                    "get_schedule_data", "remove_schedule_field", "delete_schedule"
+                ],
+                "assemblies": [
+                    "list_wall_type_layers", "create_wall_type", "duplicate_wall_type", "create_assembly_view"
                 ],
                 "configuration": [
                     "configure_models", "test_models"
@@ -1608,8 +1616,14 @@ Example for walls:
             "list floor types": {"tool": "list_floor_types", "args": {}},
             "list roof types": {"tool": "list_roof_types", "args": {}},
             "list families": {"tool": "list_families", "args": {}},
+            "list schedules": {"tool": "list_schedules", "args": {}},
             "get selection": {"tool": "get_selected_elements", "args": {}},
             "what is selected": {"tool": "get_selected_elements", "args": {}},
+            "list tools": {"tool": "list_available_tools", "args": {}},
+            "list all tools": {"tool": "list_available_tools", "args": {}},
+            "available tools": {"tool": "list_available_tools", "args": {}},
+            "what tools": {"tool": "list_available_tools", "args": {}},
+            "show tools": {"tool": "list_available_tools", "args": {}},
         }
         
         for trigger, tool_call in direct_commands.items():
