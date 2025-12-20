@@ -3,6 +3,8 @@ QBD (Question Based Design) Session Management
 ================================================
 Interview-style workflow for guided building design.
 Sessions persist across browser refreshes.
+
+Uses relationship-based layout generation for floor plans.
 """
 
 import json
@@ -11,6 +13,14 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Any, Optional
+
+# Import relationship-based layout generator
+try:
+    from qbd_layout_generator import generate_qbd_plan
+    USE_RELATIONSHIP_LAYOUT = True
+except ImportError:
+    USE_RELATIONSHIP_LAYOUT = False
+    print("[QBD] Warning: qbd_layout_generator not available, using legacy mode")
 
 
 # Session storage location
@@ -390,6 +400,17 @@ class QBDSession:
     def generate_plan(self) -> List[Dict]:
         """Generate execution plan from collected answers"""
         answers = self.answers
+
+        # Use relationship-based layout if available
+        if USE_RELATIONSHIP_LAYOUT:
+            print("[QBD] Using relationship-based layout generator")
+            return generate_qbd_plan(answers)
+
+        # Fallback to legacy mode
+        return self._generate_legacy_plan(answers)
+
+    def _generate_legacy_plan(self, answers: Dict) -> List[Dict]:
+        """Legacy plan generation (room list based)"""
 
         # Determine dimensions
         sqft = int(answers.get("sqft", answers.get("com_sqft", answers.get("mixed_sqft", "1200"))))

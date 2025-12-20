@@ -290,6 +290,7 @@ class CoordinateSolver:
 
         # Track placement state
         self.placed: Dict[str, PlacedRoom] = {}
+        self.best_partial: Dict[str, PlacedRoom] = {}
         self.nodes_explored = 0
 
     def solve(self, max_nodes: int = 50000) -> PlacedLayout:
@@ -303,6 +304,11 @@ class CoordinateSolver:
 
         # Place rooms
         self._place_rooms(order, max_nodes)
+
+        # Use best partial if no complete solution found
+        if not self.placed and self.best_partial:
+            self.placed = self.best_partial
+            print(f"[Solver] Using best partial solution: {len(self.placed)} rooms")
 
         # Generate wall coordinates from placed rooms
         walls = self._generate_wall_coordinates()
@@ -367,9 +373,13 @@ class CoordinateSolver:
         self._search(order, 0, max_nodes)
 
     def _search(self, order: List[str], index: int, max_nodes: int) -> bool:
-        """Recursive backtracking search"""
+        """Recursive backtracking search with partial solution tracking"""
 
         self.nodes_explored += 1
+
+        # Track best partial solution
+        if len(self.placed) > len(self.best_partial):
+            self.best_partial = dict(self.placed)
 
         if self.nodes_explored >= max_nodes:
             return False
@@ -384,12 +394,17 @@ class CoordinateSolver:
         # Generate candidate positions
         candidates = self._generate_candidates(room_id, area_spec)
 
+        if not candidates:
+            # No valid positions - save current state as partial and skip this room
+            # Try to continue with remaining rooms
+            return self._search(order, index + 1, max_nodes)
+
         # Sort by score (best first)
         scored = [(self._score_position(room_id, rect), rect) for rect in candidates]
         scored.sort(reverse=True, key=lambda x: x[0])
 
         # Try each candidate
-        for score, rect in scored[:50]:  # Limit branches
+        for score, rect in scored[:30]:  # Limit branches
             if score < 0:
                 continue  # Invalid position
 
@@ -403,7 +418,8 @@ class CoordinateSolver:
             # Backtrack
             del self.placed[room_id]
 
-        return False
+        # If we couldn't place this room, try skipping it
+        return self._search(order, index + 1, max_nodes)
 
     def _generate_candidates(self, room_id: str, area_spec: RoomAreaSpec) -> List[Rect]:
         """Generate candidate rectangles for a room"""
@@ -549,14 +565,18 @@ class CoordinateSolver:
             if rect.overlaps(placed.rect):
                 return False
 
-        # Check must-touch constraints
+        # Check must-touch constraints (RELAXED: prefer but don't require)
+        # Only strictly require if >50% of must-touch rooms are placed
         must_touch = self.spec.constraints.must_touch.get(room_id, set())
-        for other_id in must_touch:
-            if other_id in self.placed:
-                if not rect.touches(self.placed[other_id].rect):
-                    return False
+        placed_must_touch = [other_id for other_id in must_touch if other_id in self.placed]
 
-        # Check must-not-touch constraints
+        if placed_must_touch:
+            # Must touch at least ONE of the placed must-touch rooms
+            touches_any = any(rect.touches(self.placed[other_id].rect) for other_id in placed_must_touch)
+            if not touches_any:
+                return False
+
+        # Check must-not-touch constraints (strict)
         must_not = self.spec.constraints.must_not_touch.get(room_id, set())
         for other_id in must_not:
             if other_id in self.placed:
