@@ -50,6 +50,65 @@ except ImportError as e:
 
 print("Modules loaded")
 
+# ============================================================
+# GPU MEMORY OPTIMIZATION (8GB VRAM)
+# ============================================================
+import gc
+
+# Check for xformers (20-40% speedup, less VRAM)
+XFORMERS_AVAILABLE = False
+try:
+    import xformers
+    XFORMERS_AVAILABLE = True
+    print("✅ xformers available - memory efficient attention enabled")
+except ImportError:
+    print("⚠️ xformers not installed - using standard attention")
+
+
+def optimize_pipeline(pipe, device="cuda"):
+    """Apply all memory optimizations for 8GB VRAM."""
+    if not torch.cuda.is_available():
+        return pipe
+
+    pipe = pipe.to(device)
+
+    # Enable xformers if available (significant speedup and memory savings)
+    if XFORMERS_AVAILABLE:
+        try:
+            pipe.enable_xformers_memory_efficient_attention()
+            print("    ✅ xformers memory efficient attention enabled")
+        except Exception as e:
+            print(f"    ⚠️ xformers failed: {e}")
+
+    # Attention slicing (reduces VRAM by processing in chunks)
+    try:
+        pipe.enable_attention_slicing(1)
+    except Exception:
+        pass
+
+    # VAE optimizations (significant memory savings for large images)
+    if hasattr(pipe, 'vae') and pipe.vae is not None:
+        try:
+            pipe.vae.enable_slicing()
+            pipe.vae.enable_tiling()
+        except Exception:
+            pass
+
+    # Clear CUDA cache after optimization
+    torch.cuda.empty_cache()
+    gc.collect()
+
+    return pipe
+
+
+def clear_vram():
+    """Aggressively clear VRAM between operations."""
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
+    gc.collect()
+
+
 app = Flask(__name__)
 CORS(app)
 # Add this global to store Revit camera
@@ -3398,9 +3457,10 @@ def revit_enhance_with_mask():
                     torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
                     variant="fp16" if torch.cuda.is_available() else None
                 )
+                pipe = optimize_pipeline(pipe)
                 if torch.cuda.is_available():
-                    pipe = pipe.to("cuda")
                     pipe.enable_model_cpu_offload()
+                clear_vram()
 
                 # SDXL uses 1024x1024
                 target_size = (1024, 1024)
@@ -3424,8 +3484,8 @@ def revit_enhance_with_mask():
                     "runwayml/stable-diffusion-inpainting",
                     torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
                 )
-                if torch.cuda.is_available():
-                    pipe = pipe.to("cuda")
+                pipe = optimize_pipeline(pipe)
+                clear_vram()
 
                 # SD 1.5 uses 512x512
                 target_size = (512, 512)
@@ -3461,8 +3521,8 @@ def revit_enhance_with_mask():
                 "runwayml/stable-diffusion-v1-5",
                 torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
             )
-            if torch.cuda.is_available():
-                pipe = pipe.to("cuda")
+            pipe = optimize_pipeline(pipe)
+            clear_vram()
 
             target_size = (512, 512)
             base_resized = base_img.resize(target_size, Image.LANCZOS)
@@ -3627,9 +3687,10 @@ def revit_enhance_with_mask():
                 controlnet=controlnet,
                 torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
             )
+            pipe = optimize_pipeline(pipe)
             if torch.cuda.is_available():
-                pipe = pipe.to("cuda")
                 pipe.enable_model_cpu_offload()
+            clear_vram()
 
             # Use larger resolution while maintaining aspect ratio (768 max dimension)
             # This significantly improves quality over fixed 512x512
@@ -3699,6 +3760,9 @@ def revit_enhance_with_mask():
         # Save result
         result_path = state.out_dir / "enhanced.png"
         result.save(result_path)
+
+        # Free VRAM after generation
+        clear_vram()
 
         elapsed = time.time() - t0
 

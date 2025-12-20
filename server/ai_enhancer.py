@@ -1,8 +1,9 @@
 # ai_enhancer.py
 import torch
+import gc
 from diffusers import (
     StableDiffusionControlNetImg2ImgPipeline,
-    ControlNetModel, 
+    ControlNetModel,
     UniPCMultistepScheduler,
     AutoencoderKL
 )
@@ -11,6 +12,51 @@ import numpy as np
 from pathlib import Path
 
 print("=== AI_ENHANCER MODULE LOADED ===")
+
+# Check for xformers
+XFORMERS_AVAILABLE = False
+try:
+    import xformers
+    XFORMERS_AVAILABLE = True
+    print("  ✅ xformers available - memory efficient attention enabled")
+except ImportError:
+    print("  ⚠️ xformers not installed - using standard attention")
+
+
+def optimize_pipeline(pipe, device="cuda"):
+    """Apply all memory optimizations for 8GB VRAM."""
+    pipe.to(device)
+
+    # Enable xformers if available (20-40% speedup, less VRAM)
+    if XFORMERS_AVAILABLE:
+        try:
+            pipe.enable_xformers_memory_efficient_attention()
+            print("    ✅ xformers memory efficient attention enabled")
+        except Exception as e:
+            print(f"    ⚠️ xformers failed: {e}")
+
+    # Attention slicing (reduces VRAM by processing in chunks)
+    pipe.enable_attention_slicing(1)
+
+    # VAE optimizations
+    if hasattr(pipe, 'vae'):
+        pipe.vae.enable_slicing()
+        pipe.vae.enable_tiling()
+
+    # Clear CUDA cache
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        gc.collect()
+
+    return pipe
+
+
+def clear_vram():
+    """Aggressively clear VRAM between operations."""
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
+    gc.collect()
 
 class ChannelEnhancer:
     """AI enhancement that preserves structure, only enhances materials and lighting."""
@@ -36,13 +82,10 @@ class ChannelEnhancer:
         
         # Better scheduler for quality
         self.pipe.scheduler = UniPCMultistepScheduler.from_config(self.pipe.scheduler.config)
-        self.pipe.to("cuda")
-        
-        # Memory optimizations
-        self.pipe.enable_attention_slicing(1)
-        self.pipe.vae.enable_slicing()
-        self.pipe.vae.enable_tiling()
-        
+
+        # Apply all memory optimizations for 8GB VRAM
+        self.pipe = optimize_pipeline(self.pipe, device="cuda")
+
         print("Enhancer ready!")
     
     def enhance(
@@ -97,8 +140,8 @@ class ChannelEnhancer:
         if seed is not None:
             generator = torch.Generator("cuda").manual_seed(seed)
         
-        torch.cuda.empty_cache()
-        
+        clear_vram()
+
         # Generate with both ControlNet (structure) and Img2Img (base preservation)
         result = self.pipe(
             prompt=prompt,
@@ -165,7 +208,7 @@ class ChannelEnhancer:
         if seed is not None:
             generator = torch.Generator("cuda").manual_seed(seed)
 
-        torch.cuda.empty_cache()
+        clear_vram()
 
         print("  Pass 1: Building (strict)...")
         # Pass 1: Building-focused (strict preservation)
@@ -181,7 +224,7 @@ class ChannelEnhancer:
             generator=generator
         ).images[0]
 
-        torch.cuda.empty_cache()
+        clear_vram()
 
         print("  Pass 2: Environment (creative)...")
         # Pass 2: Environment-focused (creative freedom)
