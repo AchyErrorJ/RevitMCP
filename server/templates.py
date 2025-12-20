@@ -63,6 +63,11 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
+    # Check for family-from-photo BEFORE sketch-to-walls
+    template = detect_family_from_photo_template(query_lower, variables)
+    if template:
+        return template
+
     # Check for sketch/image to walls (vision processing)
     template = detect_sketch_to_walls_template(query_lower, variables)
     if template:
@@ -1640,6 +1645,53 @@ def detect_model_config_template(query_lower: str, variables: Dict = None) -> Op
 
 
 # =============================================================================
+# FAMILY FROM PHOTO TEMPLATE
+# =============================================================================
+
+def detect_family_from_photo_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """
+    Detect requests to create a Revit family from an image/photo.
+    Routes to the photo-to-family workflow.
+    """
+    has_image_keyword = any(t in query_lower for t in [
+        "image", "photo", "picture", "photograph"
+    ])
+    has_family_keyword = any(t in query_lower for t in [
+        "family", "component", "furniture", "object", "element"
+    ])
+    has_create_keyword = any(t in query_lower for t in [
+        "create", "make", "build", "generate", "from"
+    ])
+
+    if has_image_keyword and has_family_keyword and has_create_keyword:
+        # Check if we have an uploaded image
+        has_image = variables and variables.get("uploaded_image")
+
+        if not has_image:
+            print(f"   [!] Family-from-photo template matched but no image uploaded")
+            return None
+
+        print(f"   [OK] Family-from-Photo Template: Creating family from image")
+
+        return {
+            "name": "Family from Photo",
+            "plan": [
+                {
+                    "tool": "create_family_from_photo",
+                    "args": {
+                        "image_base64": "${uploaded_image}",
+                        "family_name": "PhotoFamily",
+                        "category": "Generic Models",
+                        "object_hint": None
+                    }
+                }
+            ]
+        }
+
+    return None
+
+
+# =============================================================================
 # SKETCH TO WALLS TEMPLATE (Vision Processing)
 # =============================================================================
 
@@ -1648,6 +1700,10 @@ def detect_sketch_to_walls_template(query_lower: str, variables: Dict = None) ->
     Detect requests to create walls from a sketch/image.
     Triggers the vision processor to analyze the image.
     """
+    # Exclude family-related queries - those go to family-from-photo template
+    if any(t in query_lower for t in ["family", "component", "furniture", "object"]):
+        return None
+
     # Check for sketch/image + walls keywords
     has_image_keyword = any(t in query_lower for t in [
         "sketch", "image", "drawing", "photo", "picture", "draw", "traced"
