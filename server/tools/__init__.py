@@ -19,5 +19,9 @@ from . import family_editor_tools
 # 4. Import Physics Analysis tools
 from . import physics_tools
 
+# 5. Import Camera and Channel Extractor tools
+from . import camera_tools
+from . import channel_extractor_tools
+
 # 5. Print confirmation
 print(f"Tools Package Loaded. Actual Count: {len(TOOL_FUNCTIONS)}")
