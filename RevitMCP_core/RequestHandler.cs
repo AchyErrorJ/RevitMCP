@@ -37,10 +37,13 @@ namespace RevitMCP
                 string currentRoute = CurrentRequest.Route.TrimEnd('/');
 
                 LogStreamer.Log($"Executing route: {currentRoute}", "info");
-                var doc = app.ActiveUIDocument.Document;
+                var doc = app.ActiveUIDocument?.Document;
 
                 // Log document info
-                LogStreamer.Log($"Active document: {doc.Title}", "info");
+                if (doc != null)
+                    LogStreamer.Log($"Active document: {doc.Title}", "info");
+                else
+                    LogStreamer.Log("No active document", "warning");
 
                 // Router Logic
                 switch (currentRoute)

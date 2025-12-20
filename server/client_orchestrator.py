@@ -4,7 +4,7 @@ Automatically selects orchestration strategy based on active LLM provider
 With Vision support for image-to-layout generation
 QBD (Question Based Design) for guided design workflow
 """
-
+from pathlib import Path
 import json
 import os
 import requests
@@ -15,6 +15,7 @@ import sys
 from typing import List, Dict, Any, Optional
 from abc import ABC, abstractmethod
 import templates
+import traceback
 
 # QBD Session Management
 try:
@@ -100,12 +101,12 @@ class LMStudioClient:
 
     def _get_model_from_config(self) -> str:
         """Load model name from config file"""
-        import os
-        from pathlib import Path
+        
+        
         config_path = Path(os.getenv('APPDATA', os.path.expanduser('~'))) / 'RevitMCP' / 'models' / 'multi_model_config.json'
         if config_path.exists():
             try:
-                import json
+               
                 with open(config_path) as f:
                     config = json.load(f)
                 # Use text_aligner model for general LLM tasks
@@ -1783,7 +1784,7 @@ Your JSON plan (ONLY the JSON array):
             return result
         except Exception as e:
             print(f"   ⚠️ Template detection error: {e}")
-            import traceback
+            
             traceback.print_exc()
 
         # Fallback to detect_house_template if that's what's available

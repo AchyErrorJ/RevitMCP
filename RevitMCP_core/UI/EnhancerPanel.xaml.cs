@@ -208,7 +208,7 @@ namespace RevitMCP.UI
             {
                 DockPosition = DockPosition.Floating
             };
-            data.InitialState.SetFloatingRectangle(new System.Drawing.Rectangle(100, 100, 1400, 900));
+            data.InitialState.SetFloatingRectangle(new Autodesk.Revit.DB.Rectangle(100, 100, 1500, 1000));
         }
     }
 }
