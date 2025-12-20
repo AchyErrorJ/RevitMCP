@@ -1,21 +1,21 @@
 @echo off
-REM RevitMCP AI Render Server Launcher
+REM RevitMCP AI Enhancer Server Launcher
 REM
-REM This script starts the AI render server for architectural visualization.
+REM This script starts the AI enhancer server for architectural visualization.
 REM The server provides image enhancement, upscaling, and environment generation.
 
 setlocal
 
 REM === Configuration ===
 set VENV_PATH=C:\RevitMCP\.venv-sd
-set SERVER_SCRIPT=%~dp0render_server.py
+set SERVER_SCRIPT=%~dp0enhancer_server.py
 set SETUP_SCRIPT=%~dp0setup_render_env.bat
 set PORT=5000
 
 REM === Check virtual environment ===
 if not exist "%VENV_PATH%\Scripts\python.exe" (
     echo.
-    echo AI Render environment not found.
+    echo AI Enhancer environment not found.
     echo.
 
     if exist "%SETUP_SCRIPT%" (
@@ -44,7 +44,7 @@ if not exist "%VENV_PATH%\Scripts\python.exe" (
 
 REM === Start server ===
 echo.
-echo Starting AI Render Server...
+echo Starting RevitMCP AI Enhancer Server...
 echo.
 echo Server will be available at: http://localhost:%PORT%
 echo Press Ctrl+C to stop.
