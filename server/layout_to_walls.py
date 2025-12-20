@@ -171,7 +171,8 @@ class LayoutToWallsConverter:
                 room1_type = room1.definition.room_type
                 room2_type = room2.definition.room_type
                 
-                is_wet_wall = (room1_type in WET_ROOMS and room2_type in WET_ROOMS)
+                # Use wet wall if EITHER room is a wet room (kitchen, bathroom, laundry)
+                is_wet_wall = (room1_type in WET_ROOMS or room2_type in WET_ROOMS)
                 wall_type = WALL_TYPE_WET_WALL if is_wet_wall else WALL_TYPE_INTERIOR
                 
                 # Determine if door needed

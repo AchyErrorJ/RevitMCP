@@ -434,8 +434,8 @@ def _generate_walls(layout: GeneratedLayout, origin_x: float, origin_y: float) -
     return walls
 
 
-def _shared_edge(room1: GeneratedRoom, room2: GeneratedRoom, tolerance: float = 0.5) -> Optional[Tuple]:
-    """Find shared edge between two rooms"""
+def _shared_edge(room1: GeneratedRoom, room2: GeneratedRoom, tolerance: float = 1.5) -> Optional[Tuple]:
+    """Find shared edge between two rooms (tolerance increased to handle grid snapping gaps)"""
     # Check vertical edge (rooms are left-right)
     if abs(room1.x2 - room2.x) < tolerance:
         y_start = max(room1.y, room2.y)

@@ -214,6 +214,162 @@ async def add_schedule_fields(schedule_id: int, parameter_names: List[str], ctx:
     response = await revit_post("/add_schedule_field/", payload, ctx)
     return format_response(response)
 
+
+# =============================================================================
+# SCHEDULE TOOLS - Filtering, Grouping, Sorting
+# =============================================================================
+
+@mcp.tool()
+@register_tool
+async def set_schedule_filter(
+    schedule_id: int,
+    field_name: str,
+    filter_type: str,
+    filter_value: str,
+    ctx: Context = None
+) -> str:
+    """
+    Sets a filter on a schedule field.
+
+    Args:
+        schedule_id: ID of the schedule to filter
+        field_name: Name of the field/column to filter
+        filter_type: Type of filter - 'equals', 'not_equals', 'greater_than',
+                     'less_than', 'contains', 'begins_with', 'ends_with'
+        filter_value: Value to filter against
+    """
+    payload = {
+        "schedule_id": schedule_id,
+        "field_name": field_name,
+        "filter_type": filter_type,
+        "filter_value": filter_value
+    }
+    response = await revit_post("/set_schedule_filter/", payload, ctx)
+    return format_response(response)
+
+
+@mcp.tool()
+@register_tool
+async def set_schedule_grouping(
+    schedule_id: int,
+    field_name: str,
+    group_by_value: bool = True,
+    show_header: bool = True,
+    show_footer: bool = False,
+    ctx: Context = None
+) -> str:
+    """
+    Sets grouping on a schedule by a specific field.
+
+    Args:
+        schedule_id: ID of the schedule
+        field_name: Name of the field to group by
+        group_by_value: If True, groups by unique values
+        show_header: Show group headers
+        show_footer: Show group footers with totals
+    """
+    payload = {
+        "schedule_id": schedule_id,
+        "field_name": field_name,
+        "group_by_value": group_by_value,
+        "show_header": show_header,
+        "show_footer": show_footer
+    }
+    response = await revit_post("/set_schedule_grouping/", payload, ctx)
+    return format_response(response)
+
+
+@mcp.tool()
+@register_tool
+async def set_schedule_sorting(
+    schedule_id: int,
+    field_name: str,
+    ascending: bool = True,
+    ctx: Context = None
+) -> str:
+    """
+    Sets sorting on a schedule field.
+
+    Args:
+        schedule_id: ID of the schedule
+        field_name: Name of the field to sort by
+        ascending: If True, sort A-Z or low-high; if False, Z-A or high-low
+    """
+    payload = {
+        "schedule_id": schedule_id,
+        "field_name": field_name,
+        "ascending": ascending
+    }
+    response = await revit_post("/set_schedule_sorting/", payload, ctx)
+    return format_response(response)
+
+
+@mcp.tool()
+@register_tool
+async def get_schedule_data(schedule_id: int, ctx: Context = None) -> str:
+    """
+    Retrieves all data from a schedule as a list of rows.
+
+    Args:
+        schedule_id: ID of the schedule to read
+
+    Returns:
+        JSON array of row objects with field names as keys
+    """
+    payload = {"schedule_id": schedule_id}
+    response = await revit_post("/get_schedule_data/", payload, ctx)
+    return format_response(response)
+
+
+@mcp.tool()
+@register_tool
+async def delete_schedule(schedule_id: int, ctx: Context = None) -> str:
+    """
+    Deletes a schedule from the project.
+
+    Args:
+        schedule_id: ID of the schedule to delete
+    """
+    payload = {"schedule_id": schedule_id}
+    response = await revit_post("/delete_schedule/", payload, ctx)
+    return format_response(response)
+
+
+@mcp.tool()
+@register_tool
+async def remove_schedule_field(
+    schedule_id: int,
+    field_name: str,
+    ctx: Context = None
+) -> str:
+    """
+    Removes a field/column from a schedule.
+
+    Args:
+        schedule_id: ID of the schedule
+        field_name: Name of the field to remove
+    """
+    payload = {
+        "schedule_id": schedule_id,
+        "field_name": field_name
+    }
+    response = await revit_post("/remove_schedule_field/", payload, ctx)
+    return format_response(response)
+
+
+@mcp.tool()
+@register_tool
+async def list_schedules(ctx: Context = None) -> str:
+    """
+    Lists all schedules in the current project.
+
+    Returns:
+        List of schedules with their IDs, names, and categories
+    """
+    response = await revit_get("/list_schedules/", ctx)
+    return format_response(response)
+
+
 @mcp.tool()
 @register_tool
 async def search_family_library(query: str, category_filter: str = None, limit: int = 5, ctx: Context = None) -> str:

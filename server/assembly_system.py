@@ -319,6 +319,9 @@ class LayerGeometry:
              self.base_offset],
         ]
 
+        # Enhanced visualization for membranes
+        is_membrane = self.layer.layer_type == LayerType.MEMBRANE
+
         return {
             "type": "extrusion",
             "profile_points": points,
@@ -326,6 +329,9 @@ class LayerGeometry:
             "layer_name": self.layer.name,
             "material": self.layer.material_name,
             "color": self.layer.color,
+            "is_membrane": is_membrane,
+            "layer_type": self.layer.layer_type.value,
+            "thickness": self.layer.thickness,
         }
 
 
@@ -417,9 +423,12 @@ class AssemblyGeometryGenerator:
 
         layers_data = []
         current_offset = 0
+        membrane_locations = []
 
         for layer in self.assembly.layers:
-            layers_data.append({
+            is_membrane = layer.layer_type == LayerType.MEMBRANE
+
+            layer_info = {
                 "name": layer.name,
                 "thickness": layer.thickness,
                 "offset": current_offset,
@@ -427,7 +436,20 @@ class AssemblyGeometryGenerator:
                 "color": layer.color,
                 "layer_type": layer.layer_type.value,
                 "is_continuous": layer.is_continuous,
-            })
+                "is_membrane": is_membrane,
+            }
+
+            layers_data.append(layer_info)
+
+            # Track membrane positions for highlighting
+            if is_membrane:
+                membrane_locations.append({
+                    "name": layer.name,
+                    "offset": current_offset,
+                    "thickness": layer.thickness,
+                    "material": layer.material_name,
+                })
+
             current_offset += layer.thickness
 
         return {
@@ -435,6 +457,7 @@ class AssemblyGeometryGenerator:
             "total_thickness": self.assembly.total_thickness(),
             "height": height,
             "layers": layers_data,
+            "membrane_locations": membrane_locations,
             "cut_location": cut_location,
             "r_value": self.assembly.r_value,
         }

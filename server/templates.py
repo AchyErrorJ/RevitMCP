@@ -40,6 +40,11 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
+    # Foundation template
+    template = detect_foundation_template(query_lower, variables)
+    if template:
+        return template
+
     # Check for geometry discovery templates
     template = detect_geometry_discovery_template(query_lower, variables)
     if template:
@@ -274,6 +279,242 @@ def build_house_plan(width: int, depth: int, wall_height: int, stories: int) -> 
     })
     
     return plan
+
+
+# =============================================================================
+# FOUNDATION TEMPLATE
+# =============================================================================
+
+def detect_foundation_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect foundation creation requests"""
+
+    triggers = ["foundation", "footing", "weeping tile", "foundation wall"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Parse dimensions if specified
+    size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
+
+    if size_match:
+        width = int(size_match.group(1))
+        depth = int(size_match.group(2))
+    else:
+        # Use building perimeter - will be determined from existing walls
+        width = None
+        depth = None
+
+    # Parse foundation height (depth below grade)
+    # Default: 5'6" to top of footing
+    footing_top_elevation = -5.5  # 5'6" below grade (negative)
+    # Match patterns like "8' deep", "8 feet deep", "5'6\" deep", "5 foot 6 inch deep"
+    # Format: {feet}'{inches}" deep OR {feet} feet {inches} inch deep
+    height_patterns = [
+        r'(\d+)\s*(?:\'|feet?|ft)\s*(\d+)?\s*(?:\"|inch|in)?\s*(?:deep|depth|below)',  # 5'6" deep, 8 feet deep
+        r'(\d+)\s*(?:deep|depth|below)',  # Simple "8 deep" fallback
+    ]
+    for pattern in height_patterns:
+        height_match = re.search(pattern, query_lower)
+        if height_match:
+            feet = int(height_match.group(1))
+            inches = int(height_match.group(2)) if height_match.lastindex >= 2 and height_match.group(2) else 0
+            footing_top_elevation = -(feet + inches / 12.0)
+            break
+
+    # Parse footing width
+    # Default: 24" (2 feet)
+    footing_width = 2.0
+    width_match = re.search(r'(\d+)\s*(?:\"|in|inch)?\s*(?:wide|width)', query_lower)
+    if width_match:
+        footing_width = int(width_match.group(1)) / 12.0  # Convert inches to feet
+
+    print(f"   [Foundation] Template: Footing @ {footing_top_elevation}ft, Width: {footing_width}ft")
+
+    plan = build_foundation_plan(width, depth, footing_top_elevation, footing_width)
+
+    return {
+        "name": f"Foundation with footing @ {footing_top_elevation}ft",
+        "plan": plan
+    }
+
+
+def build_foundation_plan(width: Optional[int], depth: Optional[int],
+                         footing_top_elevation: float, footing_width: float) -> List[Dict]:
+    """
+    Build execution plan for foundation system.
+
+    Creates:
+    1. Foundation walls around building perimeter
+    2. Footing slab at base
+    3. Weeping tile as sweep at footing height
+
+    Args:
+        width: Building width (None = use existing geometry)
+        depth: Building depth (None = use existing geometry)
+        footing_top_elevation: Elevation of top of footing (negative = below grade)
+        footing_width: Width of footing in feet
+    """
+
+    plan = []
+
+    # Foundation wall height (from top of footing to grade)
+    foundation_height = abs(footing_top_elevation)
+
+    # Footing thickness (typical 12" = 1 foot)
+    footing_thickness = 1.0
+    footing_bottom_elevation = footing_top_elevation - footing_thickness
+
+    # Step 1: Get existing geometry if width/depth not specified
+    if width is None or depth is None:
+        plan.append({
+            "tool": "list_walls",
+            "description": "Get existing walls to find building perimeter",
+            "args": {},
+            "extract": "walls_data"
+        })
+        plan.append({
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate building bounds from walls",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        })
+        width_var = "${bounds.width}"
+        depth_var = "${bounds.depth}"
+        origin_x = "${bounds.min_x}"
+        origin_y = "${bounds.min_y}"
+    else:
+        width_var = width
+        depth_var = depth
+        origin_x = 0
+        origin_y = 0
+
+    # Step 2: Create foundation levels
+    plan.append({
+        "tool": "create_levels_batch",
+        "args": {
+            "levels": [
+                {"name": "Foundation Bottom", "elevation": footing_bottom_elevation},
+                {"name": "Top of Footing", "elevation": footing_top_elevation},
+                {"name": "Grade", "elevation": 0.0}
+            ]
+        }
+    })
+
+    # Step 3: Create foundation walls around perimeter
+    # Foundation walls go from top of footing to grade
+    plan.append({
+        "tool": "create_walls_batch",
+        "args": {
+            "walls": [
+                # South wall
+                {
+                    "start_point": [origin_x, origin_y, footing_top_elevation],
+                    "end_point": [f"${{{width_var}}}+{origin_x}", origin_y, footing_top_elevation],
+                    "height": foundation_height,
+                    "level_name": "Top of Footing",
+                    "wall_type": "Foundation - 12\" Concrete"
+                },
+                # East wall
+                {
+                    "start_point": [f"${{{width_var}}}+{origin_x}", origin_y, footing_top_elevation],
+                    "end_point": [f"${{{width_var}}}+{origin_x}", f"${{{depth_var}}}+{origin_y}", footing_top_elevation],
+                    "height": foundation_height,
+                    "level_name": "Top of Footing",
+                    "wall_type": "Foundation - 12\" Concrete"
+                },
+                # North wall
+                {
+                    "start_point": [f"${{{width_var}}}+{origin_x}", f"${{{depth_var}}}+{origin_y}", footing_top_elevation],
+                    "end_point": [origin_x, f"${{{depth_var}}}+{origin_y}", footing_top_elevation],
+                    "height": foundation_height,
+                    "level_name": "Top of Footing",
+                    "wall_type": "Foundation - 12\" Concrete"
+                },
+                # West wall
+                {
+                    "start_point": [origin_x, f"${{{depth_var}}}+{origin_y}", footing_top_elevation],
+                    "end_point": [origin_x, origin_y, footing_top_elevation],
+                    "height": foundation_height,
+                    "level_name": "Top of Footing",
+                    "wall_type": "Foundation - 12\" Concrete"
+                }
+            ]
+        }
+    })
+
+    # Step 4: Create footing slab
+    # Footing extends beyond foundation walls by footing_width on all sides
+    footing_offset = footing_width / 2.0
+    plan.append({
+        "tool": "create_floor",
+        "args": {
+            "points": [
+                [f"{origin_x}-{footing_offset}", f"{origin_y}-{footing_offset}", footing_top_elevation],
+                [f"${{{width_var}}}+{origin_x}+{footing_offset}", f"{origin_y}-{footing_offset}", footing_top_elevation],
+                [f"${{{width_var}}}+{origin_x}+{footing_offset}", f"${{{depth_var}}}+{origin_y}+{footing_offset}", footing_top_elevation],
+                [f"{origin_x}-{footing_offset}", f"${{{depth_var}}}+{origin_y}+{footing_offset}", footing_top_elevation]
+            ],
+            "level_name": "Top of Footing",
+            "floor_type": "Concrete Footing"
+        }
+    })
+
+    # Step 5: Create weeping tile as generic sweep at footing height
+    # Weeping tile runs around perimeter at footing level
+    # Using model lines to represent weeping tile (4" diameter typical)
+    weeping_tile_offset = 0.33  # 4" = 0.33 feet outside of footing
+    plan.append({
+        "tool": "create_model_lines_batch",
+        "args": {
+            "lines": [
+                # South side
+                {
+                    "start": [f"{origin_x}-{footing_offset}-{weeping_tile_offset}",
+                             f"{origin_y}-{footing_offset}-{weeping_tile_offset}",
+                             footing_top_elevation],
+                    "end": [f"${{{width_var}}}+{origin_x}+{footing_offset}+{weeping_tile_offset}",
+                           f"{origin_y}-{footing_offset}-{weeping_tile_offset}",
+                           footing_top_elevation],
+                    "line_style": "Weeping Tile"
+                },
+                # East side
+                {
+                    "start": [f"${{{width_var}}}+{origin_x}+{footing_offset}+{weeping_tile_offset}",
+                             f"{origin_y}-{footing_offset}-{weeping_tile_offset}",
+                             footing_top_elevation],
+                    "end": [f"${{{width_var}}}+{origin_x}+{footing_offset}+{weeping_tile_offset}",
+                           f"${{{depth_var}}}+{origin_y}+{footing_offset}+{weeping_tile_offset}",
+                           footing_top_elevation],
+                    "line_style": "Weeping Tile"
+                },
+                # North side
+                {
+                    "start": [f"${{{width_var}}}+{origin_x}+{footing_offset}+{weeping_tile_offset}",
+                             f"${{{depth_var}}}+{origin_y}+{footing_offset}+{weeping_tile_offset}",
+                             footing_top_elevation],
+                    "end": [f"{origin_x}-{footing_offset}-{weeping_tile_offset}",
+                           f"${{{depth_var}}}+{origin_y}+{footing_offset}+{weeping_tile_offset}",
+                           footing_top_elevation],
+                    "line_style": "Weeping Tile"
+                },
+                # West side
+                {
+                    "start": [f"{origin_x}-{footing_offset}-{weeping_tile_offset}",
+                             f"${{{depth_var}}}+{origin_y}+{footing_offset}+{weeping_tile_offset}",
+                             footing_top_elevation],
+                    "end": [f"{origin_x}-{footing_offset}-{weeping_tile_offset}",
+                           f"{origin_y}-{footing_offset}-{weeping_tile_offset}",
+                           footing_top_elevation],
+                    "line_style": "Weeping Tile"
+                }
+            ]
+        }
+    })
+
+    return plan
+
+
 def detect_geometry_discovery_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """Detect requests to discover/analyze existing geometry - useful for LLMs to understand the model"""
 
@@ -528,19 +769,59 @@ def detect_room_layout_template(query_lower: str, variables: Dict = None) -> Opt
     }
 
 
+def _parse_room_count(query: str, pattern: str) -> int:
+    """Parse room count with typo tolerance and word-to-number conversion.
+
+    Handles:
+    - Digits: "1 bedroom", "2 bath"
+    - Words: "one bedroom", "two bathrooms"
+    - Common typos: "i bedroom" (i→1), "l bedroom" (l→1)
+    """
+    # Word to number mapping
+    word_to_num = {
+        'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+        'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+        'a': 1, 'an': 1, 'single': 1,
+        # Common typos
+        'i': 1, 'l': 1, 'ii': 2, 'll': 2,
+    }
+
+    # Try digit match first
+    digit_match = re.search(rf'(\d+)\s*{pattern}', query)
+    if digit_match:
+        return int(digit_match.group(1))
+
+    # Try word match
+    word_pattern = rf'(\w+)\s+{pattern}'
+    word_match = re.search(word_pattern, query)
+    if word_match:
+        word = word_match.group(1).lower()
+        if word in word_to_num:
+            return word_to_num[word]
+
+    # Check if pattern exists without number (assume 1)
+    if re.search(pattern, query):
+        # "bedroom" alone means 1
+        return 1
+
+    return 0
+
+
 def generate_smart_rooms(query_lower: str, width: float, depth: float) -> List[Dict]:
     """Generate room list from simple 'X bed Y bath' style input with smart defaults"""
 
-    # Parse bedroom count
-    bed_match = re.search(r'(\d+)\s*(?:bed|bedroom|br)', query_lower)
-    bedrooms = int(bed_match.group(1)) if bed_match else 0
+    # Parse bedroom count with typo tolerance
+    bedrooms = _parse_room_count(query_lower, r'(?:bed|bedroom|br)s?')
 
-    # Parse bathroom count
-    bath_match = re.search(r'(\d+)\s*(?:bath|bathroom|ba)', query_lower)
-    bathrooms = int(bath_match.group(1)) if bath_match else 0
+    # Parse bathroom count with typo tolerance
+    bathrooms = _parse_room_count(query_lower, r'(?:bath|bathroom|ba)s?')
+
+    # Report what was parsed
+    print(f"   📊 Parsed: {bedrooms} bedroom(s), {bathrooms} bathroom(s)")
 
     # Must have at least bedrooms or bathrooms mentioned to use this
     if bedrooms == 0 and bathrooms == 0:
+        print(f"   ⚠️ No bedroom/bathroom count detected in query")
         return []
 
     # Calculate total area and allocate rooms proportionally
