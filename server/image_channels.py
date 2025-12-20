@@ -112,25 +112,36 @@ class ImageChannelExtractor:
 
         return depth_np
 
-    def depth_to_normals(self, depth: np.ndarray) -> np.ndarray:
+    def depth_to_normals(self, depth: np.ndarray, strength: float = 10.0) -> np.ndarray:
         """
         Derive surface normals from depth map using gradients.
+
+        Args:
+            depth: Depth map (0-1 range)
+            strength: Multiplier for gradients (higher = more pronounced normals)
 
         Returns:
             Normals as RGB numpy array (0-255)
         """
-        # Compute gradients
-        zy, zx = np.gradient(depth)
+        from scipy.ndimage import sobel, gaussian_filter
 
-        # Create normal vectors
+        # Smooth depth slightly to reduce noise
+        depth_smooth = gaussian_filter(depth, sigma=1.0)
+
+        # Use Sobel filter for better gradient estimation
+        zx = sobel(depth_smooth, axis=1, mode='reflect') * strength
+        zy = sobel(depth_smooth, axis=0, mode='reflect') * strength
+
+        # Create normal vectors (Z points toward camera)
         normal = np.dstack((-zx, -zy, np.ones_like(depth)))
 
-        # Normalize
+        # Normalize to unit length
         n = np.linalg.norm(normal, axis=2, keepdims=True)
         n = np.where(n > 0, n, 1)
         normal = normal / n
 
         # Convert from [-1,1] to [0,255] for RGB
+        # Standard normal map encoding: R=X, G=Y, B=Z
         normal_rgb = ((normal + 1) / 2 * 255).astype(np.uint8)
 
         return normal_rgb
