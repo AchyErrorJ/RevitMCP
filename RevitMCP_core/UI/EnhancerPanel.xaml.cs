@@ -73,9 +73,9 @@ namespace RevitMCP.UI
                     StatusText.Text = "Server failed to start";
                     LoadingOverlay.Visibility = Visibility.Collapsed;
                     MessageBox.Show(
-                        "Could not start AI Render Server.\n\n" +
-                        "Please start it manually from:\n" +
-                        @"X:\ARCH\Software\RevitMCP-rendering\server\start_render_server.bat",
+                        "Could not start AI Enhancer Server.\n\n" +
+                        "Please ensure RevitMCP_Enhancer.exe is installed at:\n" +
+                        @"C:\RevitMCP\Enhancer\RevitMCP_Enhancer.exe",
                         "Server Error"
                     );
                     return;
@@ -142,28 +142,35 @@ namespace RevitMCP.UI
         {
             try
             {
+                // Look for the packaged exe first, then fall back to bat files for development
                 string[] possiblePaths = new string[]
                 {
-                    @"X:\ARCH\Software\RevitMCP-rendering\server\start_render_server.bat",
-                    @"C:\RevitMCP\server\start_render_server.bat",
-                    Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "server", "start_render_server.bat")
+                    // Installed location
+                    @"C:\RevitMCP\Enhancer\RevitMCP_Enhancer.exe",
+                    // Development build location
+                    @"X:\ARCH\Software\RevitMCP\server\dist\RevitMCP_Enhancer\RevitMCP_Enhancer.exe",
+                    // Relative to assembly
+                    Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "Enhancer", "RevitMCP_Enhancer.exe"),
+                    // Fallback: bat files for dev when exe not built
+                    @"X:\ARCH\Software\RevitMCP-rendering\server\start_enhancer.bat",
+                    @"C:\RevitMCP\server\start_enhancer.bat",
                 };
 
-                string batPath = null;
+                string serverPath = null;
                 foreach (string path in possiblePaths)
                 {
                     if (File.Exists(path))
                     {
-                        batPath = path;
+                        serverPath = path;
                         break;
                     }
                 }
 
-                if (batPath == null) return false;
+                if (serverPath == null) return false;
 
                 _serverProcess = Process.Start(new ProcessStartInfo
                 {
-                    FileName = batPath,
+                    FileName = serverPath,
                     UseShellExecute = true,
                     WindowStyle = ProcessWindowStyle.Minimized
                 });

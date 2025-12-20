@@ -20,11 +20,39 @@ from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 from postprocessor import ArchitecturalPostProcessor, POSTPROCESS_PRESETS
 
-# Initialize Warp FIRST
-import warp as wp
-wp.init()
+# Try to initialize Warp (may fail in PyInstaller bundles)
+WARP_AVAILABLE = False
+WarpChannelExtractor = None
+try:
+    import warp as wp
+    wp.init()
 
-from channel_extractor_warp import WarpChannelExtractor
+    # In PyInstaller bundles, we need to dynamically import from source file
+    # because warp's @wp.kernel decorator needs source code access
+    import sys
+    if getattr(sys, 'frozen', False):
+        # Running in PyInstaller bundle
+        import importlib.util
+        bundle_dir = sys._MEIPASS
+        source_path = os.path.join(bundle_dir, 'channel_extractor_warp.py')
+        if os.path.exists(source_path):
+            spec = importlib.util.spec_from_file_location("channel_extractor_warp", source_path)
+            channel_extractor_warp = importlib.util.module_from_spec(spec)
+            sys.modules["channel_extractor_warp"] = channel_extractor_warp
+            spec.loader.exec_module(channel_extractor_warp)
+            WarpChannelExtractor = channel_extractor_warp.WarpChannelExtractor
+            print(f"[OK] Warp loaded from bundle: {source_path}")
+        else:
+            raise FileNotFoundError(f"channel_extractor_warp.py not found in bundle at {source_path}")
+    else:
+        # Normal import
+        from channel_extractor_warp import WarpChannelExtractor
+
+    WARP_AVAILABLE = True
+    print("[OK] Warp GPU acceleration available")
+except Exception as e:
+    print(f"[WARN] Warp not available (will use CPU fallback): {e}")
+
 import trimesh
 
 # IFC support
@@ -60,9 +88,9 @@ XFORMERS_AVAILABLE = False
 try:
     import xformers
     XFORMERS_AVAILABLE = True
-    print("✅ xformers available - memory efficient attention enabled")
+    print("[OK] xformers available - memory efficient attention enabled")
 except ImportError:
-    print("⚠️ xformers not installed - using standard attention")
+    print("[WARN] xformers not installed - using standard attention")
 
 
 def optimize_pipeline(pipe, device="cuda"):
@@ -76,9 +104,9 @@ def optimize_pipeline(pipe, device="cuda"):
     if XFORMERS_AVAILABLE:
         try:
             pipe.enable_xformers_memory_efficient_attention()
-            print("    ✅ xformers memory efficient attention enabled")
+            print("    [OK] xformers memory efficient attention enabled")
         except Exception as e:
-            print(f"    ⚠️ xformers failed: {e}")
+            print(f"    [WARN] xformers failed: {e}")
 
     # Attention slicing (reduces VRAM by processing in chunks)
     try:
@@ -899,10 +927,15 @@ def load_mesh(path):
     state.size = np.linalg.norm(state.bounds[1] - state.bounds[0])
     
     camera = get_camera(45, 25, 1.5)
-    state.extractor = WarpChannelExtractor(path, camera, state.bounds.flatten())
-    
-    # Pre-compile
-    state.extractor.extract_all(str(state.out_dir), (240, 135), ["depth"])
+
+    # Initialize channel extractor (requires Warp GPU acceleration)
+    if WARP_AVAILABLE and WarpChannelExtractor is not None:
+        state.extractor = WarpChannelExtractor(path, camera, state.bounds.flatten())
+        # Pre-compile
+        state.extractor.extract_all(str(state.out_dir), (240, 135), ["depth"])
+    else:
+        state.extractor = None
+        print("[WARN] Channel extraction disabled (Warp not available)")
     
     elapsed = time.time() - t0
     print(f"Loaded in {elapsed:.2f}s")
