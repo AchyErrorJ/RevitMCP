@@ -2,7 +2,7 @@ import httpx
 import json
 from mcp.server.fastmcp import Context
 from .registry import mcp, register_tool
-from RevitMCP.channel_extractor import render_channels as extract_channels
+from ..channel_extractor import render_channels as extract_channels
 
 REVIT_API_URL = "http://localhost:48884/revit_mcp"
 
