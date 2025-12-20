@@ -648,12 +648,12 @@ class RoomLayoutSolver:
         # Validate total area
         total_required = sum(r.min_area for r in sorted_rooms)
         if total_required > self.total_area:
-            print(f"⚠️ Warning: Rooms require {total_required} sqft but footprint is only {self.total_area} sqft")
-        
-        print(f"🔍 Starting search: {len(sorted_rooms)} rooms, {self.grid_cols}x{self.grid_rows} grid")
+            print(f"[Warning] Rooms require {total_required} sqft but footprint is only {self.total_area} sqft")
+
+        print(f"[Search] Starting: {len(sorted_rooms)} rooms, {self.grid_cols}x{self.grid_rows} grid")
         print(f"   Max positions per room: {MAX_POSITIONS_PER_ROOM}")
         print(f"   Progress reporting every {PROGRESS_REPORT_INTERVAL} nodes")
-        
+
         # Start recursive search
         self._search(
             rooms=sorted_rooms,
@@ -662,8 +662,8 @@ class RoomLayoutSolver:
             max_solutions=max_solutions,
             timeout_nodes=timeout_nodes
         )
-        
-        print(f"✅ Search complete: {len(self.solutions)} solutions, {self.nodes_explored} nodes, {self.backtracks} backtracks")
+
+        print(f"[Done] {len(self.solutions)} solutions, {self.nodes_explored} nodes, {self.backtracks} backtracks")
         
         # Sort by score
         self.solutions.sort(key=lambda s: s.score, reverse=True)
@@ -681,23 +681,23 @@ class RoomLayoutSolver:
             rooms_placed = len(placed)
             rooms_total = len(rooms)
             current_room = rooms[index].room_type if index < len(rooms) else "done"
-            print(f"   📊 Progress: {self.nodes_explored:,} nodes | "
+            print(f"   Progress: {self.nodes_explored:,} nodes | "
                   f"{len(self.solutions)} solutions | "
                   f"{rooms_placed}/{rooms_total} placed | "
                   f"trying: {current_room}")
-        
+
         # Check termination conditions
         if len(self.solutions) >= max_solutions:
             return
         if self.nodes_explored >= timeout_nodes:
-            print(f"⏱️ Timeout at {timeout_nodes:,} nodes")
+            print(f"[Timeout] at {timeout_nodes:,} nodes")
             return
-        
+
         # Base case: all rooms placed
         if index >= len(rooms):
             solution = self._create_solution(placed)
             self.solutions.append(solution)
-            print(f"   💡 Found solution #{len(self.solutions)} (score: {solution.score:.1f})")
+            print(f"   [Found] solution #{len(self.solutions)} (score: {solution.score:.1f})")
             return
         
         room = rooms[index]
