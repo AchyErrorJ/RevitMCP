@@ -481,6 +481,84 @@
             text-transform: uppercase;
         }
 
+        /* === MASK EDITOR === */
+        .mask-editor-container {
+            position: relative;
+            display: inline-block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .mask-editor-container img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            display: block;
+        }
+
+        #maskCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            opacity: 0.5;
+            mix-blend-mode: multiply;
+        }
+
+        #maskCanvas.editing {
+            pointer-events: auto;
+            cursor: crosshair;
+        }
+
+        .mask-toolbar {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            padding: 8px;
+            background: #1a1a2e;
+            border-radius: 6px;
+            margin-bottom: 10px;
+            flex-wrap: wrap;
+        }
+
+        .mask-toolbar button {
+            padding: 6px 12px;
+            font-size: 11px;
+            border: 1px solid #444;
+            background: #252540;
+            color: #ccc;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .mask-toolbar button:hover {
+            background: #3a3a5a;
+        }
+
+        .mask-toolbar button.active {
+            background: #4a7fff;
+            color: white;
+            border-color: #6a9fff;
+        }
+
+        .mask-toolbar .brush-size {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .mask-toolbar .brush-size input {
+            width: 60px;
+        }
+
+        .mask-toolbar .brush-preview {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: white;
+            border: 1px solid #666;
+        }
+
         .sidebar-right {
             grid-column: 3;
             grid-row: 1;
@@ -1149,7 +1227,26 @@
 
             <!-- CENTER: Large Result Display -->
             <div class="result-center">
-                <img id="ai-result" src="" alt="Enhanced result will appear here">
+                <!-- Mask Editor Toolbar -->
+                <div class="mask-toolbar" id="maskToolbar" style="display:none;">
+                    <button id="maskEditBtn" onclick="toggleMaskEdit()">✏️ Edit Mask</button>
+                    <button id="maskPaintBtn" onclick="setMaskMode('paint')" class="active">🖌️ Paint</button>
+                    <button id="maskEraseBtn" onclick="setMaskMode('erase')">🧹 Erase</button>
+                    <div class="brush-size">
+                        <span style="font-size:10px; color:#888;">Size:</span>
+                        <input type="range" id="brushSize" min="5" max="100" value="30" oninput="updateBrushSize()">
+                        <div class="brush-preview" id="brushPreview"></div>
+                    </div>
+                    <button onclick="clearMaskCanvas()">🗑️ Clear</button>
+                    <button onclick="loadMaskToCanvas()">📥 Load</button>
+                    <button onclick="saveMaskFromCanvas()" style="background:#264;">💾 Save</button>
+                </div>
+
+                <!-- Image with mask canvas overlay -->
+                <div class="mask-editor-container" id="maskEditorContainer">
+                    <img id="ai-result" src="" alt="Enhanced result will appear here">
+                    <canvas id="maskCanvas"></canvas>
+                </div>
                 <div id="enhanceStatus" class="status" style="display:none; margin-top:15px;"></div>
             </div>
 
@@ -3662,6 +3759,260 @@
             resultImg.src = '/channel/base?t=' + t;
 
             setTimeout(() => { status.style.display = 'none'; }, 2000);
+        }
+
+        // ==========================================================
+        // MASK EDITOR - Draw/modify masks directly on canvas
+        // ==========================================================
+
+        let maskEditorState = {
+            isEditing: false,
+            mode: 'paint',  // 'paint' or 'erase'
+            brushSize: 30,
+            isDrawing: false,
+            lastX: 0,
+            lastY: 0
+        };
+
+        // Initialize mask canvas when image loads
+        document.getElementById('ai-result').addEventListener('load', function() {
+            initMaskCanvas();
+        });
+
+        function initMaskCanvas() {
+            const img = document.getElementById('ai-result');
+            const canvas = document.getElementById('maskCanvas');
+            const container = document.getElementById('maskEditorContainer');
+
+            if (!img.naturalWidth) return;
+
+            // Match canvas size to displayed image
+            const rect = img.getBoundingClientRect();
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            canvas.style.width = rect.width + 'px';
+            canvas.style.height = rect.height + 'px';
+
+            // Position canvas over image
+            canvas.style.left = img.offsetLeft + 'px';
+            canvas.style.top = img.offsetTop + 'px';
+
+            // Show toolbar when mask-related channels are displayed
+            const src = img.src.toLowerCase();
+            if (src.includes('mask') || src.includes('element_mask') || src.includes('ai_mask')) {
+                document.getElementById('maskToolbar').style.display = 'flex';
+            }
+        }
+
+        function toggleMaskEdit() {
+            const canvas = document.getElementById('maskCanvas');
+            const editBtn = document.getElementById('maskEditBtn');
+
+            maskEditorState.isEditing = !maskEditorState.isEditing;
+
+            if (maskEditorState.isEditing) {
+                canvas.classList.add('editing');
+                editBtn.classList.add('active');
+                editBtn.textContent = '✅ Editing';
+
+                // Add drawing event listeners
+                canvas.addEventListener('mousedown', startDraw);
+                canvas.addEventListener('mousemove', draw);
+                canvas.addEventListener('mouseup', stopDraw);
+                canvas.addEventListener('mouseout', stopDraw);
+            } else {
+                canvas.classList.remove('editing');
+                editBtn.classList.remove('active');
+                editBtn.textContent = '✏️ Edit Mask';
+
+                // Remove drawing event listeners
+                canvas.removeEventListener('mousedown', startDraw);
+                canvas.removeEventListener('mousemove', draw);
+                canvas.removeEventListener('mouseup', stopDraw);
+                canvas.removeEventListener('mouseout', stopDraw);
+            }
+        }
+
+        function setMaskMode(mode) {
+            maskEditorState.mode = mode;
+            document.getElementById('maskPaintBtn').classList.toggle('active', mode === 'paint');
+            document.getElementById('maskEraseBtn').classList.toggle('active', mode === 'erase');
+        }
+
+        function updateBrushSize() {
+            const size = document.getElementById('brushSize').value;
+            maskEditorState.brushSize = parseInt(size);
+            const preview = document.getElementById('brushPreview');
+            const displaySize = Math.min(size / 2, 25);
+            preview.style.width = displaySize + 'px';
+            preview.style.height = displaySize + 'px';
+        }
+
+        function getCanvasCoords(e) {
+            const canvas = document.getElementById('maskCanvas');
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            return {
+                x: (e.clientX - rect.left) * scaleX,
+                y: (e.clientY - rect.top) * scaleY
+            };
+        }
+
+        function startDraw(e) {
+            maskEditorState.isDrawing = true;
+            const coords = getCanvasCoords(e);
+            maskEditorState.lastX = coords.x;
+            maskEditorState.lastY = coords.y;
+            // Draw a dot at click position
+            drawBrush(coords.x, coords.y);
+        }
+
+        function draw(e) {
+            if (!maskEditorState.isDrawing) return;
+
+            const coords = getCanvasCoords(e);
+            const canvas = document.getElementById('maskCanvas');
+            const ctx = canvas.getContext('2d');
+
+            // Draw line from last position to current
+            ctx.beginPath();
+            ctx.moveTo(maskEditorState.lastX, maskEditorState.lastY);
+            ctx.lineTo(coords.x, coords.y);
+            ctx.lineWidth = maskEditorState.brushSize;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            if (maskEditorState.mode === 'paint') {
+                ctx.globalCompositeOperation = 'source-over';
+                ctx.strokeStyle = 'white';
+            } else {
+                ctx.globalCompositeOperation = 'destination-out';
+                ctx.strokeStyle = 'rgba(0,0,0,1)';
+            }
+
+            ctx.stroke();
+
+            maskEditorState.lastX = coords.x;
+            maskEditorState.lastY = coords.y;
+        }
+
+        function drawBrush(x, y) {
+            const canvas = document.getElementById('maskCanvas');
+            const ctx = canvas.getContext('2d');
+
+            ctx.beginPath();
+            ctx.arc(x, y, maskEditorState.brushSize / 2, 0, Math.PI * 2);
+
+            if (maskEditorState.mode === 'paint') {
+                ctx.globalCompositeOperation = 'source-over';
+                ctx.fillStyle = 'white';
+            } else {
+                ctx.globalCompositeOperation = 'destination-out';
+                ctx.fillStyle = 'rgba(0,0,0,1)';
+            }
+
+            ctx.fill();
+        }
+
+        function stopDraw() {
+            maskEditorState.isDrawing = false;
+        }
+
+        function clearMaskCanvas() {
+            const canvas = document.getElementById('maskCanvas');
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        async function loadMaskToCanvas() {
+            const canvas = document.getElementById('maskCanvas');
+            const ctx = canvas.getContext('2d');
+            const status = document.getElementById('enhanceStatus');
+
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Loading mask...';
+
+            try {
+                // Try to load the current mask
+                const maskImg = new Image();
+                maskImg.crossOrigin = 'anonymous';
+
+                await new Promise((resolve, reject) => {
+                    maskImg.onload = resolve;
+                    maskImg.onerror = () => {
+                        // Try element_mask if ai_mask fails
+                        maskImg.src = '/channel/element_mask?t=' + Date.now();
+                        maskImg.onload = resolve;
+                        maskImg.onerror = reject;
+                    };
+                    maskImg.src = '/channel/ai_mask?t=' + Date.now();
+                });
+
+                // Draw mask onto canvas
+                canvas.width = maskImg.naturalWidth;
+                canvas.height = maskImg.naturalHeight;
+                ctx.drawImage(maskImg, 0, 0);
+
+                // Re-init to match new size
+                initMaskCanvas();
+
+                status.className = 'status success';
+                status.textContent = 'Mask loaded - click Edit Mask to modify';
+                setTimeout(() => { status.style.display = 'none'; }, 2000);
+
+                // Show toolbar
+                document.getElementById('maskToolbar').style.display = 'flex';
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'No mask to load - generate one first';
+                setTimeout(() => { status.style.display = 'none'; }, 3000);
+            }
+        }
+
+        async function saveMaskFromCanvas() {
+            const canvas = document.getElementById('maskCanvas');
+            const status = document.getElementById('enhanceStatus');
+
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Saving mask...';
+
+            try {
+                // Get canvas data as base64
+                const maskData = canvas.toDataURL('image/png').split(',')[1];
+
+                const resp = await fetch('/api/save_edited_mask', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mask: maskData })
+                });
+
+                const data = await resp.json();
+
+                if (data.error) {
+                    status.className = 'status error';
+                    status.textContent = 'Error: ' + data.error;
+                    return;
+                }
+
+                status.className = 'status success';
+                status.textContent = `Mask saved (${data.coverage}% coverage)`;
+                currentMaskType = 'custom';
+
+                setTimeout(() => { status.style.display = 'none'; }, 2000);
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
+        }
+
+        // Show mask toolbar when viewing masks
+        function showMaskToolbar() {
+            document.getElementById('maskToolbar').style.display = 'flex';
         }
 
         // Architectural prompt presets

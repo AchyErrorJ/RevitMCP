@@ -4332,6 +4332,38 @@ def ai_mask_invert():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route('/api/save_edited_mask', methods=['POST'])
+def save_edited_mask():
+    """Save an edited mask from the canvas."""
+    try:
+        data = request.json
+        mask_b64 = data.get('mask')
+
+        if not mask_b64:
+            return jsonify({"error": "No mask data provided"}), 400
+
+        # Decode base64 mask
+        mask_data = base64.b64decode(mask_b64)
+        mask_img = Image.open(io.BytesIO(mask_data)).convert('L')
+
+        # Save as both ai_mask and element_mask for compatibility
+        mask_img.save(state.out_dir / "ai_mask.png")
+        mask_img.save(state.out_dir / "element_mask.png")
+
+        # Calculate coverage
+        mask_arr = np.array(mask_img)
+        coverage = np.mean(mask_arr) / 255 * 100
+
+        return jsonify({
+            "status": "ok",
+            "coverage": round(coverage, 1),
+            "message": "Custom mask saved"
+        })
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ============================================================
 # GPU MEMORY MANAGEMENT
 # ============================================================
