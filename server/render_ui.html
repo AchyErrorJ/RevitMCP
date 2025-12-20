@@ -1222,6 +1222,81 @@
                     <button class="btn-cancel" id="cancelBtn" onclick="cancelEnhance()" style="flex:1;">✕ Cancel</button>
                 </div>
 
+                <!-- Multi-Pass Enhancement Workflow -->
+                <details style="margin-bottom:15px; background:#1a2a3a; border-radius:8px; padding:10px;">
+                    <summary style="cursor:pointer; font-size:14px; font-weight:bold; color:#5af;">🔄 Multi-Pass Workflow</summary>
+                    <p style="font-size:10px; color:#888; margin:8px 0;">Process different areas with optimal settings. Set result as base between passes.</p>
+
+                    <!-- Pass 1: Environment -->
+                    <div style="background:#252540; border-radius:6px; padding:10px; margin:8px 0; border-left:3px solid #4a8;">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <span style="font-size:12px; color:#4a8; font-weight:bold;">Pass 1: Environment</span>
+                            <button class="btn-secondary" style="font-size:10px; padding:4px 8px;" onclick="runMultiPass(1)">▶ Run</button>
+                        </div>
+                        <p style="font-size:9px; color:#666; margin:4px 0 0 0;">Sky & landscape • Inpainting mode • Low ControlNet</p>
+                    </div>
+
+                    <!-- Pass 2: Building -->
+                    <div style="background:#252540; border-radius:6px; padding:10px; margin:8px 0; border-left:3px solid #48a;">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <span style="font-size:12px; color:#48a; font-weight:bold;">Pass 2: Building Refine</span>
+                            <button class="btn-secondary" style="font-size:10px; padding:4px 8px;" onclick="runMultiPass(2)">▶ Run</button>
+                        </div>
+                        <p style="font-size:9px; color:#666; margin:4px 0 0 0;">Building textures • ControlNet depth+normals • High fidelity</p>
+                    </div>
+
+                    <!-- Pass 3: Details -->
+                    <div style="background:#252540; border-radius:6px; padding:10px; margin:8px 0; border-left:3px solid #a48;">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <span style="font-size:12px; color:#a48; font-weight:bold;">Pass 3: Details & Color</span>
+                            <button class="btn-secondary" style="font-size:10px; padding:4px 8px;" onclick="runMultiPass(3)">▶ Run</button>
+                        </div>
+                        <p style="font-size:9px; color:#666; margin:4px 0 0 0;">Fine details • Color matching • Style harmonization</p>
+                    </div>
+
+                    <div style="display:flex; gap:6px; margin-top:10px;">
+                        <button class="btn-warning" style="flex:1; font-size:10px;" onclick="setResultAsBaseEnhance()">📷 Set as New Base</button>
+                        <button class="btn-secondary" style="flex:1; font-size:10px;" onclick="runAllPasses()">▶▶ Run All</button>
+                    </div>
+                    <div id="multiPassStatus" class="status" style="display:none; margin-top:8px;"></div>
+                </details>
+
+                <!-- Per-Mask Mode Selection -->
+                <details style="margin-bottom:15px; background:#2a1a2a; border-radius:8px; padding:10px;">
+                    <summary style="cursor:pointer; font-size:14px; font-weight:bold; color:#a5f;">🎭 Per-Mask Mode</summary>
+                    <p style="font-size:10px; color:#888; margin:8px 0;">Different enhancement modes for different masked areas.</p>
+
+                    <div class="slider-row" style="margin:8px 0;">
+                        <label style="width:80px;">Active Mask:</label>
+                        <span id="activeMaskType" style="color:#a5f; font-weight:bold;">None</span>
+                    </div>
+
+                    <div class="slider-row" style="margin:8px 0;">
+                        <label style="width:80px;">Mode:</label>
+                        <select id="perMaskMode" style="flex:1; font-size:11px;">
+                            <option value="auto">Auto (detect from mask)</option>
+                            <option value="inpaint">Inpaint (generate new)</option>
+                            <option value="controlnet">ControlNet (preserve structure)</option>
+                            <option value="img2img">Img2Img (blend styles)</option>
+                        </select>
+                    </div>
+
+                    <div class="slider-row" style="margin:8px 0;">
+                        <label>ControlNet Strength</label>
+                        <input type="range" id="perMaskCN" min="0.1" max="1.0" step="0.1" value="0.7" oninput="document.getElementById('perMaskCNVal').textContent=this.value">
+                        <span class="range-value" id="perMaskCNVal">0.7</span>
+                    </div>
+
+                    <div class="slider-row" style="margin:8px 0;">
+                        <label>Denoise Strength</label>
+                        <input type="range" id="perMaskDenoise" min="0.1" max="0.9" step="0.05" value="0.4" oninput="document.getElementById('perMaskDenoiseVal').textContent=this.value">
+                        <span class="range-value" id="perMaskDenoiseVal">0.4</span>
+                    </div>
+
+                    <button class="btn-primary" style="width:100%; margin-top:8px;" onclick="enhanceWithMaskMode()">🎨 Enhance Masked Area</button>
+                    <div id="perMaskStatus" class="status" style="display:none; margin-top:6px;"></div>
+                </details>
+
             </div>
             <!-- END LEFT SIDEBAR -->
 
@@ -3681,6 +3756,7 @@
                 }
 
                 currentMaskType = target;
+                updateActiveMaskType(target);  // Update per-mask mode panel
                 status.className = 'status success';
                 const methodLabel = data.method || 'unknown';
                 status.textContent = `${target}: ${data.coverage}% (${methodLabel}, ${data.time.toFixed(1)}s)`;
@@ -4013,6 +4089,232 @@
         // Show mask toolbar when viewing masks
         function showMaskToolbar() {
             document.getElementById('maskToolbar').style.display = 'flex';
+        }
+
+        // ==========================================================
+        // MULTI-PASS ENHANCEMENT WORKFLOW
+        // ==========================================================
+
+        const multiPassPresets = {
+            1: {
+                name: "Environment",
+                mode: "inpaint",
+                prompt: "natural environment, blue sky with soft clouds, lush green landscape, trees and vegetation, 3D render style lighting",
+                negative: "buildings, architecture, concrete, glass, urban, photorealistic photo",
+                threshold: 0.3,
+                controlnet_strength: 0.2,
+                denoise: 0.85,
+                steps: 25
+            },
+            2: {
+                name: "Building Refine",
+                mode: "controlnet",
+                prompt: "architectural visualization, detailed building materials, photorealistic textures, professional archviz, natural lighting, 8K quality",
+                negative: "blurry, distorted, cartoon, ugly, low quality",
+                controlnet_type: "depth+normal",
+                controlnet_strength: 0.85,
+                denoise: 0.35,
+                steps: 30
+            },
+            3: {
+                name: "Details & Color",
+                mode: "post",
+                colorMatch: true,
+                styleHarmonize: true,
+                sharpen: 0.15,
+                contrast: 0.05,
+                saturation: 0.08
+            }
+        };
+
+        async function runMultiPass(passNumber) {
+            const status = document.getElementById('multiPassStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+
+            const preset = multiPassPresets[passNumber];
+            status.textContent = `Running Pass ${passNumber}: ${preset.name}...`;
+
+            try {
+                if (passNumber === 1) {
+                    // Pass 1: Environment generation via inpainting
+                    const resp = await fetch('/api/inpaint_environment', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            prompt: preset.prompt,
+                            negative_prompt: preset.negative,
+                            threshold: preset.threshold,
+                            steps: preset.steps,
+                            model: 'sd15'
+                        })
+                    });
+                    const data = await resp.json();
+                    if (data.error) throw new Error(data.error);
+
+                    status.className = 'status success';
+                    status.textContent = `Pass 1 complete (${data.time?.toFixed(1) || '?'}s). Click "Set as New Base" to continue.`;
+                    if (data.image) document.getElementById('ai-result').src = 'data:image/png;base64,' + data.image;
+
+                } else if (passNumber === 2) {
+                    // Pass 2: Building refinement with ControlNet
+                    const resp = await fetch('/api/revit/enhance_with_mask', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            mode: 'controlnet',
+                            prompt: preset.prompt,
+                            negative_prompt: preset.negative,
+                            controlnet_type: preset.controlnet_type,
+                            controlnet_scale: preset.controlnet_strength,
+                            strength: preset.denoise,
+                            steps: preset.steps,
+                            invert: false  // Mask building, not environment
+                        })
+                    });
+                    const data = await resp.json();
+                    if (data.error) throw new Error(data.error);
+
+                    status.className = 'status success';
+                    status.textContent = `Pass 2 complete (${data.time?.toFixed(1) || '?'}s). Refined building textures.`;
+                    if (data.image) document.getElementById('ai-result').src = 'data:image/png;base64,' + data.image;
+
+                } else if (passNumber === 3) {
+                    // Pass 3: Post-processing and color matching
+                    const resp = await fetch('/api/postprocess', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contrast: preset.contrast,
+                            saturation: preset.saturation,
+                            sharpness: preset.sharpen
+                        })
+                    });
+                    const data = await resp.json();
+                    if (data.error) throw new Error(data.error);
+
+                    status.className = 'status success';
+                    status.textContent = `Pass 3 complete. Details and colors refined.`;
+                    if (data.image) document.getElementById('ai-result').src = 'data:image/png;base64,' + data.image;
+                }
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Pass failed: ' + e.message;
+            }
+        }
+
+        async function runAllPasses() {
+            const status = document.getElementById('multiPassStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+            status.textContent = 'Running all 3 passes...';
+
+            try {
+                for (let pass = 1; pass <= 3; pass++) {
+                    status.textContent = `Running pass ${pass} of 3...`;
+                    await runMultiPass(pass);
+
+                    // Set result as base between passes (except last)
+                    if (pass < 3) {
+                        await fetch('/api/set_result_as_base', { method: 'POST' });
+                        await new Promise(r => setTimeout(r, 500)); // Brief pause
+                    }
+                }
+
+                status.className = 'status success';
+                status.textContent = 'All 3 passes complete!';
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Multi-pass failed: ' + e.message;
+            }
+        }
+
+        // ==========================================================
+        // PER-MASK MODE ENHANCEMENT
+        // ==========================================================
+
+        // Update active mask display when mask is generated
+        function updateActiveMaskType(maskType) {
+            document.getElementById('activeMaskType').textContent = maskType || 'None';
+            currentMaskType = maskType;
+
+            // Auto-select optimal mode based on mask type
+            const modeSelect = document.getElementById('perMaskMode');
+            const cnSlider = document.getElementById('perMaskCN');
+            const denoiseSlider = document.getElementById('perMaskDenoise');
+
+            if (maskType === 'sky' || maskType === 'exterior' || maskType === 'vegetation') {
+                modeSelect.value = 'inpaint';
+                cnSlider.value = 0.2;
+                denoiseSlider.value = 0.8;
+            } else if (maskType === 'building') {
+                modeSelect.value = 'controlnet';
+                cnSlider.value = 0.9;
+                denoiseSlider.value = 0.3;
+            } else if (maskType === 'ground') {
+                modeSelect.value = 'inpaint';
+                cnSlider.value = 0.4;
+                denoiseSlider.value = 0.6;
+            } else {
+                modeSelect.value = 'auto';
+            }
+
+            // Update displayed values
+            document.getElementById('perMaskCNVal').textContent = cnSlider.value;
+            document.getElementById('perMaskDenoiseVal').textContent = denoiseSlider.value;
+        }
+
+        async function enhanceWithMaskMode() {
+            const status = document.getElementById('perMaskStatus');
+            status.style.display = 'block';
+            status.className = 'status loading';
+
+            const mode = document.getElementById('perMaskMode').value;
+            const cnStrength = parseFloat(document.getElementById('perMaskCN').value);
+            const denoise = parseFloat(document.getElementById('perMaskDenoise').value);
+
+            // Determine actual mode if auto
+            let actualMode = mode;
+            if (mode === 'auto') {
+                if (currentMaskType === 'sky' || currentMaskType === 'exterior') {
+                    actualMode = 'inpaint';
+                } else if (currentMaskType === 'building') {
+                    actualMode = 'controlnet';
+                } else {
+                    actualMode = 'img2img';
+                }
+            }
+
+            status.textContent = `Enhancing ${currentMaskType || 'masked area'} with ${actualMode}...`;
+
+            try {
+                const resp = await fetch('/api/revit/enhance_with_mask', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        mode: actualMode,
+                        prompt: document.getElementById('aiPrompt')?.value || 'architectural photography, high quality',
+                        negative_prompt: document.getElementById('aiNegative')?.value || 'blurry, distorted',
+                        controlnet_type: 'depth',
+                        controlnet_scale: cnStrength,
+                        strength: denoise,
+                        invert: false
+                    })
+                });
+
+                const data = await resp.json();
+                if (data.error) throw new Error(data.error);
+
+                status.className = 'status success';
+                status.textContent = `Enhanced with ${actualMode} (${data.time?.toFixed(1) || '?'}s)`;
+                if (data.image) document.getElementById('ai-result').src = 'data:image/png;base64,' + data.image;
+
+            } catch (e) {
+                status.className = 'status error';
+                status.textContent = 'Error: ' + e.message;
+            }
         }
 
         // Architectural prompt presets
