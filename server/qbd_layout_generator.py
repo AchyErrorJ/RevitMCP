@@ -401,13 +401,15 @@ def layout_to_doors(layout: PlacedLayout,
 
 
 def layout_to_rooms_data(layout: PlacedLayout,
-                        output_format: OutputFormat = OutputFormat.REVIT) -> Dict[str, Dict]:
+                        output_format: OutputFormat = OutputFormat.REVIT,
+                        level_name: str = "Level 1") -> Dict[str, Dict]:
     """
     Extract room data from layout for room boundaries/tags.
 
     Args:
         layout: PlacedLayout from coordinate solver
         output_format: Target output format (REVIT or ARCHENGINE)
+        level_name: Level name for room association (required in V2)
 
     Returns:
         Dict of room_id -> room data
@@ -442,6 +444,7 @@ def layout_to_rooms_data(layout: PlacedLayout,
     for room_id, room in layout.rooms.items():
         room_dict = {
             "name": room_id.replace("_", " ").title(),
+            "level": level_name,  # Required in V2
             "bounds": {
                 "x": room.rect.x * unit_scale,
                 "y": room.rect.y * unit_scale,
@@ -467,6 +470,260 @@ def layout_to_rooms_data(layout: PlacedLayout,
 
 
 # =============================================================================
+# WINDOWS GENERATION
+# =============================================================================
+
+def layout_to_windows(layout: PlacedLayout,
+                     walls_batch: List[Dict],
+                     output_format: OutputFormat = OutputFormat.REVIT,
+                     level_name: str = "Level 1",
+                     window_height: float = 4.0,
+                     sill_height: float = 3.0) -> List[Dict]:
+    """
+    Generate windows for exterior walls.
+
+    Places windows on exterior walls for rooms that benefit from natural light.
+
+    Args:
+        layout: PlacedLayout from coordinate solver
+        walls_batch: List of wall dicts (to get wall indices)
+        output_format: Target output format
+        level_name: Level name
+        window_height: Window height in feet
+        sill_height: Sill height from floor in feet
+
+    Returns:
+        List of window dicts
+    """
+    windows = []
+
+    unit_scale = FEET_TO_MM if output_format == OutputFormat.ARCHENGINE else 1.0
+
+    # Rooms that should have windows on exterior walls
+    rooms_needing_windows = {
+        "living", "dining", "kitchen", "primary_bedroom",
+        "bedroom", "office", "bedroom_2", "bedroom_3", "bedroom_4"
+    }
+
+    # Window type based on room
+    window_types = {
+        "living": "double_hung",
+        "dining": "double_hung",
+        "kitchen": "sliding",
+        "primary_bedroom": "double_hung",
+        "bedroom": "double_hung",
+        "office": "casement",
+    }
+
+    window_id = 0
+
+    for wall_idx, wall_dict in enumerate(walls_batch):
+        if wall_dict["category"] != "exterior":
+            continue
+
+        rooms = wall_dict.get("rooms", [])
+        interior_room = None
+
+        for room in rooms:
+            if room != "exterior" and room != "unassigned":
+                interior_room = room
+                break
+
+        if not interior_room:
+            continue
+
+        # Check if this room should have windows
+        room_base = interior_room.split("_")[0] if "_" in interior_room else interior_room
+        if room_base not in rooms_needing_windows and interior_room not in rooms_needing_windows:
+            continue
+
+        # Calculate wall length
+        start = wall_dict["start"]
+        end = wall_dict["end"]
+        wall_length = math.sqrt((end[0] - start[0])**2 + (end[2] - start[2])**2)
+
+        # Minimum wall length for a window (in output units)
+        min_wall_length = 4.0 * unit_scale  # 4 feet minimum
+
+        if wall_length < min_wall_length:
+            continue
+
+        # Window width based on wall length (typically 3' windows)
+        window_width = 3.0 * unit_scale
+
+        # How many windows fit?
+        available_length = wall_length - (2.0 * unit_scale)  # Leave 1' margins on each side
+        num_windows = max(1, int(available_length / (window_width + 2.0 * unit_scale)))
+
+        # Distribute windows evenly
+        spacing = wall_length / (num_windows + 1)
+
+        for i in range(num_windows):
+            offset = spacing * (i + 1)
+
+            window_type = window_types.get(room_base, "double_hung")
+
+            window_dict = {
+                "wall_index": wall_idx,
+                "offset": offset,
+                "width": window_width,
+                "height": window_height * unit_scale,
+                "sill_height": sill_height * unit_scale,
+                "type": window_type,
+                "room": interior_room,
+                "level_name": level_name
+            }
+
+            windows.append(window_dict)
+            window_id += 1
+
+    return windows
+
+
+# =============================================================================
+# LEVELS GENERATION
+# =============================================================================
+
+def layout_to_levels(output_format: OutputFormat = OutputFormat.REVIT,
+                    num_levels: int = 1,
+                    floor_to_floor_height: float = 10.0) -> List[Dict]:
+    """
+    Generate level definitions.
+
+    Args:
+        output_format: Target output format
+        num_levels: Number of floors
+        floor_to_floor_height: Height between floors in feet
+
+    Returns:
+        List of level dicts
+    """
+    unit_scale = FEET_TO_MM if output_format == OutputFormat.ARCHENGINE else 1.0
+
+    levels = []
+
+    for i in range(num_levels):
+        level_num = i + 1
+        elevation = i * floor_to_floor_height * unit_scale
+
+        levels.append({
+            "id": f"level_{level_num}",
+            "name": f"Level {level_num}",
+            "elevation": elevation,
+            "floor_to_floor_height": floor_to_floor_height * unit_scale
+        })
+
+    # Add roof level
+    roof_elevation = num_levels * floor_to_floor_height * unit_scale
+    levels.append({
+        "id": "roof_level",
+        "name": "Roof Level",
+        "elevation": roof_elevation,
+        "floor_to_floor_height": 0
+    })
+
+    return levels
+
+
+# =============================================================================
+# DIMENSIONS GENERATION
+# =============================================================================
+
+def layout_to_dimensions(layout: PlacedLayout,
+                        output_format: OutputFormat = OutputFormat.REVIT,
+                        level_name: str = "Level 1") -> List[Dict]:
+    """
+    Generate dimension annotations for the layout.
+
+    Creates:
+    - Overall building dimensions
+    - Room dimensions
+
+    Args:
+        layout: PlacedLayout from coordinate solver
+        output_format: Target output format
+        level_name: Level name
+
+    Returns:
+        List of dimension dicts
+    """
+    dimensions = []
+
+    unit_scale = FEET_TO_MM if output_format == OutputFormat.ARCHENGINE else 1.0
+    unit_name = "mm" if output_format == OutputFormat.ARCHENGINE else "feet"
+
+    dim_id = 0
+
+    # Find overall bounds
+    min_x = min_y = float('inf')
+    max_x = max_y = float('-inf')
+
+    for room in layout.rooms.values():
+        min_x = min(min_x, room.rect.x)
+        min_y = min(min_y, room.rect.y)
+        max_x = max(max_x, room.rect.x + room.rect.width)
+        max_y = max(max_y, room.rect.y + room.rect.height)
+
+    # Overall width dimension (bottom edge)
+    dimensions.append({
+        "id": f"dim_{dim_id}",
+        "type": "linear",
+        "start_point": [min_x * unit_scale, 0, min_y * unit_scale],
+        "end_point": [max_x * unit_scale, 0, min_y * unit_scale],
+        "value": (max_x - min_x) * unit_scale,
+        "unit": unit_name,
+        "label": "Overall Width",
+        "level": level_name
+    })
+    dim_id += 1
+
+    # Overall depth dimension (left edge)
+    dimensions.append({
+        "id": f"dim_{dim_id}",
+        "type": "linear",
+        "start_point": [min_x * unit_scale, 0, min_y * unit_scale],
+        "end_point": [min_x * unit_scale, 0, max_y * unit_scale],
+        "value": (max_y - min_y) * unit_scale,
+        "unit": unit_name,
+        "label": "Overall Depth",
+        "level": level_name
+    })
+    dim_id += 1
+
+    # Room dimensions
+    for room_id, room in layout.rooms.items():
+        room_name = room_id.replace("_", " ").title()
+
+        # Room width
+        dimensions.append({
+            "id": f"dim_{dim_id}",
+            "type": "linear",
+            "start_point": [room.rect.x * unit_scale, 0, room.rect.y * unit_scale],
+            "end_point": [(room.rect.x + room.rect.width) * unit_scale, 0, room.rect.y * unit_scale],
+            "value": room.rect.width * unit_scale,
+            "unit": unit_name,
+            "label": f"{room_name} Width",
+            "level": level_name
+        })
+        dim_id += 1
+
+        # Room height (depth in plan view)
+        dimensions.append({
+            "id": f"dim_{dim_id}",
+            "type": "linear",
+            "start_point": [room.rect.x * unit_scale, 0, room.rect.y * unit_scale],
+            "end_point": [room.rect.x * unit_scale, 0, (room.rect.y + room.rect.height) * unit_scale],
+            "value": room.rect.height * unit_scale,
+            "unit": unit_name,
+            "label": f"{room_name} Depth",
+            "level": level_name
+        })
+        dim_id += 1
+
+    return dimensions
+
+
+# =============================================================================
 # MAIN GENERATOR FUNCTION
 # =============================================================================
 
@@ -475,7 +732,8 @@ def generate_floor_plan_from_qbd(answers: Dict,
                                  depth: float = None,
                                  grid_size: float = 2.0,
                                  max_nodes: int = 50000,
-                                 output_format: OutputFormat = OutputFormat.REVIT) -> Dict:
+                                 output_format: OutputFormat = OutputFormat.REVIT,
+                                 creative_mode: bool = False) -> Dict:
     """
     Generate a complete floor plan from QBD answers.
 
@@ -486,6 +744,7 @@ def generate_floor_plan_from_qbd(answers: Dict,
         grid_size: Grid snap size
         max_nodes: Max solver nodes
         output_format: Target output format (REVIT or ARCHENGINE)
+        creative_mode: If True, use organic growth for interesting non-rectangular shapes
 
     Returns:
         Dict with walls_batch, doors, rooms, and metadata
@@ -514,7 +773,7 @@ def generate_floor_plan_from_qbd(answers: Dict,
         print(f"[QBD Layout] Validation issues: {issues}")
 
     # Step 2: Solve layout
-    layout = solve_layout(graph, width, depth, grid_size, max_nodes)
+    layout = solve_layout(graph, width, depth, grid_size, max_nodes, creative_mode=creative_mode)
 
     if not layout.rooms:
         return {
@@ -529,34 +788,50 @@ def generate_floor_plan_from_qbd(answers: Dict,
     print(f"[QBD Layout] Placed {len(layout.rooms)}/{len(graph.rooms)} rooms")
 
     # Step 3: Convert to target format
+    level_name = "Level 1"  # Default level for single-story layouts
     walls_batch = layout_to_walls(layout, output_format)
     doors = layout_to_doors(layout, output_format, wall_list=walls_batch)
-    rooms_data = layout_to_rooms_data(layout, output_format)
+    rooms_data = layout_to_rooms_data(layout, output_format, level_name=level_name)
+    windows = layout_to_windows(layout, walls_batch, output_format, level_name=level_name)
+    levels = layout_to_levels(output_format)
+    dimensions = layout_to_dimensions(layout, output_format, level_name=level_name)
 
     # Unit conversion for dimensions in result
     unit_scale = FEET_TO_MM if output_format == OutputFormat.ARCHENGINE else 1.0
-    area_scale = (FEET_TO_MM ** 2) if output_format == OutputFormat.ARCHENGINE else 1.0
+    unit_name = "mm" if output_format == OutputFormat.ARCHENGINE else "feet"
+
+    # Generate building ID
+    import uuid
+    building_id = str(uuid.uuid4())[:8]
 
     result = {
         "success": True,
+        "building_id": building_id,
         "width": width * unit_scale,
         "depth": depth * unit_scale,
         "sqft": sqft,  # Keep sqft in sqft (don't convert to mm²)
+        "output_format": output_format.value,
+        "unit": unit_name,
+        "creative_mode": creative_mode,  # Track which solver mode was used
         "walls_batch": walls_batch,
         "doors": doors,
+        "windows": windows,
+        "levels": levels,
+        "dimensions": dimensions,
         "rooms": rooms_data,
         "is_complete": layout.is_complete,
         "unplaced_rooms": layout.unplaced_rooms,
         "score": layout.score,
-        "output_format": output_format.value,
         "summary": {
             "total_walls": len(walls_batch),
             "exterior_walls": len([w for w in walls_batch if w["category"] == "exterior"]),
             "interior_walls": len([w for w in walls_batch if w["category"] == "interior"]),
             "wet_walls": len([w for w in walls_batch if w["category"] == "wet_wall"]),
             "doors": len(doors),
-            "rooms_placed": len(layout.rooms),
-            "rooms_requested": len(graph.rooms)
+            "windows": len(windows),
+            "rooms_placed": len([r for r in layout.rooms if not r.startswith('dead_space_')]),
+            "rooms_requested": len(graph.rooms),
+            "circulation_cells": len([r for r in layout.rooms if r.startswith('dead_space_')])
         }
     }
 
@@ -777,13 +1052,26 @@ if __name__ == "__main__":
 
     if arch_result["success"]:
         print(f"\n[OK] ArchEngine layout generated!")
-        print(f"   Dimensions: {arch_result['width']:.0f}x{arch_result['depth']:.0f} mm = {arch_result['sqft']} sqft")
+        print(f"   Building ID: {arch_result['building_id']}")
+        print(f"   Dimensions: {arch_result['width']:.0f}x{arch_result['depth']:.0f} {arch_result['unit']} = {arch_result['sqft']} sqft")
         print(f"   Format: {arch_result['output_format']}")
         print(f"   Complete: {arch_result['is_complete']}")
 
         print(f"\n   Walls (first 3):")
         for wall in arch_result["walls_batch"][:3]:
             print(f"      {wall['category']}: ({wall['start'][0]:.0f}, {wall['start'][2]:.0f}) -> ({wall['end'][0]:.0f}, {wall['end'][2]:.0f}) mm")
+
+        print(f"\n   Windows ({len(arch_result['windows'])} total):")
+        for window in arch_result["windows"][:3]:
+            print(f"      wall {window['wall_index']}: {window['type']} {window['width']:.0f}x{window['height']:.0f} mm for {window['room']}")
+
+        print(f"\n   Levels ({len(arch_result['levels'])} total):")
+        for level in arch_result["levels"]:
+            print(f"      {level['name']}: elevation={level['elevation']:.0f} mm")
+
+        print(f"\n   Dimensions ({len(arch_result['dimensions'])} total, first 4):")
+        for dim in arch_result["dimensions"][:4]:
+            print(f"      {dim['label']}: {dim['value']:.0f} {dim['unit']}")
 
         print(f"\n   Rooms (first 3):")
         for room_id, room_data in list(arch_result["rooms"].items())[:3]:

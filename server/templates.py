@@ -906,6 +906,7 @@ def generate_smart_rooms(query_lower: str, width: float, depth: float) -> List[D
 def build_interior_only_plan(width: int, depth: int, rooms: List[Dict], wall_height: float) -> List[Dict]:
     """Build execution plan for interior partitions only (within existing geometry)"""
     return [
+        # Step 1: Generate interior partition walls
         {
             "tool": "generate_floor_plan_walls",
             "args": {
@@ -921,8 +922,23 @@ def build_interior_only_plan(width: int, depth: int, rooms: List[Dict], wall_hei
                 "origin_x": 0.0,
                 "origin_y": 0.0
             }
+        },
+        # Step 2: Create doors between rooms
+        {
+            "tool": "create_doors_batch",
+            "args": {
+                "doors": "${generate_floor_plan_walls_doors}",
+                "level_name": "${base_level_name}"
+            }
+        },
+        # Step 3: Auto-dimension the partitions
+        {
+            "tool": "auto_dimension_walls",
+            "args": {
+                "level_name": "${base_level_name}",
+                "include_interior": True
+            }
         }
-        # No levels, floor, or roof creation - just interior partitions
     ]
 
 
@@ -1109,8 +1125,33 @@ def build_floor_plan_plan(width: int, depth: int, rooms: List[Dict], wall_height
                 "level_name": "Top of Wall",
                 "slope_degrees": 0.0
             }
+        },
+        # Step 5: Create doors from layout
+        {
+            "tool": "create_doors_batch",
+            "args": {
+                "doors": "${generate_floor_plan_walls_doors}",
+                "level_name": "Level 1"
+            }
+        },
+        # Step 6: Create floor plan view
+        {
+            "tool": "create_floor_plan",
+            "args": {
+                "level_name": "Level 1",
+                "view_name": "Level 1 - Floor Plan"
+            }
+        },
+        # Step 7: Auto-dimension everything
+        {
+            "tool": "auto_dimension_all",
+            "args": {
+                "level_name": "Level 1"
+            }
         }
     ]
+
+
 def detect_tagging_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """
     Detects requests like "Tag everything on Level 0" or "Annotate Ground Floor".
@@ -1320,9 +1361,9 @@ def detect_annotation_template(query_lower: str, variables: Dict = None) -> Opti
 
 def build_annotation_plan(level_name: str) -> List[Dict]:
     """Build the execution plan for floor plan documentation"""
-    
+
     plan = []
-    
+
     # Step 1: Create floor plan view
     plan.append({
         "tool": "create_floor_plan",
@@ -1331,8 +1372,36 @@ def build_annotation_plan(level_name: str) -> List[Dict]:
             "view_name": f"{level_name} - Annotated"
         }
     })
-    
-    # Step 2: Create a sheet
+
+    # Step 2: Auto-dimension all walls, rooms, and openings
+    plan.append({
+        "tool": "auto_dimension_all",
+        "args": {
+            "level_name": level_name
+        }
+    })
+
+    # Step 3: Tag all rooms
+    plan.append({
+        "tool": "tag_elements_batch",
+        "args": {
+            "category": "Rooms",
+            "level_name": level_name,
+            "view_id": "${last_create_floor_plan_id}"
+        }
+    })
+
+    # Step 4: Tag all doors
+    plan.append({
+        "tool": "tag_elements_batch",
+        "args": {
+            "category": "Doors",
+            "level_name": level_name,
+            "view_id": "${last_create_floor_plan_id}"
+        }
+    })
+
+    # Step 5: Create a sheet
     plan.append({
         "tool": "create_sheet",
         "args": {
@@ -1340,17 +1409,17 @@ def build_annotation_plan(level_name: str) -> List[Dict]:
             "number": "A101"
         }
     })
-    
-    # Step 3: Place view on sheet
+
+    # Step 6: Place view on sheet (centered)
     plan.append({
         "tool": "place_view_on_sheet",
         "args": {
             "sheet_id": "${last_create_sheet_id}",
             "view_id": "${last_create_floor_plan_id}",
-            "point": [1.0, 1.0, 0]
+            "point": [1.5, 1.0, 0]
         }
     })
-    
+
     return plan
 
 
@@ -1360,160 +1429,66 @@ def build_annotation_plan(level_name: str) -> List[Dict]:
 
 def detect_dimension_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """Detect and build dimension template with proper architectural dimensioning"""
-    
+
     dim_triggers = ["dimension", "dim", "measure"]
     if not any(t in query_lower for t in dim_triggers):
         return None
-    
+
     # Extract level name or default to lowest
     level_name = None  # Will use ${base_level_name} from discovery
     level_match = re.search(r'(?:level|on)\s+(\d+)', query_lower, re.IGNORECASE)
     if level_match:
         level_name = f"Level {level_match.group(1)}"
-    
-    # Check if user wants to force/overwrite existing dimensions
-    force_overwrite = "overwrite" in query_lower or "replace" in query_lower or "redo" in query_lower
-    
-    print(f"   🎯 Dimension Template: Architectural dimensioning on {level_name or '${base_level_name}'}")
-    
-    offset_1 = 3.0   # Closest to building - openings
-    offset_2 = 6.0   # Middle - wall centers
-    offset_3 = 9.0   # Furthest - overall
-    
-    return {
-        "name": f"Architectural dimensions for {level_name or 'base level'}",
-        "plan": [
-            # Step 1: Get wall IDs on the level
-            {
-                "tool": "list_wall_ids",
-                "args": {"level_name": level_name or "${base_level_name}"}
-            },
-            # Step 2: Get door IDs on the level
-            {
-                "tool": "list_door_ids",
-                "args": {"level_name": level_name or "${base_level_name}"}
-            },
-            # Step 3: Get window IDs on the level
-            {
-                "tool": "list_window_ids",
-                "args": {"level_name": level_name or "${base_level_name}"}
-            },
-            # Step 4: Query existing floor plan views for this level
-            {
-                "tool": "list_views",
+
+    # Check what to dimension
+    dim_walls = "wall" in query_lower or "all" in query_lower or not any(x in query_lower for x in ["room", "opening", "door", "window"])
+    dim_rooms = "room" in query_lower or "all" in query_lower
+    dim_openings = any(x in query_lower for x in ["opening", "door", "window"]) or "all" in query_lower
+
+    print(f"   🎯 Dimension Template: level={level_name or 'base'}, walls={dim_walls}, rooms={dim_rooms}, openings={dim_openings}")
+
+    # Build plan based on what user wants to dimension
+    plan = []
+
+    if dim_walls and dim_rooms and dim_openings:
+        # Full dimensioning - use auto_dimension_all
+        plan.append({
+            "tool": "auto_dimension_all",
+            "args": {
+                "level_name": level_name or "${base_level_name}"
+            }
+        })
+    else:
+        # Selective dimensioning
+        if dim_walls:
+            plan.append({
+                "tool": "auto_dimension_walls",
                 "args": {
-                    "view_type": "FloorPlan",
+                    "level_name": level_name or "${base_level_name}",
+                    "include_interior": True
+                }
+            })
+        if dim_rooms:
+            plan.append({
+                "tool": "auto_dimension_rooms",
+                "args": {
                     "level_name": level_name or "${base_level_name}"
                 }
-            },
-            # Step 5: Check for existing dimensions in the view
-            {
-                "tool": "list_dimensions",
+            })
+        if dim_openings:
+            plan.append({
+                "tool": "auto_dimension_openings",
                 "args": {
-                    "view_id": "${view_0_id}"
+                    "level_name": level_name or "${base_level_name}"
                 }
-            },
-            # Step 6: Delete existing dimensions if any found (conditional)
-            {
-                "tool": "delete_dimensions",
-                "args": {
-                    "dimension_ids": "${existing_dimension_ids}",
-                    "force": force_overwrite
-                }
-            },
-            
-            # HORIZONTAL DIMENSIONS (Below building, along X-axis)
-            # Step 7: West wall detail (wall + openings)
-            {
-                "tool": "create_dimension",
-                "args": {
-                    "element_ids": "${horiz_west_detail}",
-                    "start_point": [-10, -offset_1, 0],
-                    "end_point": [50, -offset_1, 0],
-                    "view_id": "${view_0_id}"
-                }
-            },
-            # Step 8: East wall detail (wall + openings)
-            {
-                "tool": "create_dimension",
-                "args": {
-                    "element_ids": "${horiz_east_detail}",
-                    "start_point": [-10, -offset_1, 0],
-                    "end_point": [50, -offset_1, 0],
-                    "view_id": "${view_0_id}"
-                }
-            },
-            # Step 9: All walls (exterior + interior)
-            {
-                "tool": "create_dimension",
-                "args": {
-                    "element_ids": "${horiz_dim_walls}",
-                    "start_point": [-10, -offset_2, 0],
-                    "end_point": [50, -offset_2, 0],
-                    "view_id": "${view_0_id}"
-                }
-            },
-            # Step 10: Overall (exterior only)
-            {
-                "tool": "create_dimension",
-                "args": {
-                    "element_ids": "${horiz_dim_overall}",
-                    "start_point": [-10, -offset_3, 0],
-                    "end_point": [50, -offset_3, 0],
-                    "view_id": "${view_0_id}"
-                }
-            },
-        
-            # === VERTICAL DIMENSIONS ===
-        
-            # Step 11: South wall detail (wall + openings)
-            {
-                "tool": "create_dimension",
-                "args": {
-                    "element_ids": "${vert_south_detail}",
-                    "start_point": [-offset_1, -10, 0],
-                    "end_point": [-offset_1, 50, 0],
-                    "view_id": "${view_0_id}"
-                }
-            },
-            # Step 12: North wall detail (wall + openings)
-            {
-                "tool": "create_dimension",
-                "args": {
-                    "element_ids": "${vert_north_detail}",
-                    "start_point": [-offset_1, -10, 0],
-                    "end_point": [-offset_1, 50, 0],
-                    "view_id": "${view_0_id}"
-                }
-            },
-            # Step 13: All walls (exterior + interior)
-            {
-                "tool": "create_dimension",
-                "args": {
-                    "element_ids": "${vert_dim_walls}",
-                    "start_point": [-offset_2, -10, 0],
-                    "end_point": [-offset_2, 50, 0],
-                    "view_id": "${view_0_id}"
-                }
-            },
-            # Step 14: Overall (exterior only)
-            {
-                "tool": "create_dimension",
-                "args": {
-                    "element_ids": "${vert_dim_overall}",
-                    "start_point": [-offset_3, -10, 0],
-                    "end_point": [-offset_3, 50, 0],
-                    "view_id": "${view_0_id}"
-                }
-            },
-            {
-                "tool": "regenerate_view",
-                "args": {
-                    "view_id": "${view_0_id}"
-                }
-            }
-        ]
+            })
+
+    return {
+        "name": f"Architectural dimensions for {level_name or 'base level'}",
+        "plan": plan
     }
+
+
 def detect_status_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
     """Detect status/info queries"""
 

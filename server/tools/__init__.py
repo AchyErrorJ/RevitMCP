@@ -32,5 +32,19 @@ try:
 except Exception as e:
     print(f"  - channel_extractor_tools FAILED: {e}")
 
-# 6. Print confirmation
+# 6. Import Auto-Dimension tools
+try:
+    from . import auto_dimensions
+    print(f"  - auto_dimensions loaded: 4 tools")
+except Exception as e:
+    print(f"  - auto_dimensions FAILED: {e}")
+
+# 7. Import Demo Workflow tools
+try:
+    from . import demo_workflows
+    print(f"  - demo_workflows loaded: 3 tools")
+except Exception as e:
+    print(f"  - demo_workflows FAILED: {e}")
+
+# 8. Print confirmation
 print(f"Tools Package Loaded. Actual Count: {len(TOOL_FUNCTIONS)}")
