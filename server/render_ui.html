@@ -1763,7 +1763,49 @@
         document.addEventListener('DOMContentLoaded', () => {
             progressManager = new ProgressManager();
             progressManager.connect();
+            checkModelStatus();
         });
+
+        // Check which AI models need downloading
+        async function checkModelStatus() {
+            try {
+                const resp = await fetch('/api/models/status');
+                const data = await resp.json();
+
+                if (data.summary && data.summary.needed > 0) {
+                    // Show model warning
+                    const warning = document.createElement('div');
+                    warning.id = 'modelWarning';
+                    warning.style.cssText = 'background:#332200;border:1px solid #664400;color:#ffaa00;padding:12px;margin:10px;border-radius:6px;font-size:11px;';
+
+                    let modelList = Object.entries(data.models)
+                        .filter(([k, v]) => !v.cached)
+                        .map(([k, v]) => `• ${v.name} (~${v.size_mb}MB)`)
+                        .join('<br>');
+
+                    warning.innerHTML = `
+                        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                            <span style="font-size:16px;">📥</span>
+                            <strong>AI Models Required</strong>
+                        </div>
+                        <div style="margin-bottom:8px;">
+                            ${data.summary.needed} models (~${(data.summary.download_size_mb / 1024).toFixed(1)}GB) will download on first use:
+                        </div>
+                        <div style="color:#cc8800;margin-left:12px;">${modelList}</div>
+                        <div style="margin-top:8px;color:#888;">Models are cached at: ${data.cache_path}</div>
+                        <button onclick="this.parentElement.remove()" style="position:absolute;top:8px;right:8px;background:none;border:none;color:#666;cursor:pointer;font-size:14px;">✕</button>
+                    `;
+                    warning.style.position = 'relative';
+
+                    const sidebar = document.querySelector('.sidebar-left');
+                    if (sidebar) {
+                        sidebar.insertBefore(warning, sidebar.firstChild.nextSibling);
+                    }
+                }
+            } catch (e) {
+                console.log('Model status check failed:', e);
+            }
+        }
 
         // Tab switching
         function showTab(name) {

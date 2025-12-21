@@ -66,10 +66,14 @@ class TileUpscaler:
     def _try_load_spandrel(self) -> bool:
         """Try loading Real-ESRGAN via spandrel (modern approach)."""
         try:
-            # Disable HF hub network checks to prevent hangs
             import os
-            os.environ.setdefault('HF_HUB_OFFLINE', '1')
-            os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
+            from pathlib import Path
+
+            # Only enable offline if models are cached
+            _hf_cache = Path(os.environ.get('HF_HOME', Path.home() / '.cache' / 'huggingface'))
+            if (_hf_cache / 'hub').exists() and any((_hf_cache / 'hub').glob('models--*')):
+                os.environ.setdefault('HF_HUB_OFFLINE', '1')
+                os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
 
             import spandrel
 

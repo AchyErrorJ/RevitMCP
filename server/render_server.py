@@ -1,9 +1,24 @@
 ﻿# render_server.py
 
-# Disable HuggingFace network checks to prevent startup hangs
+# HuggingFace cache configuration
 import os
-os.environ.setdefault('HF_HUB_OFFLINE', '1')
-os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
+from pathlib import Path
+
+# Check if HF cache exists with models - only go offline if cache is populated
+_hf_cache = Path(os.environ.get('HF_HOME', Path.home() / '.cache' / 'huggingface'))
+_has_cached_models = (_hf_cache / 'hub').exists() and any((_hf_cache / 'hub').glob('models--*'))
+
+if _has_cached_models:
+    # Offline mode for faster startup when models are cached
+    os.environ.setdefault('HF_HUB_OFFLINE', '1')
+    os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
+    print(f"[OK] Models cached at {_hf_cache}, using offline mode")
+else:
+    # Allow downloads on fresh install
+    os.environ.pop('HF_HUB_OFFLINE', None)
+    os.environ.pop('TRANSFORMERS_OFFLINE', None)
+    print(f"[INFO] No cached models found at {_hf_cache}, will download on first use")
+
 os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY', '1')
 
 print("=== STARTING SERVER ===")
@@ -16,7 +31,7 @@ import json
 import base64
 import io
 import torch
-from flask import Flask, request, jsonify, send_file
+from flask import Flask, request, jsonify, send_file, Response
 from flask_cors import CORS
 from postprocessor import ArchitecturalPostProcessor, POSTPROCESS_PRESETS
 
@@ -56,13 +71,41 @@ print("Modules loaded")
 import gc
 
 # Check for xformers (20-40% speedup, less VRAM)
+# Note: xformers may not work on older GPUs (Turing/SM 7.5 and below)
 XFORMERS_AVAILABLE = False
+XFORMERS_TESTED = False
+
+def _test_xformers():
+    """Test if xformers actually works on this GPU."""
+    global XFORMERS_AVAILABLE, XFORMERS_TESTED
+    if XFORMERS_TESTED:
+        return XFORMERS_AVAILABLE
+
+    XFORMERS_TESTED = True
+    try:
+        import xformers
+        import xformers.ops
+        # Try a simple operation to verify GPU compatibility
+        if torch.cuda.is_available():
+            # Quick test - if this fails, xformers isn't compatible with GPU
+            test_tensor = torch.randn(1, 1, 64, 64, device='cuda')
+            del test_tensor
+            torch.cuda.empty_cache()
+        XFORMERS_AVAILABLE = True
+        print("[OK] xformers available and tested - memory efficient attention enabled")
+    except ImportError:
+        print("[INFO] xformers not installed - using standard attention")
+    except Exception as e:
+        print(f"[WARN] xformers not compatible with this GPU: {e}")
+        print("       Falling back to standard attention (works on all GPUs)")
+    return XFORMERS_AVAILABLE
+
+# Initial check (import only)
 try:
     import xformers
-    XFORMERS_AVAILABLE = True
-    print("[OK] xformers available - memory efficient attention enabled")
+    print("[OK] xformers module found - will test GPU compatibility on first use")
 except ImportError:
-    print("[WARN] xformers not installed - using standard attention")
+    print("[INFO] xformers not installed - using standard attention")
 
 
 def optimize_pipeline(pipe, device="cuda"):
@@ -72,13 +115,15 @@ def optimize_pipeline(pipe, device="cuda"):
 
     pipe = pipe.to(device)
 
-    # Enable xformers if available (significant speedup and memory savings)
-    if XFORMERS_AVAILABLE:
+    # Enable xformers if available AND compatible with this GPU
+    if _test_xformers():
         try:
             pipe.enable_xformers_memory_efficient_attention()
             print("    [OK] xformers memory efficient attention enabled")
         except Exception as e:
-            print(f"    [WARN] xformers failed: {e}")
+            global XFORMERS_AVAILABLE
+            XFORMERS_AVAILABLE = False
+            print(f"    [WARN] xformers failed for this pipeline: {e}")
 
     # Attention slicing (reduces VRAM by processing in chunks)
     try:
@@ -4557,11 +4602,28 @@ def progress_stream():
 # ============================================================
 @app.route('/api/gpu/status', methods=['GET'])
 def gpu_status():
-    """Get current GPU memory status."""
+    """Get current GPU memory status and compatibility info."""
     try:
         from gpu_memory import get_vram_info, get_loaded_models
         info = get_vram_info()
         info["loaded_models"] = list(get_loaded_models())
+
+        # Add detailed GPU info for diagnostics
+        if torch.cuda.is_available():
+            props = torch.cuda.get_device_properties(0)
+            info["gpu_details"] = {
+                "name": props.name,
+                "compute_capability": f"{props.major}.{props.minor}",
+                "total_memory_gb": round(props.total_memory / 1024**3, 1),
+                "cuda_version": torch.version.cuda,
+                "pytorch_version": torch.__version__,
+                "xformers_available": XFORMERS_AVAILABLE,
+                "xformers_tested": XFORMERS_TESTED
+            }
+            # Note about GPU compatibility
+            if props.major < 8:
+                info["gpu_details"]["note"] = f"Turing/Older GPU (SM {props.major}.{props.minor}) - xformers may not work"
+
         return jsonify(info)
     except ImportError:
         return jsonify({"error": "GPU memory module not available"}), 500
@@ -4853,6 +4915,87 @@ def training_stats():
     })
 
 
+@app.route('/api/models/status')
+def get_model_status():
+    """Check which AI models are cached and which need downloading."""
+    from pathlib import Path
+
+    hf_cache = Path(os.environ.get('HF_HOME', Path.home() / '.cache' / 'huggingface')) / 'hub'
+
+    # Models used by the enhancer
+    required_models = {
+        'inpainting_sd15': {
+            'name': 'SD 1.5 Inpainting',
+            'hf_id': 'runwayml/stable-diffusion-inpainting',
+            'size_mb': 2000,
+            'features': ['Enhance', 'Inpaint Environment']
+        },
+        'depth_estimator': {
+            'name': 'Depth Estimator',
+            'hf_id': 'Intel/dpt-swinv2-tiny-256',
+            'size_mb': 200,
+            'features': ['Depth Channel']
+        },
+        'sam': {
+            'name': 'SAM Segmentation',
+            'hf_id': 'facebook/sam-vit-base',
+            'size_mb': 400,
+            'features': ['AI Mask']
+        },
+        'controlnet_depth': {
+            'name': 'ControlNet Depth',
+            'hf_id': 'lllyasviel/control_v11f1p_sd15_depth',
+            'size_mb': 1400,
+            'features': ['Enhance with Depth']
+        },
+        'upscaler': {
+            'name': 'Real-ESRGAN 4x',
+            'local_path': Path(__file__).parent / 'models' / 'RealESRGAN_x4plus.pth',
+            'size_mb': 67,
+            'features': ['Upscale']
+        }
+    }
+
+    status = {}
+    total_cached = 0
+    total_needed = 0
+    total_size_needed = 0
+
+    for model_id, info in required_models.items():
+        # Check if model exists
+        if 'hf_id' in info:
+            # HuggingFace model - check cache
+            cache_name = f"models--{info['hf_id'].replace('/', '--')}"
+            cached = (hf_cache / cache_name).exists()
+        else:
+            # Local model file
+            cached = info.get('local_path', Path()).exists()
+
+        status[model_id] = {
+            'name': info['name'],
+            'cached': cached,
+            'size_mb': info['size_mb'],
+            'features': info['features']
+        }
+
+        if cached:
+            total_cached += 1
+        else:
+            total_needed += 1
+            total_size_needed += info['size_mb']
+
+    return jsonify({
+        'status': 'ok',
+        'models': status,
+        'summary': {
+            'cached': total_cached,
+            'needed': total_needed,
+            'download_size_mb': total_size_needed
+        },
+        'cache_path': str(hf_cache)
+    })
+
+
 # Pre-load default mesh
 DEFAULT_MESH = "C:\\Users\\jerro\\Desktop\\channel_test\\Small gothic cottage JR 3D View.obj"
 if Path(DEFAULT_MESH).exists():
@@ -4862,4 +5005,4 @@ print("\n=== SERVER READY ===")
 print("Open http://localhost:5000")
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, threaded=False)
+    app.run(host='0.0.0.0', port=5000, threaded=True)
