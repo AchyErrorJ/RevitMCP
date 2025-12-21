@@ -19,5 +19,18 @@ from . import family_editor_tools
 # 4. Import Physics Analysis tools
 from . import physics_tools
 
-# 5. Print confirmation
+# 5. Import Camera and Channel Extractor tools
+try:
+    from . import camera_tools
+    print(f"  - camera_tools loaded: 1 tool")
+except Exception as e:
+    print(f"  - camera_tools FAILED: {e}")
+
+try:
+    from . import channel_extractor_tools
+    print(f"  - channel_extractor_tools loaded: 4 tools")
+except Exception as e:
+    print(f"  - channel_extractor_tools FAILED: {e}")
+
+# 6. Print confirmation
 print(f"Tools Package Loaded. Actual Count: {len(TOOL_FUNCTIONS)}")

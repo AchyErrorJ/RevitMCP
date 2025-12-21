@@ -38,8 +38,51 @@ def format_results_for_chat(execution_results: Dict) -> Dict:
         result_data = step_result.get("result", {})
         success = step_result.get("success", False)
 
+        # Handle list_available_tools specially (before generic list_ check)
+        if tool_name == "list_available_tools":
+            if isinstance(result_data, dict) and result_data.get("status") == "success":
+                categories = result_data.get("categories", {})
+                total = result_data.get("total_tools", 0)
+                summary_parts.append(f"Available Tools: {total} total")
+                for cat_name, tools in categories.items():
+                    all_items.append({
+                        "type": "tool_category",
+                        "name": cat_name,
+                        "tools": tools,
+                        "count": len(tools)
+                    })
+
+        # Handle mode commands
+        elif tool_name == "list_modes":
+            if isinstance(result_data, dict):
+                current = result_data.get("current_mode", "all")
+                modes = result_data.get("modes", {})
+                active_count = result_data.get("active_tool_count", 0)
+                summary_parts.append(f"Tool Modes (current: {current}, {active_count} tools active)")
+                for mode_name, mode_info in modes.items():
+                    all_items.append({
+                        "type": "mode",
+                        "name": mode_name,
+                        "display_name": mode_info.get("name", mode_name),
+                        "description": mode_info.get("description", ""),
+                        "tool_count": mode_info.get("tool_count", 0),
+                        "is_active": mode_info.get("is_active", False)
+                    })
+
+        elif tool_name == "set_mode":
+            if isinstance(result_data, dict) and result_data.get("status") == "success":
+                mode_name = result_data.get("name", result_data.get("mode", "unknown"))
+                tool_count = result_data.get("tool_count", 0)
+                summary_parts.append(f"Switched to {mode_name} ({tool_count} tools)")
+                if result_data.get("tools"):
+                    all_items.append({
+                        "type": "mode_tools",
+                        "mode": mode_name,
+                        "tools": result_data.get("tools", [])[:20]  # Limit display
+                    })
+
         # Handle list operations - these should show data
-        if tool_name.startswith("list_"):
+        elif tool_name.startswith("list_"):
             items = format_list_result(tool_name, result_data)
             if items:
                 all_items.extend(items)
@@ -138,7 +181,7 @@ def format_items_as_markdown(items: List[Dict], item_type: str = "") -> str:
     lines = []
 
     # Group by type if mixed
-    for item in items[:20]:  # Limit to 20 items
+    for item in items[:30]:  # Limit to 30 items
         if item.get("type") == "level":
             lines.append(f"- **{item['name']}** (ID: {item['id']}) - Elevation: {item.get('elevation', 0):.1f}'")
         elif item.get("type") == "wall":
@@ -147,12 +190,36 @@ def format_items_as_markdown(items: List[Dict], item_type: str = "") -> str:
             lines.append(f"- **{item['name']}** ({item.get('view_type', '')}) - ID: {item['id']}")
         elif item.get("type") == "family":
             lines.append(f"- **{item['name']}** [{item.get('category', '')}]")
+        elif item.get("type") == "tool_category":
+            cat_name = item.get("name", "unknown").replace("_", " ").title()
+            tools = item.get("tools", [])
+            lines.append(f"\n**{cat_name}** ({len(tools)})")
+            for tool in tools:
+                lines.append(f"  - {tool}")
+        elif item.get("type") == "mode":
+            mode_name = item.get("display_name", item.get("name", "unknown"))
+            desc = item.get("description", "")
+            count = item.get("tool_count", 0)
+            active = " [ACTIVE]" if item.get("is_active") else ""
+            lines.append(f"- **{mode_name}**{active} ({count} tools)")
+            if desc:
+                lines.append(f"  {desc}")
+        elif item.get("type") == "mode_tools":
+            tools = item.get("tools", [])
+            lines.append(f"\nActive tools ({len(tools)} shown):")
+            for tool in tools[:15]:
+                lines.append(f"  - {tool}")
+            if len(tools) > 15:
+                lines.append(f"  ... and {len(tools) - 15} more")
         else:
             name = item.get("name", item.get("id", "?"))
-            lines.append(f"- {name} (ID: {item['id']})")
+            if "id" in item:
+                lines.append(f"- {name} (ID: {item['id']})")
+            else:
+                lines.append(f"- {name}")
 
-    if len(items) > 20:
-        lines.append(f"... and {len(items) - 20} more")
+    if len(items) > 30:
+        lines.append(f"... and {len(items) - 30} more")
 
     return "\n".join(lines)
 
@@ -309,6 +376,31 @@ TOOL_REGISTRY = {
                 {"name": "delete_elements", "description": "Delete multiple elements"},
             ]
         },
+        "schedules": {
+            "description": "Create and manage schedules",
+            "tools": [
+                {"name": "create_schedule", "description": "Create a new schedule"},
+                {"name": "list_schedules", "description": "List all schedules in project"},
+                {"name": "get_schedulable_fields", "description": "Get available fields for a schedule"},
+                {"name": "add_schedule_fields", "description": "Add columns to a schedule"},
+                {"name": "set_schedule_filter", "description": "Filter schedule by field value"},
+                {"name": "set_schedule_grouping", "description": "Group schedule by field"},
+                {"name": "set_schedule_sorting", "description": "Sort schedule by field"},
+                {"name": "get_schedule_data", "description": "Get all rows from schedule"},
+                {"name": "remove_schedule_field", "description": "Remove a column from schedule"},
+                {"name": "delete_schedule", "description": "Delete a schedule"},
+            ]
+        },
+        "assemblies": {
+            "description": "Wall types and assembly views",
+            "tools": [
+                {"name": "list_wall_types", "description": "List available wall types"},
+                {"name": "list_wall_type_layers", "description": "Get layer structure of wall type"},
+                {"name": "create_wall_type", "description": "Create new wall type with layers"},
+                {"name": "duplicate_wall_type", "description": "Duplicate wall type with modifications"},
+                {"name": "create_assembly_view", "description": "Generate assembly views for element"},
+            ]
+        },
         "physics_structural": {
             "description": "Structural analysis - beams, columns, floors",
             "tools": [
@@ -373,6 +465,59 @@ async def list_tools_by_category(category: str):
         return {"error": f"Unknown category: {category}", "available": list(TOOL_REGISTRY["categories"].keys())}
     return cat_data
 
+
+# =============================================================================
+# TOOL MODE ENDPOINTS
+# =============================================================================
+
+try:
+    from tool_modes import get_mode_manager, TOOL_MODES
+    MODES_AVAILABLE = True
+except ImportError:
+    MODES_AVAILABLE = False
+
+@app.get("/modes")
+async def get_modes():
+    """Get all available tool modes"""
+    if not MODES_AVAILABLE:
+        return {"error": "Tool modes not available"}
+    return get_mode_manager().get_modes()
+
+@app.post("/modes/{mode_name}")
+async def set_mode(mode_name: str):
+    """Set the active tool mode"""
+    if not MODES_AVAILABLE:
+        return {"error": "Tool modes not available"}
+    return get_mode_manager().set_mode(mode_name)
+
+@app.get("/modes/current")
+async def get_current_mode():
+    """Get the current active mode"""
+    if not MODES_AVAILABLE:
+        return {"error": "Tool modes not available"}
+    modes = get_mode_manager().get_modes()
+    return {
+        "current_mode": modes["current_mode"],
+        "active_tool_count": modes["active_tool_count"]
+    }
+
+@app.get("/modes/{mode_name}/tools")
+async def get_mode_tools(mode_name: str):
+    """Get tools for a specific mode"""
+    if not MODES_AVAILABLE:
+        return {"error": "Tool modes not available"}
+    if mode_name not in TOOL_MODES:
+        return {"error": f"Unknown mode: {mode_name}", "available": list(TOOL_MODES.keys())}
+    return {
+        "mode": mode_name,
+        "tools": TOOL_MODES[mode_name]["tools"],
+        "count": len(TOOL_MODES[mode_name]["tools"])
+    }
+
+
+# =============================================================================
+# MCP TOOL ENDPOINTS
+# =============================================================================
 
 class MCPToolRequest(BaseModel):
     """Request model for MCP tool calls"""

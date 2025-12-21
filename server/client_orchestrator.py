@@ -4,7 +4,7 @@ Automatically selects orchestration strategy based on active LLM provider
 With Vision support for image-to-layout generation
 QBD (Question Based Design) for guided design workflow
 """
-
+from pathlib import Path
 import json
 import os
 import requests
@@ -15,6 +15,7 @@ import sys
 from typing import List, Dict, Any, Optional
 from abc import ABC, abstractmethod
 import templates
+import traceback
 
 # QBD Session Management
 try:
@@ -70,6 +71,16 @@ try:
 except ImportError:
     ParametricFamilyBuilder = None
 
+# Tool Mode Management
+try:
+    from tool_modes import get_mode_manager, COMPLETE_ENDPOINT_MAP, TOOL_MODES
+    TOOL_MODES_AVAILABLE = True
+except ImportError:
+    TOOL_MODES_AVAILABLE = False
+    COMPLETE_ENDPOINT_MAP = {}
+    TOOL_MODES = {}
+    print("Warning: tool_modes not available")
+
 # --- CONFIGURATION ---
 REVIT_MCP_API_URL = "http://localhost:8001"  # Python server (for /chat endpoint)
 REVIT_DIRECT_API_URL = "http://localhost:48884"  # C# Revit API directly (for discovery & commands)
@@ -100,12 +111,12 @@ class LMStudioClient:
 
     def _get_model_from_config(self) -> str:
         """Load model name from config file"""
-        import os
-        from pathlib import Path
+        
+        
         config_path = Path(os.getenv('APPDATA', os.path.expanduser('~'))) / 'RevitMCP' / 'models' / 'multi_model_config.json'
         if config_path.exists():
             try:
-                import json
+               
                 with open(config_path) as f:
                     config = json.load(f)
                 # Use text_aligner model for general LLM tasks
@@ -276,7 +287,31 @@ class PlanExecutor:
             "results": results,
             "variables": self.variables
         }
-    
+
+    def _get_endpoint_map(self, filter_by_mode: bool = False) -> Dict[str, str]:
+        """Returns the mapping of tool names to API endpoints
+
+        Args:
+            filter_by_mode: If True, only return tools active in current mode
+        """
+        if TOOL_MODES_AVAILABLE and COMPLETE_ENDPOINT_MAP:
+            if filter_by_mode:
+                mode_manager = get_mode_manager()
+                active_tools = mode_manager.get_active_tools()
+                return {k: v for k, v in COMPLETE_ENDPOINT_MAP.items() if k in active_tools}
+            return COMPLETE_ENDPOINT_MAP.copy()
+
+        # Fallback to basic endpoint map if tool_modes not available
+        return {
+            "create_wall": "/revit_mcp/create_wall",
+            "create_walls_batch": "/revit_mcp/create_walls_batch",
+            "create_floor": "/revit_mcp/create_floor",
+            "create_roof_footprint": "/revit_mcp/create_roof",
+            "list_levels": "/revit_mcp/list_levels",
+            "list_walls": "/revit_mcp/list_walls",
+            "get_revit_status": "/revit_mcp/status",
+        }
+
     def _resolve_variables(self, args: Dict) -> Dict:
         """Resolve ${variable} placeholders in arguments"""
         def resolve(value):
@@ -631,40 +666,108 @@ class PlanExecutor:
         # --- TOOL DISCOVERY: List available tools ---
         if tool_name == "list_available_tools":
             print(f"   📋 Listing available tools...")
-            tools_info = {
-                "creation": [
-                    "create_wall", "create_walls_batch", "create_floor", "create_roof_footprint",
-                    "create_level", "create_levels_batch", "create_room", "create_dimension", "create_tag"
-                ],
-                "placement": [
-                    "place_family", "place_door", "place_window", "place_hosted_batch", "load_family"
-                ],
-                "listing": [
-                    "list_levels", "list_walls", "list_wall_types", "list_door_types",
-                    "list_window_types", "list_views", "list_families", "list_elements"
-                ],
-                "discovery": [
-                    "analyze_geometry_bounds", "get_revit_status", "get_revit_model_info"
-                ],
-                "generation": [
-                    "generate_floor_plan_walls", "generate_layout_from_image", "create_family_from_photo"
-                ],
-                "deletion": [
-                    "delete_element", "delete_elements"
-                ],
-                "details": [
-                    "create_assembly_wall", "create_explosion_view", "generate_section_detail",
-                    "list_construction_assemblies", "get_assembly_info"
-                ],
-                "configuration": [
-                    "configure_models", "test_models"
-                ]
+            # Dynamically categorize tools from endpoint_map
+            all_tools = list(self._get_endpoint_map().keys())
+
+            # Auto-categorize based on tool name prefixes
+            categories = {
+                "creation": [],
+                "placement": [],
+                "listing": [],
+                "schedules": [],
+                "assemblies": [],
+                "deletion": [],
+                "discovery": [],
+                "generation": [],
+                "configuration": [],
+                "other": []
             }
+
+            for tool in sorted(all_tools):
+                if tool.startswith("create_"):
+                    if "schedule" in tool:
+                        categories["schedules"].append(tool)
+                    elif "assembly" in tool or "wall_type" in tool:
+                        categories["assemblies"].append(tool)
+                    else:
+                        categories["creation"].append(tool)
+                elif tool.startswith("place_"):
+                    categories["placement"].append(tool)
+                elif tool.startswith("list_"):
+                    if "schedule" in tool:
+                        categories["schedules"].append(tool)
+                    elif "wall_type" in tool:
+                        categories["assemblies"].append(tool)
+                    else:
+                        categories["listing"].append(tool)
+                elif tool.startswith("delete_"):
+                    categories["deletion"].append(tool)
+                elif tool.startswith("get_") or tool.startswith("analyze_"):
+                    if "schedule" in tool:
+                        categories["schedules"].append(tool)
+                    elif "wall_type" in tool or "assembly" in tool:
+                        categories["assemblies"].append(tool)
+                    else:
+                        categories["discovery"].append(tool)
+                elif tool.startswith("set_") or tool.startswith("add_") or tool.startswith("remove_"):
+                    if "schedule" in tool:
+                        categories["schedules"].append(tool)
+                    else:
+                        categories["configuration"].append(tool)
+                elif tool.startswith("generate_"):
+                    categories["generation"].append(tool)
+                elif tool.startswith("duplicate_"):
+                    categories["assemblies"].append(tool)
+                elif tool.startswith("load_"):
+                    categories["placement"].append(tool)
+                elif tool.startswith("configure_") or tool.startswith("test_"):
+                    categories["configuration"].append(tool)
+                else:
+                    categories["other"].append(tool)
+
+            # Remove empty categories
+            categories = {k: v for k, v in categories.items() if v}
+
             return {
                 "status": "success",
-                "categories": tools_info,
-                "total_tools": sum(len(v) for v in tools_info.values())
+                "categories": categories,
+                "total_tools": len(all_tools)
             }
+
+        # --- TOOL MODE MANAGEMENT ---
+        if tool_name == "set_mode":
+            if not TOOL_MODES_AVAILABLE:
+                return {"status": "error", "message": "Tool modes not available"}
+            mode_name = args.get("mode", "all")
+            mode_manager = get_mode_manager()
+            result = mode_manager.set_mode(mode_name)
+            if result.get("status") == "success":
+                print(f"   🔧 Switched to {result.get('name', mode_name)} mode ({result.get('tool_count', 0)} tools)")
+            return result
+
+        if tool_name == "list_modes":
+            if not TOOL_MODES_AVAILABLE:
+                return {"status": "error", "message": "Tool modes not available"}
+            mode_manager = get_mode_manager()
+            return mode_manager.get_modes()
+
+        if tool_name == "get_current_mode":
+            if not TOOL_MODES_AVAILABLE:
+                return {"status": "error", "message": "Tool modes not available"}
+            mode_manager = get_mode_manager()
+            modes_info = mode_manager.get_modes()
+            return {
+                "status": "success",
+                "current_mode": modes_info["current_mode"],
+                "active_tool_count": modes_info["active_tool_count"]
+            }
+
+        if tool_name == "auto_detect_mode":
+            if not TOOL_MODES_AVAILABLE:
+                return {"status": "error", "message": "Tool modes not available"}
+            mode_manager = get_mode_manager()
+            user_message = args.get("message", "")
+            return mode_manager.auto_set_mode(user_message)
 
         # --- MODEL CONFIGURATION ---
         if tool_name == "configure_models":
@@ -749,63 +852,37 @@ class PlanExecutor:
                 return {"status": "error", "message": f"Search failed: {e}"}
 
         # --- ENDPOINT MAP ---
-        endpoint_map = {
-            "create_wall": "/revit_mcp/create_wall",
-            "create_walls_batch": "/revit_mcp/create_walls_batch",
-            "create_floor": "/revit_mcp/create_floor",
-            "create_roof_footprint": "/revit_mcp/create_roof",
-            "create_room": "/revit_mcp/create_room",
-            "create_rooms_batch": "/revit_mcp/create_rooms_batch",
-            "create_level": "/revit_mcp/create_level",
-            "create_levels_batch": "/revit_mcp/create_levels_batch",
-            "place_family": "/revit_mcp/place_family",
-            "place_door": "/revit_mcp/place_door",
-            "place_window": "/revit_mcp/place_window",
-            "place_hosted_batch": "/revit_mcp/place_hosted_batch",
-            "load_family": "/revit_mcp/load_family",
-            "create_tag": "/revit_mcp/create_tags_batch",
-            "create_tags_batch": "/revit_mcp/create_tags_batch",
-            "tag_elements": "/revit_mcp/create_tags_batch",
-            "create_text_note": "/revit_mcp/create_text_notes_batch",
-            "create_dimension": "/revit_mcp/create_dimension",
-            "create_dimensions_batch": "/revit_mcp/create_dimensions_batch",
-            "list_levels": "/revit_mcp/list_levels",
-            "list_walls": "/revit_mcp/list_walls",
-            "list_wall_types": "/revit_mcp/list_wall_types",
-            "list_door_types": "/revit_mcp/list_door_types",
-            "list_window_types": "/revit_mcp/list_window_types",
-            "list_floor_types": "/revit_mcp/list_floor_types",
-            "list_roof_types": "/revit_mcp/list_roof_types",
-            "list_families": "/revit_mcp/list_families",
-            "list_views": "/revit_mcp/list_views",
-            "list_sheets": "/revit_mcp/list_sheets",
-            "list_elements": "/revit_mcp/list_elements",
-            "list_wall_ids": "/revit_mcp/list_elements",
-            "list_door_ids": "/revit_mcp/list_elements",
-            "list_window_ids": "/revit_mcp/list_elements",
-            "list_dimensions": "/revit_mcp/list_elements",
-            "get_status": "/revit_mcp/status",
-            "get_revit_status": "/revit_mcp/status",
-            "get_revit_model_info": "/revit_mcp/model_info",
-            "get_server_manifest": "/revit_mcp/manifest",
-            "delete_element": "/revit_mcp/delete_elements",
-            "delete_elements": "/revit_mcp/delete_elements",
-            "delete_dimensions": "/revit_mcp/delete_elements",
-            "create_sheets_batch": "/revit_mcp/create_sheets_batch",
-            "create_grids_batch": "/revit_mcp/create_grids_batch",
-            "place_views_batch": "/revit_mcp/place_views_batch",
-            "generate_floor_plan_walls": "/revit_mcp/generate_floor_plan_walls",
+        endpoint_map = self._get_endpoint_map()
 
-        }
-
-        # Fuzzy match tool name if not found
+        # Fuzzy match tool name if not found (autocorrect for typos)
         if tool_name not in endpoint_map:
-            matches = difflib.get_close_matches(tool_name, endpoint_map.keys(), n=1, cutoff=0.6)
+            # More lenient matching: n=3 suggestions, cutoff=0.5
+            matches = difflib.get_close_matches(tool_name, endpoint_map.keys(), n=3, cutoff=0.5)
             if matches:
-                print(f"   🔄 Fuzzy matched '{tool_name}' -> '{matches[0]}'")
-                tool_name = matches[0]
+                # Calculate similarity scores for display
+                best_match = matches[0]
+                similarity = difflib.SequenceMatcher(None, tool_name, best_match).ratio()
+
+                if similarity >= 0.8:
+                    # High confidence - auto-correct
+                    print(f"   🔄 Auto-corrected '{tool_name}' -> '{best_match}' ({similarity:.0%} match)")
+                    tool_name = best_match
+                else:
+                    # Lower confidence - show suggestions but still use best match
+                    suggestions = [f"'{m}'" for m in matches]
+                    print(f"   🔄 Fuzzy matched '{tool_name}' -> '{best_match}'")
+                    print(f"      Other suggestions: {', '.join(suggestions[1:]) if len(suggestions) > 1 else 'none'}")
+                    tool_name = best_match
             else:
-                return {"status": "error", "message": f"Unknown tool '{tool_name}'"}
+                # No matches found - provide helpful error with common tool categories
+                common_tools = ["create_wall", "create_walls_batch", "list_walls", "list_levels",
+                               "create_floor", "place_family", "get_revit_status"]
+                return {
+                    "status": "error",
+                    "message": f"Unknown tool '{tool_name}'. No similar tools found.\n"
+                              f"Common tools: {', '.join(common_tools)}\n"
+                              f"Use 'get_server_manifest' to see all available tools."
+                }
 
         endpoint = endpoint_map[tool_name]
         payload = args.copy()
@@ -1108,9 +1185,13 @@ class PlanExecutor:
                             # Get door and window data from variables (may be empty)
                             door_ids = self.variables.get("door_ids", [])
                             window_ids = self.variables.get("window_ids", [])
-                            
+                            door_data = self.variables.get("door_data", [])
+                            window_data = self.variables.get("window_data", [])
+
                             # Analyze wall geometry to create proper dimension groups
-                            dimension_groups = self._calculate_dimension_groups(wall_data_result, door_ids, window_ids)
+                            dimension_groups = self._calculate_dimension_groups(
+                                wall_data_result, door_ids, window_ids, door_data, window_data
+                            )
                             
                             # Set all the dimension variables the template expects
                             for key, value in dimension_groups.items():
@@ -1140,16 +1221,44 @@ class PlanExecutor:
                     print(f"   📝 Found {len(door_ids)} doors for tagging")
         
         elif tool_name == "list_window_ids":
+            window_ids = []
             if isinstance(result, list):
-                window_ids = []
                 for item in result:
                     if isinstance(item, dict) and 'id' in item:
                         window_ids.append(str(item['id']))
-                if window_ids:
-                    self.variables["window_ids"] = window_ids
-                    self.variables["all_window_ids"] = window_ids  # Template expects this name
-                    self.variables["window_data"] = result  # Store full data for dimension calculation
-                    print(f"   📝 Found {len(window_ids)} windows for tagging")
+
+            # Always store window data (even if empty)
+            self.variables["window_ids"] = window_ids
+            self.variables["all_window_ids"] = window_ids
+            self.variables["window_data"] = result if isinstance(result, list) else []
+            if window_ids:
+                print(f"   📝 Found {len(window_ids)} windows for tagging")
+            else:
+                print(f"   📝 No windows found")
+
+            # CRITICAL: Recalculate dimension groups now that we have doors AND windows
+            # This is needed because list_wall_ids runs before list_door_ids/list_window_ids
+            # Always recalculate if we have wall data (even if no doors/windows)
+            if self.variables.get("wall_ids") or self.variables.get("all_wall_ids"):
+                try:
+                    wall_data_result = self._execute_tool_direct("list_walls", {})
+                    if isinstance(wall_data_result, list) and wall_data_result:
+                        door_ids = self.variables.get("door_ids", [])
+                        door_data = self.variables.get("door_data", [])
+                        window_data = self.variables.get("window_data", [])
+
+                        dimension_groups = self._calculate_dimension_groups(
+                            wall_data_result, door_ids, window_ids, door_data, window_data
+                        )
+
+                        for key, value in dimension_groups.items():
+                            self.variables[key] = value
+
+                        # Count openings included
+                        total_openings = len(door_ids) + len(window_ids)
+                        print(f"   📐 Recalculated dimension groups with {total_openings} openings (doors: {len(door_ids)}, windows: {len(window_ids)})")
+                except Exception as e:
+                    print(f"   ⚠️ Dimension recalculation failed: {e}")
         
         elif tool_name == "list_dimensions":
             if isinstance(result, list):
@@ -1318,182 +1427,181 @@ class PlanExecutor:
             for var in dimension_vars:
                 self.variables[var] = []
 
-    def _calculate_dimension_groups(self, walls_data, door_ids=None, window_ids=None):
-        """Calculate clean architectural dimension groups from wall geometry (simplified)"""
-        
-        horizontal_walls = []  # South/North walls (dimension east-west)
-        vertical_walls = []    # East/West walls (dimension north-south)
-        
-        # Analyze each wall's orientation
-        for wall in walls_data:
-            wall_id = str(wall.get('id'))
-            start = wall.get('start', {})
-            end = wall.get('end', {})
-            
-            # Parse coordinates from string format "{0.0, 0.0, 0.0}"
-            if isinstance(start, str):
-                start_coords = [float(x.strip()) for x in start.strip('{}').split(',')]
-                end_coords = [float(x.strip()) for x in end.strip('{}').split(',')]
-                start_x, start_y = start_coords[0], start_coords[1]
-                end_x, end_y = end_coords[0], end_coords[1]
-            else:
-                start_x, start_y = start.get('x', 0), start.get('y', 0)
-                end_x, end_y = end.get('x', 0), end.get('y', 0)
-            
-            # Determine wall orientation
-            if abs(start_y - end_y) < 0.1:  # Horizontal wall
-                horizontal_walls.append({
-                    'id': wall_id, 'start_x': start_x, 'end_x': end_x, 'y': start_y
-                })
-            elif abs(start_x - end_x) < 0.1:  # Vertical wall
-                vertical_walls.append({
-                    'id': wall_id, 'start_y': start_y, 'end_y': end_y, 'x': start_x
-                })
-        
-        # Sort walls by position
-        horizontal_walls.sort(key=lambda w: w['y'])  # South to North
-        vertical_walls.sort(key=lambda w: w['x'])    # West to East
-        
-        groups = {}
-        
-        # Create CLEAN, non-overlapping dimension groups
-        if horizontal_walls and vertical_walls:
-            south_wall = horizontal_walls[0] if horizontal_walls else None
-            north_wall = horizontal_walls[-1] if len(horizontal_walls) > 1 else None
-            west_wall = vertical_walls[0] if vertical_walls else None
-            east_wall = vertical_walls[-1] if len(vertical_walls) > 1 else None
-            
-            # SINGLE dimension line for each direction (no duplicates)
-            groups["horiz_south_detail"] = [west_wall['id'], east_wall['id']] if west_wall and east_wall else []
-            groups["horiz_north_detail"] = []  # Skip to avoid duplication
-            
-            groups["vert_west_detail"] = [south_wall['id'], north_wall['id']] if south_wall and north_wall else []
-            groups["vert_east_detail"] = []   # Skip to avoid duplication
-            
-            # Simple wall dimensions (avoid creating too many overlapping lines)
-            groups["horiz_dim_walls"] = []     # Skip to reduce clutter
-            groups["vert_dim_walls"] = []      # Skip to reduce clutter
-            groups["horiz_dim_overall"] = []   # Skip to reduce clutter 
-            groups["vert_dim_overall"] = []    # Skip to reduce clutter
-            
-            # Legacy naming for template compatibility
-            groups["horiz_west_detail"] = groups["horiz_south_detail"]
-            groups["horiz_east_detail"] = groups["horiz_north_detail"]
-            groups["vert_south_detail"] = groups["vert_west_detail"]
-            groups["vert_north_detail"] = groups["vert_east_detail"]
-            
-            print(f"   📐 Created simplified dimension groups: 2 clean dimension lines")
-        
-        return groups
-        """Calculate proper architectural dimension groups based on wall geometry"""
-        
+    def _calculate_dimension_groups(self, walls_data, door_ids=None, window_ids=None, door_data=None, window_data=None):
+        """Calculate proper architectural dimension groups including doors and windows.
+
+        Groups doors/windows by their host wall orientation for proper architectural dimensioning.
+        """
+        door_ids = door_ids or []
+        window_ids = window_ids or []
+        door_data = door_data or []
+        window_data = window_data or []
+
+        # Helper to safely parse coordinates
+        def parse_coords(coord):
+            try:
+                if isinstance(coord, str):
+                    parts = coord.strip('{}[]').split(',')
+                    return float(parts[0].strip()), float(parts[1].strip()) if len(parts) > 1 else 0.0
+                elif isinstance(coord, dict):
+                    return float(coord.get('x', 0)), float(coord.get('y', 0))
+                elif isinstance(coord, (list, tuple)) and len(coord) >= 2:
+                    return float(coord[0]), float(coord[1])
+            except (ValueError, IndexError, TypeError):
+                pass
+            return 0.0, 0.0
+
         # Categorize walls by orientation
         horizontal_walls = []  # Walls that run east-west (for vertical dimensions)
         vertical_walls = []    # Walls that run north-south (for horizontal dimensions)
-        
-        for wall in wall_data:
+
+        # Calculate bounds for dynamic positioning
+        all_x = []
+        all_y = []
+
+        for wall in walls_data:
             start = wall.get('start', {})
             end = wall.get('end', {})
-            
-            # Parse coordinates (handle both dict and string formats)
-            if isinstance(start, str):
-                # Parse format like "{0.0, 0.0, 0.0}"
-                coords = start.strip('{}').split(',')
-                start_x, start_y = float(coords[0]), float(coords[1])
-            else:
-                start_x, start_y = float(start.get('x', 0)), float(start.get('y', 0))
-                
-            if isinstance(end, str):
-                coords = end.strip('{}').split(',')
-                end_x, end_y = float(coords[0]), float(coords[1])
-            else:
-                end_x, end_y = float(end.get('x', 0)), float(end.get('y', 0))
-            
+
+            start_x, start_y = parse_coords(start)
+            end_x, end_y = parse_coords(end)
+
+            all_x.extend([start_x, end_x])
+            all_y.extend([start_y, end_y])
+
             # Determine orientation based on which coordinate changes more
             dx = abs(end_x - start_x)
             dy = abs(end_y - start_y)
-            
+
             if dx > dy:  # Horizontal wall (runs east-west)
                 horizontal_walls.append({
                     'id': str(wall.get('id')),
                     'start_x': start_x, 'start_y': start_y,
                     'end_x': end_x, 'end_y': end_y,
-                    'y_pos': start_y,  # Y position for sorting
-                    'is_south': start_y < 15,  # Assume south if Y < midpoint
+                    'y_pos': start_y,
                 })
             else:  # Vertical wall (runs north-south)
                 vertical_walls.append({
                     'id': str(wall.get('id')),
                     'start_x': start_x, 'start_y': start_y,
                     'end_x': end_x, 'end_y': end_y,
-                    'x_pos': start_x,  # X position for sorting
-                    'is_west': start_x < 20,   # Assume west if X < midpoint
+                    'x_pos': start_x,
                 })
-        
+
+        # Calculate building bounds
+        if all_x and all_y:
+            min_x, max_x = min(all_x), max(all_x)
+            min_y, max_y = min(all_y), max(all_y)
+            mid_x = (min_x + max_x) / 2
+            mid_y = (min_y + max_y) / 2
+        else:
+            min_x, max_x, min_y, max_y = 0, 40, 0, 30
+            mid_x, mid_y = 20, 15
+
+        # Group doors/windows by their host wall orientation
+        south_openings = []  # Openings on south wall (low Y)
+        north_openings = []  # Openings on north wall (high Y)
+        west_openings = []   # Openings on west wall (low X)
+        east_openings = []   # Openings on east wall (high X)
+
+        # Process door data to group by wall
+        for door in door_data:
+            door_id = str(door.get('id', ''))
+            if not door_id:
+                continue
+            location = door.get('location', door.get('point', {}))
+            loc_x, loc_y = parse_coords(location)
+
+            # Determine which wall this door is on
+            if abs(loc_y - min_y) < 2:  # Near south wall
+                south_openings.append(door_id)
+            elif abs(loc_y - max_y) < 2:  # Near north wall
+                north_openings.append(door_id)
+            elif abs(loc_x - min_x) < 2:  # Near west wall
+                west_openings.append(door_id)
+            elif abs(loc_x - max_x) < 2:  # Near east wall
+                east_openings.append(door_id)
+
+        # Process window data to group by wall
+        for window in window_data:
+            window_id = str(window.get('id', ''))
+            if not window_id:
+                continue
+            location = window.get('location', window.get('point', {}))
+            loc_x, loc_y = parse_coords(location)
+
+            # Determine which wall this window is on
+            if abs(loc_y - min_y) < 2:  # Near south wall
+                south_openings.append(window_id)
+            elif abs(loc_y - max_y) < 2:  # Near north wall
+                north_openings.append(window_id)
+            elif abs(loc_x - min_x) < 2:  # Near west wall
+                west_openings.append(window_id)
+            elif abs(loc_x - max_x) < 2:  # Near east wall
+                east_openings.append(window_id)
+
         # Sort walls for logical dimensioning
         horizontal_walls.sort(key=lambda w: w['y_pos'])  # South to north
         vertical_walls.sort(key=lambda w: w['x_pos'])    # West to east
-        
+
         groups = {}
-        
+
         # HORIZONTAL DIMENSIONS (measuring east-west, using vertical walls as references)
         if len(vertical_walls) >= 2:
             west_wall = vertical_walls[0]   # Westernmost wall
             east_wall = vertical_walls[-1]  # Easternmost wall
-            
-            # Detail dimensions for both south and north walls
-            # South wall dimension: West wall → Door/Window centers → East wall
-            groups["horiz_south_detail"] = [west_wall['id']] + door_ids + window_ids + [east_wall['id']]
-            # North wall dimension: West wall → Door/Window centers → East wall  
-            groups["horiz_north_detail"] = [west_wall['id']] + door_ids + window_ids + [east_wall['id']]
-            
-            # Keep the old naming for template compatibility
+
+            # South wall dimension: West wall → openings on south wall → East wall
+            groups["horiz_south_detail"] = [west_wall['id']] + south_openings + [east_wall['id']]
+            # North wall dimension: West wall → openings on north wall → East wall
+            groups["horiz_north_detail"] = [west_wall['id']] + north_openings + [east_wall['id']]
+
+            # Template compatibility
             groups["horiz_west_detail"] = groups["horiz_south_detail"]
-            groups["horiz_east_detail"] = []  # Not needed - covered by south/north
-            
+            groups["horiz_east_detail"] = groups["horiz_north_detail"]
+
             # All walls dimension (wall centerlines only)
-            groups["horiz_dim_walls"] = [w['id'] for w in vertical_walls] 
-            
+            groups["horiz_dim_walls"] = [w['id'] for w in vertical_walls]
+
             # Overall dimension (outer walls only)
             groups["horiz_dim_overall"] = [west_wall['id'], east_wall['id']]
         else:
-            # Not enough vertical walls
             groups.update({
-                "horiz_west_detail": [],
-                "horiz_east_detail": [], 
-                "horiz_dim_walls": [],
-                "horiz_dim_overall": []
+                "horiz_west_detail": [], "horiz_east_detail": [],
+                "horiz_south_detail": [], "horiz_north_detail": [],
+                "horiz_dim_walls": [], "horiz_dim_overall": []
             })
-        
+
         # VERTICAL DIMENSIONS (measuring north-south, using horizontal walls as references)
         if len(horizontal_walls) >= 2:
             south_wall = horizontal_walls[0]   # Southernmost wall
             north_wall = horizontal_walls[-1]  # Northernmost wall
-            
-            # Detail dimensions for both west and east walls
-            # West wall dimension: South wall → Door/Window centers → North wall
-            groups["vert_west_detail"] = [south_wall['id']] + door_ids + window_ids + [north_wall['id']]
-            # East wall dimension: South wall → Door/Window centers → North wall
-            groups["vert_east_detail"] = [south_wall['id']] + door_ids + window_ids + [north_wall['id']]
-            
-            # Keep the old naming for template compatibility
+
+            # West wall dimension: South wall → openings on west wall → North wall
+            groups["vert_west_detail"] = [south_wall['id']] + west_openings + [north_wall['id']]
+            # East wall dimension: South wall → openings on east wall → North wall
+            groups["vert_east_detail"] = [south_wall['id']] + east_openings + [north_wall['id']]
+
+            # Template compatibility
             groups["vert_south_detail"] = groups["vert_west_detail"]
             groups["vert_north_detail"] = groups["vert_east_detail"]
-            
-            # All walls dimension (wall centerlines only)  
+
+            # All walls dimension (wall centerlines only)
             groups["vert_dim_walls"] = [w['id'] for w in horizontal_walls]
-            
+
             # Overall dimension (outer walls only)
             groups["vert_dim_overall"] = [south_wall['id'], north_wall['id']]
         else:
-            # Not enough horizontal walls
             groups.update({
-                "vert_south_detail": [],
-                "vert_north_detail": [],
-                "vert_dim_walls": [], 
-                "vert_dim_overall": []
+                "vert_south_detail": [], "vert_north_detail": [],
+                "vert_west_detail": [], "vert_east_detail": [],
+                "vert_dim_walls": [], "vert_dim_overall": []
             })
-        
+
+        # Log what we created
+        total_openings = len(south_openings) + len(north_openings) + len(west_openings) + len(east_openings)
+        print(f"   📐 Dimension groups: {len(horizontal_walls)} horiz walls, {len(vertical_walls)} vert walls, {total_openings} openings")
+
         return groups
 
     def _create_basic_dimension_groups(self, wall_ids: list):
@@ -1568,14 +1676,41 @@ Example for walls:
             "list floor types": {"tool": "list_floor_types", "args": {}},
             "list roof types": {"tool": "list_roof_types", "args": {}},
             "list families": {"tool": "list_families", "args": {}},
+            "list schedules": {"tool": "list_schedules", "args": {}},
             "get selection": {"tool": "get_selected_elements", "args": {}},
             "what is selected": {"tool": "get_selected_elements", "args": {}},
+            "list tools": {"tool": "list_available_tools", "args": {}},
+            "list all tools": {"tool": "list_available_tools", "args": {}},
+            "available tools": {"tool": "list_available_tools", "args": {}},
+            "what tools": {"tool": "list_available_tools", "args": {}},
+            "show tools": {"tool": "list_available_tools", "args": {}},
+            # Mode commands
+            "list modes": {"tool": "list_modes", "args": {}},
+            "show modes": {"tool": "list_modes", "args": {}},
+            "what modes": {"tool": "list_modes", "args": {}},
+            "current mode": {"tool": "get_current_mode", "args": {}},
         }
-        
+
+        # Check for mode switching commands
+        mode_patterns = [
+            (r"(?:switch|set|change|use)\s+(?:to\s+)?(\w+)\s+mode", "set_mode"),
+            (r"(\w+)\s+mode\s+(?:please|now)?", "set_mode"),
+            (r"enable\s+all\s+tools", "set_mode_all"),
+        ]
+
+        for pattern, action in mode_patterns:
+            match = re.search(pattern, query_lower)
+            if match:
+                if action == "set_mode_all":
+                    return [{"tool": "set_mode", "args": {"mode": "all"}}]
+                elif action == "set_mode":
+                    mode_name = match.group(1)
+                    return [{"tool": "set_mode", "args": {"mode": mode_name}}]
+
         for trigger, tool_call in direct_commands.items():
             if trigger in query_lower:
                 return [tool_call]
-        
+
         return None
 
     async def _process_async_results(self, result: Dict) -> Dict:
@@ -1783,7 +1918,7 @@ Your JSON plan (ONLY the JSON array):
             return result
         except Exception as e:
             print(f"   ⚠️ Template detection error: {e}")
-            import traceback
+            
             traceback.print_exc()
 
         # Fallback to detect_house_template if that's what's available

@@ -1,8 +1,17 @@
 import httpx
 import json
+import sys
+import os
 from mcp.server.fastmcp import Context
 from .registry import mcp, register_tool
-from RevitMCP.channel_extractor import render_channels as extract_channels
+
+# Import channel_extractor from parent directory
+try:
+    from channel_extractor import render_channels as extract_channels
+except ImportError:
+    # Fallback: add parent to path
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from channel_extractor import render_channels as extract_channels
 
 REVIT_API_URL = "http://localhost:48884/revit_mcp"
 

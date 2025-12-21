@@ -1,20 +1,32 @@
 ﻿"""
 Floor Plan Generation Tool for RevitMCP
 ========================================
-This tool generates floor plan layouts and outputs wall data 
+This tool generates floor plan layouts and outputs wall data
 formatted for the /revit_mcp/create_walls_batch endpoint.
 
-Add this to your Python MCP server alongside:
-- room_layout_solver_v2_fixed.py
-- layout_to_walls.py
+Supports two solver versions:
+- v2: Original solver (room_layout_solver_v2_fixed.py)
+- v3: Advanced CSP-based solver with partial solutions (room_layout_solver_v3.py)
 """
 
 import json
 from typing import Dict, List, Any, Optional
 
-# These need to be in your Python path
+# V2 Solver imports
 from room_layout_solver_v2_fixed import RoomLayoutSolver
 from layout_to_walls import convert_layout_to_walls, WALL_TYPE_EXTERIOR, WALL_TYPE_INTERIOR, WALL_TYPE_WET_WALL
+
+# V3 Solver imports
+try:
+    from room_layout_solver_v3 import (
+        RoomLayoutSolverV3,
+        BuildingShape,
+        LayoutSolution,
+        solution_to_walls
+    )
+    V3_AVAILABLE = True
+except ImportError:
+    V3_AVAILABLE = False
 
 
 def generate_floor_plan_walls(
@@ -30,7 +42,9 @@ def generate_floor_plan_walls(
     entry_y: float = 0,
     interior_only: bool = False,
     origin_x: float = 0.0,
-    origin_y: float = 0.0
+    origin_y: float = 0.0,
+    solver_version: str = "v3",
+    allow_partial: bool = True
 ) -> Dict[str, Any]:
     """
     Generate a floor plan and format wall data for create_walls_batch.
@@ -51,6 +65,8 @@ def generate_floor_plan_walls(
         interior_only: If True, only generate interior partition walls (no exterior)
         origin_x: X offset for placing layout within existing geometry
         origin_y: Y offset for placing layout within existing geometry
+        solver_version: "v2" for original solver, "v3" for advanced CSP solver (default)
+        allow_partial: If True and using v3, return partial solutions when not all rooms fit
 
     Returns:
         Dict with:
@@ -59,41 +75,103 @@ def generate_floor_plan_walls(
             - room_data: Room boundaries for reference
             - doors: Door locations (for future door placement)
             - summary: Wall counts
+            - is_partial: bool (v3 only) - True if not all rooms were placed
+            - unplaced_rooms: List of room specs that couldn't fit (v3 only)
             - error: Error message if failed
     """
     try:
-        # 1. Create and configure solver
-        solver = RoomLayoutSolver(width=width, depth=depth, grid_size=2)
-        
         if entry_x is None:
             entry_x = width / 2
-        solver.set_entry_location(entry_x, entry_y)
-        solver.set_zone_split(public=1.0, private=0.0)  # Disable zone constraints
-        
-        # 2. Add rooms
-        for room_spec in rooms:
-            room_type = room_spec.get("type", "room")
-            min_area = room_spec.get("min_area", 100)
-            name = room_spec.get("name")
-            
-            kwargs = {"min_area": min_area}
-            if name:
-                kwargs["name"] = name
-            
-            solver.add_room(room_type, **kwargs)
-        
-        # 3. Solve layout
-        solutions = solver.solve(max_solutions=1, timeout_nodes=50000)
-        
-        if not solutions:
-            return {
-                "success": False,
-                "error": "Could not find valid layout. Try adjusting room sizes."
-            }
-        
-        # 4. Convert to wall data
-        solution = solutions[0]
-        wall_data = convert_layout_to_walls(solution, width, depth)
+
+        # Determine which solver to use
+        use_v3 = solver_version == "v3" and V3_AVAILABLE
+
+        if use_v3:
+            # ============= V3 SOLVER (Advanced CSP) =============
+            building = BuildingShape.rectangle(width, depth, entry_x=entry_x)
+            solver = RoomLayoutSolverV3(building, grid_size=2.0)
+
+            # Add rooms
+            for room_spec in rooms:
+                room_type = room_spec.get("type", "room")
+                min_area = room_spec.get("min_area", 100)
+                name = room_spec.get("name")
+                solver.add_room(room_type, min_area=min_area, name=name)
+
+            # Solve with partial solution support
+            solution = solver.solve(max_nodes=100000, return_partial=allow_partial)
+
+            # Check if we got a solution
+            if not solution or solution.placed_count == 0:
+                total_requested = sum(r.get("min_area", 100) for r in rooms)
+                total_available = width * depth
+                utilization = total_requested / total_available * 100 if total_available > 0 else 0
+                return {
+                    "success": False,
+                    "error": f"Could not place any rooms in {width}x{depth} ({total_available:.0f} sqft). "
+                            f"Requested: {total_requested:.0f} sqft ({utilization:.0f}% utilization). "
+                            f"Try: larger footprint or smaller room sizes.",
+                    "solver_version": "v3"
+                }
+
+            # Convert to wall data using v3's converter
+            wall_data = solution_to_walls(solution, building)
+
+            # Check if partial solution
+            is_partial = not solution.is_complete
+
+        else:
+            # ============= V2 SOLVER (Original) =============
+            solver = RoomLayoutSolver(width=width, depth=depth, grid_size=2)
+            solver.set_entry_location(entry_x, entry_y)
+            solver.set_zone_split(public=1.0, private=0.0)
+
+            if interior_only:
+                solver.set_interior_only(True)
+
+            # Add rooms
+            for room_spec in rooms:
+                room_type = room_spec.get("type", "room")
+                min_area = room_spec.get("min_area", 100)
+                name = room_spec.get("name")
+
+                kwargs = {"min_area": min_area}
+                if name:
+                    kwargs["name"] = name
+
+                solver.add_room(room_type, **kwargs)
+
+            # Solve layout
+            solutions = solver.solve(max_solutions=1, timeout_nodes=50000)
+
+            if not solutions:
+                total_requested = sum(r.get("min_area", 100) for r in rooms)
+                total_available = width * depth
+                utilization = total_requested / total_available * 100 if total_available > 0 else 0
+
+                room_summary = ", ".join([f"{r.get('type', 'room')}({r.get('min_area', 100)}sqft)" for r in rooms[:5]])
+                if len(rooms) > 5:
+                    room_summary += f", +{len(rooms)-5} more"
+
+                return {
+                    "success": False,
+                    "error": f"Could not fit all {len(rooms)} rooms in {width}x{depth} ({total_available:.0f} sqft). "
+                            f"Requested: {total_requested:.0f} sqft ({utilization:.0f}% utilization). "
+                            f"Rooms: {room_summary}. "
+                            f"Try: larger footprint, fewer rooms, or smaller room sizes.",
+                    "solver_version": "v2",
+                    "debug": {
+                        "rooms_requested": len(rooms),
+                        "total_area_requested": total_requested,
+                        "total_area_available": total_available,
+                        "utilization_percent": utilization,
+                        "rooms": rooms
+                    }
+                }
+
+            solution = solutions[0]
+            wall_data = convert_layout_to_walls(solution, width, depth)
+            is_partial = False
         
         # 5. Format for create_walls_batch endpoint
         walls_batch = []
@@ -140,7 +218,7 @@ def generate_floor_plan_walls(
             })
         
         # 6. Build response
-        return {
+        response = {
             "success": True,
             "layout_score": solution.score,
             "walls_batch": walls_batch,
@@ -148,13 +226,15 @@ def generate_floor_plan_walls(
             "doors": wall_data["doors"],
             "interior_only": interior_only,
             "origin": {"x": origin_x, "y": origin_y},
+            "solver_version": "v3" if use_v3 else "v2",
             "summary": {
                 "total_walls": len(walls_batch),
                 "exterior_walls": exterior_count,
                 "interior_walls": len(wall_data["walls"]["interior"]),
                 "wet_walls": len(wall_data["walls"]["wet_wall"]),
                 "doors": len(wall_data["doors"]),
-                "rooms": len(wall_data["rooms"])
+                "rooms_placed": len(wall_data["rooms"]),
+                "rooms_requested": len(rooms)
             },
             "wall_type_requirements": {
                 "exterior": "Requires exterior wall type" if not interior_only else "Skipped (interior_only mode)",
@@ -162,6 +242,18 @@ def generate_floor_plan_walls(
                 "wet_wall": "Thicker partition for plumbing (6\"+)"
             }
         }
+
+        # Add v3-specific partial solution info
+        if use_v3:
+            response["is_partial"] = is_partial
+            if is_partial:
+                unplaced = [{"type": r.room_type.value, "name": r.name, "min_area": r.min_area}
+                           for r in solution.unplaced_rooms]
+                response["unplaced_rooms"] = unplaced
+                response["warning"] = (f"Partial solution: placed {solution.placed_count}/{solution.total_rooms} rooms. "
+                                      f"Could not fit: {', '.join(r['name'] for r in unplaced)}")
+
+        return response
         
     except Exception as e:
         return {
@@ -262,50 +354,80 @@ Call list_wall_types first to get available wall type names.""",
 # =============================================================================
 
 if __name__ == "__main__":
+    test_rooms = [
+        {"type": "entry", "min_area": 50},
+        {"type": "living", "min_area": 200},
+        {"type": "dining", "min_area": 80},
+        {"type": "kitchen", "min_area": 100},
+        {"type": "primary_bedroom", "min_area": 150},
+        {"type": "bedroom", "min_area": 100, "name": "Bedroom 2"},
+        {"type": "bathroom", "min_area": 40},
+        {"type": "laundry", "min_area": 35},
+    ]
+
+    # Test V3 Solver
     print("=" * 60)
-    print("FLOOR PLAN TOOL TEST")
+    print("FLOOR PLAN TOOL TEST - V3 SOLVER")
     print("=" * 60)
-    
+
     result = generate_floor_plan_walls(
         width=40,
         depth=30,
-        rooms=[
-            {"type": "entry", "min_area": 50},
-            {"type": "living", "min_area": 200},
-            {"type": "dining", "min_area": 80},
-            {"type": "kitchen", "min_area": 100},
-            {"type": "primary_bedroom", "min_area": 150},
-            {"type": "bedroom", "min_area": 100, "name": "Bedroom 2"},
-            {"type": "bathroom", "min_area": 40},
-            {"type": "laundry", "min_area": 35},
-            {"type": "mechanical", "min_area": 30}
-        ],
+        rooms=test_rooms,
         level_name="Level 1",
         wall_height=10.0,
         exterior_wall_type="Generic - 8\" Masonry",
-        interior_wall_type="Interior - 4 7/8\" Partition", 
-        wet_wall_type="Interior - 6 1/8\" Partition"
+        interior_wall_type="Interior - 4 7/8\" Partition",
+        wet_wall_type="Interior - 6 1/8\" Partition",
+        solver_version="v3"
     )
-    
+
     if result["success"]:
-        print(f"\n✅ Layout generated!")
+        print(f"\n[OK] Layout generated with {result.get('solver_version', 'v2')} solver!")
         print(f"   Score: {result['layout_score']:.1f}")
-        print(f"\n📊 Summary:")
+
+        if result.get("is_partial"):
+            print(f"\n[PARTIAL] Warning: {result.get('warning', 'Some rooms not placed')}")
+
+        print(f"\nSummary:")
         for k, v in result["summary"].items():
             print(f"   {k}: {v}")
-        
-        print(f"\n🧱 Walls batch preview (first 3):")
+
+        print(f"\nWalls batch preview (first 3):")
         for i, wall in enumerate(result["walls_batch"][:3]):
             print(f"   {i+1}. {wall['category']}: ({wall['start'][0]}, {wall['start'][1]}) -> ({wall['end'][0]}, {wall['end'][1]})")
-        
-        print(f"\n💾 walls_batch ready for /revit_mcp/create_walls_batch")
+
+        print(f"\nwalls_batch ready for /revit_mcp/create_walls_batch")
         print(f"   Total walls: {len(result['walls_batch'])}")
-        
+
         # Show the JSON that would be sent to create_walls_batch
-        print(f"\n📤 Sample payload for create_walls_batch:")
-        # Only show walls without the wall_type being None
+        print(f"\nSample payload for create_walls_batch:")
         sample = [w for w in result["walls_batch"] if w["wall_type"]][:2]
         print(json.dumps(sample, indent=2))
-        
+
     else:
-        print(f"❌ Error: {result['error']}")
+        print(f"[ERROR] {result['error']}")
+
+    # Test V2 Solver for comparison
+    print("\n" + "=" * 60)
+    print("FLOOR PLAN TOOL TEST - V2 SOLVER (comparison)")
+    print("=" * 60)
+
+    result_v2 = generate_floor_plan_walls(
+        width=40,
+        depth=30,
+        rooms=test_rooms,
+        level_name="Level 1",
+        wall_height=10.0,
+        exterior_wall_type="Generic - 8\" Masonry",
+        interior_wall_type="Interior - 4 7/8\" Partition",
+        wet_wall_type="Interior - 6 1/8\" Partition",
+        solver_version="v2"
+    )
+
+    if result_v2["success"]:
+        print(f"\n[OK] V2 Layout generated!")
+        print(f"   Score: {result_v2['layout_score']:.1f}")
+        print(f"   Rooms: {result_v2['summary']['rooms_placed']}/{result_v2['summary']['rooms_requested']}")
+    else:
+        print(f"[ERROR] V2: {result_v2['error']}")

@@ -383,6 +383,116 @@ def compare_assemblies(assembly_keys: List[str]) -> Dict:
 
 
 # =============================================================================
+# WALL DETAIL WITH MEMBRANE EMPHASIS
+# =============================================================================
+
+def create_wall_detail_with_membranes(
+    assembly_key: str,
+    start_point: List[float],
+    end_point: List[float],
+    height: float = 10.0,
+    level_name: str = "Level 1",
+    core_location: str = "center",
+    show_section: bool = True
+) -> Dict:
+    """
+    Create a wall with automatic membrane layer emphasis.
+
+    This function creates a wall assembly in Revit where membrane layers
+    (WRB, vapor barriers, air barriers) are automatically identified and
+    highlighted with distinct geometry for construction documentation.
+
+    Args:
+        assembly_key: Assembly from library (e.g., "ext_wall_2x6")
+        start_point: [x, y, z] wall start point
+        end_point: [x, y, z] wall end point
+        height: Wall height in feet
+        level_name: Revit level name
+        core_location: "center", "exterior", or "interior"
+        show_section: Generate section detail data
+
+    Returns:
+        Dict with:
+        - wall_info: Created wall layer information
+        - membrane_info: List of membrane layers with positions
+        - section_detail: Optional section cut data
+        - geometry: All layer geometries including membranes
+    """
+    assembly = get_assembly(assembly_key)
+    if not assembly:
+        return {"status": "error", "message": f"Unknown assembly: {assembly_key}"}
+
+    generator = AssemblyGeometryGenerator(assembly)
+
+    # Generate wall geometry
+    layer_geoms = generator.generate_wall_segment(
+        start_point, end_point, height,
+        core_location=core_location
+    )
+
+    print(f"   [WALL] Creating wall detail with membranes: {assembly.name}")
+    print(f"   [LOCATION] {start_point} -> {end_point}")
+    print(f"   [HEIGHT] {height:.2f} ft")
+
+    # Collect all layer info and identify membranes
+    layers_info = []
+    membrane_info = []
+
+    for geom in layer_geoms:
+        solid_def = geom.to_revit_solid()
+        if solid_def:
+            layers_info.append({
+                "name": geom.layer.name,
+                "thickness": geom.layer.thickness,
+                "offset": geom.offset_from_core,
+                "material": geom.layer.material_name,
+                "color": geom.layer.color,
+                "layer_type": geom.layer.layer_type.value,
+                "is_membrane": solid_def["is_membrane"],
+                "geometry": solid_def,
+            })
+
+            # Track membranes separately
+            if solid_def["is_membrane"]:
+                membrane_info.append({
+                    "name": geom.layer.name,
+                    "material": geom.layer.material_name,
+                    "offset_from_core": geom.offset_from_core,
+                    "thickness": geom.layer.thickness,
+                    "position_description": f"{geom.offset_from_core:.3f} ft from core",
+                })
+                print(f"      [MEMBRANE] {geom.layer.name} at {geom.offset_from_core:.3f} ft")
+
+    result = {
+        "status": "success",
+        "assembly_name": assembly.name,
+        "assembly_key": assembly_key,
+        "total_thickness": assembly.total_thickness(),
+        "r_value": assembly.r_value,
+        "layers": layers_info,
+        "membrane_count": len(membrane_info),
+        "membrane_info": membrane_info,
+    }
+
+    # Add section detail if requested
+    if show_section:
+        wall_length = ((end_point[0] - start_point[0])**2 +
+                      (end_point[1] - start_point[1])**2)**0.5
+        section_detail = generator.generate_section_detail(
+            cut_location=wall_length / 2,
+            wall_length=wall_length,
+            height=height,
+            detail_width=2.0
+        )
+        result["section_detail"] = section_detail
+
+        print(f"   [SECTION] Section detail generated")
+        print(f"      Membranes identified: {len(section_detail['membrane_locations'])}")
+
+    return result
+
+
+# =============================================================================
 # TEMPLATE DETECTION FOR ORCHESTRATOR
 # =============================================================================
 
