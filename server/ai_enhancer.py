@@ -18,9 +18,9 @@ XFORMERS_AVAILABLE = False
 try:
     import xformers
     XFORMERS_AVAILABLE = True
-    print("  ✅ xformers available - memory efficient attention enabled")
+    print("  [OK] xformers available - memory efficient attention enabled")
 except ImportError:
-    print("  ⚠️ xformers not installed - using standard attention")
+    print("  [WARN] xformers not installed - using standard attention")
 
 
 def optimize_pipeline(pipe, device="cuda"):
@@ -31,9 +31,9 @@ def optimize_pipeline(pipe, device="cuda"):
     if XFORMERS_AVAILABLE:
         try:
             pipe.enable_xformers_memory_efficient_attention()
-            print("    ✅ xformers memory efficient attention enabled")
+            print("    [OK] xformers memory efficient attention enabled")
         except Exception as e:
-            print(f"    ⚠️ xformers failed: {e}")
+            print(f"    [WARN] xformers failed: {e}")
 
     # Attention slicing (reduces VRAM by processing in chunks)
     pipe.enable_attention_slicing(1)
@@ -103,7 +103,8 @@ class ChannelEnhancer:
         strength: float = 0.35,  # Low = minimal changes to base
         seed: int = None,
         width: int = 512,
-        height: int = 512
+        height: int = 512,
+        progress_callback=None
     ) -> Image.Image:
         """
         Enhance base image while preserving structure.
@@ -142,6 +143,13 @@ class ChannelEnhancer:
         
         clear_vram()
 
+        # Create step callback for progress reporting
+        step_callback = None
+        if progress_callback:
+            def step_callback(pipe, step_index, timestep, callback_kwargs):
+                progress_callback(step_index + 1, num_inference_steps, "Diffusion")
+                return callback_kwargs
+
         # Generate with both ControlNet (structure) and Img2Img (base preservation)
         result = self.pipe(
             prompt=prompt,
@@ -152,9 +160,10 @@ class ChannelEnhancer:
             guidance_scale=guidance_scale,
             controlnet_conditioning_scale=controlnet_conditioning_scale,
             strength=strength,  # How much to change (lower = less change)
-            generator=generator
+            generator=generator,
+            callback_on_step_end=step_callback
         ).images[0]
-        
+
         return result
 
     def enhance_selective(

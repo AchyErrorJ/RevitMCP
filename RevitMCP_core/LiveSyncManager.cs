@@ -23,7 +23,7 @@ namespace RevitMCP
 
         // Configuration
         private static readonly int UPDATE_INTERVAL_MS = 100;  // 10 updates/sec max
-        private static readonly string PYTHON_SERVER_URL = "http://localhost:5000/api/live_sync";
+        private static string PYTHON_SERVER_URL => $"{ServerConfig.RenderServerUrl}/api/live_sync";
 
         public static bool IsEnabled => _isEnabled;
 

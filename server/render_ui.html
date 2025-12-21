@@ -378,6 +378,74 @@
                 color: #ff4;
             }
 
+        /* === PROGRESS BAR === */
+        .progress-container {
+            background: #1a1a2e;
+            border-radius: 8px;
+            padding: 12px;
+            margin: 10px 0;
+            display: none;
+        }
+
+        .progress-container.active {
+            display: block;
+        }
+
+        .progress-header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 12px;
+        }
+
+        .progress-stage {
+            color: #4a7fff;
+            font-weight: 600;
+        }
+
+        .progress-percent {
+            color: #888;
+        }
+
+        .progress-bar-track {
+            background: #252540;
+            border-radius: 4px;
+            height: 8px;
+            overflow: hidden;
+        }
+
+        .progress-bar-fill {
+            background: linear-gradient(90deg, #4a7fff 0%, #6a9fff 100%);
+            height: 100%;
+            width: 0%;
+            transition: width 0.3s ease;
+            border-radius: 4px;
+        }
+
+        .progress-bar-fill.complete {
+            background: linear-gradient(90deg, #44ff44 0%, #66ff66 100%);
+        }
+
+        .progress-bar-fill.error {
+            background: linear-gradient(90deg, #ff4444 0%, #ff6666 100%);
+        }
+
+        .progress-details {
+            margin-top: 8px;
+            font-size: 11px;
+            color: #666;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .progress-step {
+            color: #888;
+        }
+
+        .progress-elapsed {
+            color: #888;
+        }
+
         .channel-grid {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
@@ -508,6 +576,8 @@
         #maskCanvas.editing {
             pointer-events: auto;
             cursor: crosshair;
+            mix-blend-mode: normal;
+            opacity: 0.7;
         }
 
         .mask-toolbar {
@@ -1079,6 +1149,20 @@
                     <img id="ai-result" src="" alt="Enhanced result will appear here">
                     <canvas id="maskCanvas"></canvas>
                 </div>
+                <!-- Progress Bar -->
+                <div id="progressContainer" class="progress-container">
+                    <div class="progress-header">
+                        <span id="progressStage" class="progress-stage">Loading...</span>
+                        <span id="progressPercent" class="progress-percent">0%</span>
+                    </div>
+                    <div class="progress-bar-track">
+                        <div id="progressBarFill" class="progress-bar-fill"></div>
+                    </div>
+                    <div class="progress-details">
+                        <span id="progressStep" class="progress-step"></span>
+                        <span id="progressElapsed" class="progress-elapsed">0.0s</span>
+                    </div>
+                </div>
                 <div id="enhanceStatus" class="status" style="display:none; margin-top:15px;"></div>
             </div>
 
@@ -1567,6 +1651,120 @@
     </div>
 
     <script>
+        // === PROGRESS MANAGER ===
+        class ProgressManager {
+            constructor() {
+                this.eventSource = null;
+                this.container = document.getElementById('progressContainer');
+                this.stage = document.getElementById('progressStage');
+                this.percent = document.getElementById('progressPercent');
+                this.fill = document.getElementById('progressBarFill');
+                this.step = document.getElementById('progressStep');
+                this.elapsed = document.getElementById('progressElapsed');
+                this.hideTimeout = null;
+            }
+
+            connect() {
+                if (this.eventSource) return;
+
+                this.eventSource = new EventSource('/api/progress/stream');
+
+                this.eventSource.addEventListener('progress', (e) => {
+                    const data = JSON.parse(e.data);
+                    this.update(data);
+                });
+
+                this.eventSource.addEventListener('keepalive', () => {
+                    // Connection still alive
+                });
+
+                this.eventSource.onerror = () => {
+                    console.log('Progress stream disconnected, reconnecting...');
+                    this.eventSource.close();
+                    this.eventSource = null;
+                    setTimeout(() => this.connect(), 2000);
+                };
+            }
+
+            disconnect() {
+                if (this.eventSource) {
+                    this.eventSource.close();
+                    this.eventSource = null;
+                }
+            }
+
+            update(data) {
+                // Clear any pending hide timeout
+                if (this.hideTimeout) {
+                    clearTimeout(this.hideTimeout);
+                    this.hideTimeout = null;
+                }
+
+                if (data.operation === 'idle') {
+                    this.hide();
+                    return;
+                }
+
+                this.show();
+
+                // Update stage
+                this.stage.textContent = data.stage || 'Processing...';
+
+                // Update percentage
+                this.percent.textContent = `${data.percent}%`;
+                this.fill.style.width = `${data.percent}%`;
+
+                // Update step info
+                if (data.total_tiles > 0) {
+                    this.step.textContent = `Tile ${data.tile}/${data.total_tiles}`;
+                } else if (data.total_steps > 0) {
+                    this.step.textContent = `Step ${data.step}/${data.total_steps}`;
+                } else if (data.message) {
+                    this.step.textContent = data.message;
+                } else {
+                    this.step.textContent = '';
+                }
+
+                // Update elapsed time
+                this.elapsed.textContent = `${data.elapsed}s`;
+
+                // Handle error state
+                if (data.error) {
+                    this.fill.classList.add('error');
+                    this.fill.classList.remove('complete');
+                    this.stage.textContent = `Error: ${data.error}`;
+                } else if (data.stage === 'Complete') {
+                    this.fill.classList.add('complete');
+                    this.fill.classList.remove('error');
+                    // Hide after 3 seconds on completion
+                    this.hideTimeout = setTimeout(() => this.hide(), 3000);
+                } else {
+                    this.fill.classList.remove('error', 'complete');
+                }
+            }
+
+            show() {
+                if (this.container) {
+                    this.container.classList.add('active');
+                }
+            }
+
+            hide() {
+                if (this.container) {
+                    this.container.classList.remove('active');
+                    this.fill.style.width = '0%';
+                    this.fill.classList.remove('error', 'complete');
+                }
+            }
+        }
+
+        // Initialize progress manager after DOM loads
+        let progressManager = null;
+        document.addEventListener('DOMContentLoaded', () => {
+            progressManager = new ProgressManager();
+            progressManager.connect();
+        });
+
         // Tab switching
         function showTab(name) {
             document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -3511,6 +3709,11 @@
                     }
                     // Also update the result with mask overlay option
                     showMaskPreview();
+                    // Show mask editing toolbar
+                    document.getElementById('maskToolbar').style.display = 'flex';
+
+                    // Auto-load mask onto canvas so user can paint on top of it
+                    setTimeout(() => loadMaskToCanvas(), 500);
                 }
 
             } catch (e) {
@@ -3556,6 +3759,10 @@
             // Show the AI mask overlaid on the base image
             const resultImg = document.getElementById('ai-result');
             const t = Date.now();
+            resultImg.onload = () => {
+                console.log('Mask image loaded, initializing canvas');
+                initMaskCanvas();
+            };
             resultImg.src = '/channel/ai_mask?t=' + t;
             resultImg.onerror = () => {
                 // Fall back to element_mask if ai_mask doesn't exist
@@ -3601,7 +3808,12 @@
             const canvas = document.getElementById('maskCanvas');
             const container = document.getElementById('maskEditorContainer');
 
-            if (!img.naturalWidth) return;
+            console.log('initMaskCanvas called, img.naturalWidth:', img.naturalWidth);
+
+            if (!img.naturalWidth) {
+                console.log('Image not loaded yet, skipping canvas init');
+                return;
+            }
 
             // Match canvas size to displayed image
             const rect = img.getBoundingClientRect();
@@ -3614,6 +3826,8 @@
             canvas.style.left = img.offsetLeft + 'px';
             canvas.style.top = img.offsetTop + 'px';
 
+            console.log('Canvas initialized:', canvas.width, 'x', canvas.height, 'at', canvas.style.left, canvas.style.top);
+
             // Show toolbar when mask-related channels are displayed
             const src = img.src.toLowerCase();
             if (src.includes('mask') || src.includes('element_mask') || src.includes('ai_mask')) {
@@ -3622,15 +3836,19 @@
         }
 
         function toggleMaskEdit() {
+            console.log('toggleMaskEdit called');
             const canvas = document.getElementById('maskCanvas');
             const editBtn = document.getElementById('maskEditBtn');
 
+            console.log('Canvas:', canvas, 'size:', canvas.width, 'x', canvas.height);
+
             maskEditorState.isEditing = !maskEditorState.isEditing;
+            console.log('isEditing:', maskEditorState.isEditing);
 
             if (maskEditorState.isEditing) {
                 canvas.classList.add('editing');
                 editBtn.classList.add('active');
-                editBtn.textContent = '✅ Editing';
+                editBtn.textContent = '[Editing]';
 
                 // Add drawing event listeners
                 canvas.addEventListener('mousedown', startDraw);
@@ -3677,8 +3895,10 @@
         }
 
         function startDraw(e) {
+            console.log('startDraw called at', e.clientX, e.clientY);
             maskEditorState.isDrawing = true;
             const coords = getCanvasCoords(e);
+            console.log('Canvas coords:', coords);
             maskEditorState.lastX = coords.x;
             maskEditorState.lastY = coords.y;
             // Draw a dot at click position
@@ -3715,6 +3935,7 @@
         }
 
         function drawBrush(x, y) {
+            console.log('drawBrush at', x, y, 'mode:', maskEditorState.mode, 'size:', maskEditorState.brushSize);
             const canvas = document.getElementById('maskCanvas');
             const ctx = canvas.getContext('2d');
 
@@ -3767,10 +3988,18 @@
                     maskImg.src = '/channel/ai_mask?t=' + Date.now();
                 });
 
-                // Draw mask onto canvas
+                // Set canvas size
                 canvas.width = maskImg.naturalWidth;
                 canvas.height = maskImg.naturalHeight;
+
+                // IMPORTANT: Fill with black first (mask background)
+                ctx.fillStyle = 'black';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // Draw mask on top - white areas will show, black areas blend with black background
                 ctx.drawImage(maskImg, 0, 0);
+
+                console.log('Mask loaded onto canvas:', canvas.width, 'x', canvas.height);
 
                 // Re-init to match new size
                 initMaskCanvas();
