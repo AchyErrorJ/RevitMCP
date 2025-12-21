@@ -15,10 +15,25 @@ using TaskDialog = Autodesk.Revit.UI.TaskDialog;
 
 namespace RevitMCP
 {
+    /// <summary>
+    /// Central configuration for server ports. Change these for production.
+    /// </summary>
+    public static class ServerConfig
+    {
+        // === CHANGE THESE FOR PRODUCTION ===
+        public const int RENDER_SERVER_PORT = 5000;  // AI Render Enhancer
+        public const int AI_BRAIN_PORT = 8001;       // MCP AI Brain
+
+        // Derived URLs
+        public static string RenderServerUrl => $"http://localhost:{RENDER_SERVER_PORT}";
+        public static string AiBrainUrl => $"http://localhost:{AI_BRAIN_PORT}";
+    }
+
     public class App : IExternalApplication
     {
         private static McpServer _internalServer;
         public static Process PythonServerProcess;
+        public static Process RenderServerProcess;  // Track render server (port 5000)
 
         // Unique GUID for the Dockable Panes
         public static DockablePaneId PaneId = new DockablePaneId(new Guid("9B0E3540-3C6F-4C43-868F-92F906703022"));
@@ -26,6 +41,7 @@ namespace RevitMCP
 
         // Name of the EXE process (without .exe)
         private const string SERVER_PROCESS_NAME = "RevitAI_Brain";
+        private const string RENDER_SERVER_PROCESS_NAME = "python";  // Python process for render server
 
         public Result OnStartup(UIControlledApplication application)
         {
@@ -69,12 +85,12 @@ namespace RevitMCP
             return Result.Succeeded;
         }
 
-        // 🛑 KILL SWITCH: Ensures the Python server dies when Revit closes
+        // 🛑 KILL SWITCH: Ensures all servers die when Revit closes
         public Result OnShutdown(UIControlledApplication application)
         {
             if (_internalServer != null) _internalServer.Stop();
 
-            // Aggressive Cleanup: Kill any process named 'RevitAI_Brain'
+            // Aggressive Cleanup: Kill AI Brain (RevitAI_Brain.exe)
             try
             {
                 // 1. Kill the specific instance we started
@@ -92,7 +108,67 @@ namespace RevitMCP
             }
             catch { }
 
+            // 🛑 KILL RENDER SERVER (port 5000)
+            KillRenderServer();
+
             return Result.Succeeded;
+        }
+
+        /// <summary>
+        /// Kills the render server process (Python Flask on port 5000)
+        /// </summary>
+        public static void KillRenderServer()
+        {
+            try
+            {
+                // 1. Kill the specific instance we tracked
+                if (RenderServerProcess != null && !RenderServerProcess.HasExited)
+                {
+                    RenderServerProcess.Kill();
+                    RenderServerProcess = null;
+                }
+
+                // 2. Find and kill any Python process using the render server port
+                // Use netstat to find the PID
+                var netstatInfo = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = $"/c netstat -ano | findstr :{ServerConfig.RENDER_SERVER_PORT} | findstr LISTENING",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    CreateNoWindow = true
+                };
+
+                using (var netstat = Process.Start(netstatInfo))
+                {
+                    string output = netstat.StandardOutput.ReadToEnd();
+                    netstat.WaitForExit();
+
+                    // Parse PID from netstat output (last column)
+                    // Format: TCP    0.0.0.0:5000    0.0.0.0:0    LISTENING    12345
+                    if (!string.IsNullOrWhiteSpace(output))
+                    {
+                        var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                        foreach (var line in lines)
+                        {
+                            var parts = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                            if (parts.Length >= 5)
+                            {
+                                if (int.TryParse(parts[parts.Length - 1], out int pid))
+                                {
+                                    try
+                                    {
+                                        var proc = Process.GetProcessById(pid);
+                                        proc.Kill();
+                                    }
+                                    catch { }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
         }
 
         // Helper to keep OnStartup clean
@@ -132,10 +208,14 @@ namespace RevitMCP
                 PushButtonData btnCheckServer = new PushButtonData("cmdCheckServer", "Check Status", assemblyPath, "RevitMCP.CheckServerCommand");
                 btnCheckServer.ToolTip = "Check if Brain is alive";
 
+                PushButtonData btnStopRenderServer = new PushButtonData("cmdStopRenderServer", "Stop Enhancer", assemblyPath, "RevitMCP.StopRenderServerCommand");
+                btnStopRenderServer.ToolTip = "Stop the AI Render Enhancer server (port 5000)";
+
                 SplitButtonData splitData = new SplitButtonData("ServerControl", "Server");
                 SplitButton splitButton = panel.AddItem(splitData) as SplitButton;
                 splitButton.AddPushButton(btnStartServer);
                 splitButton.AddPushButton(btnStopServer);
+                splitButton.AddPushButton(btnStopRenderServer);
                 splitButton.AddPushButton(btnCheckServer);
 
                 panel.AddItem(btnData);
@@ -151,8 +231,6 @@ namespace RevitMCP
     [Transaction(TransactionMode.Manual)]
     public class OpenAIEnhancerCommand : IExternalCommand
     {
-        private static Process _renderServerProcess;
-        private const string RENDER_SERVER_URL = "http://localhost:5000";
 
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
@@ -178,7 +256,7 @@ namespace RevitMCP
                 // Open browser to render UI
                 Process.Start(new ProcessStartInfo
                 {
-                    FileName = RENDER_SERVER_URL,
+                    FileName = ServerConfig.RenderServerUrl,
                     UseShellExecute = true
                 });
 
@@ -198,7 +276,7 @@ namespace RevitMCP
                 using (var client = new HttpClient())
                 {
                     client.Timeout = TimeSpan.FromSeconds(2);
-                    var response = client.GetAsync(RENDER_SERVER_URL).Result;
+                    var response = client.GetAsync(ServerConfig.RenderServerUrl).Result;
                     return response.IsSuccessStatusCode;
                 }
             }
@@ -231,7 +309,8 @@ namespace RevitMCP
 
                 if (batPath == null) return false;
 
-                _renderServerProcess = Process.Start(new ProcessStartInfo
+                // Track in App for kill switch on shutdown
+                App.RenderServerProcess = Process.Start(new ProcessStartInfo
                 {
                     FileName = batPath,
                     UseShellExecute = true,
@@ -383,6 +462,26 @@ namespace RevitMCP
         }
     }
 
+    // ---- COMMAND TO STOP RENDER SERVER (PORT 5000) ----
+    [Transaction(TransactionMode.Manual)]
+    public class StopRenderServerCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                App.KillRenderServer();
+                TaskDialog.Show("Render Server", "AI Render Enhancer server stopped (port 5000).");
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Error", "Failed to stop render server: " + ex.Message);
+                return Result.Failed;
+            }
+        }
+    }
+
     // ---- COMMAND TO CHECK SERVER STATUS (Updated Port) ----
     [Transaction(TransactionMode.Manual)]
     public class CheckServerCommand : IExternalCommand
@@ -391,35 +490,54 @@ namespace RevitMCP
         {
             try
             {
-                string status = "UNKNOWN";
+                string status = $"=== AI BRAIN (Port {ServerConfig.AI_BRAIN_PORT}) ===\n";
 
-                // 1. Check Process
+                // 1. Check AI Brain Process
                 var processes = Process.GetProcessesByName("RevitAI_Brain");
                 if (processes.Length > 0)
-                    status = $"✅ PROCESS RUNNING (PID: {processes[0].Id})";
+                    status += $"[OK] PROCESS RUNNING (PID: {processes[0].Id})";
                 else
-                    status = "❌ PROCESS NOT FOUND";
+                    status += "[X] PROCESS NOT FOUND";
 
-                // 2. Check Connection (Port 8001)
+                // 2. Check AI Brain Connection
                 try
                 {
                     using (var client = new HttpClient())
                     {
                         client.Timeout = TimeSpan.FromSeconds(2);
-                        // Using /log-stream as a ping since it's a GET request
-                        var response = client.GetAsync("http://localhost:8001/log-stream").Result;
+                        var response = client.GetAsync($"{ServerConfig.AiBrainUrl}/log-stream").Result;
                         if (response.IsSuccessStatusCode)
-                            status += "\n\n✅ CONNECTIVITY OK (Port 8001 responding)";
+                            status += $"\n[OK] PORT {ServerConfig.AI_BRAIN_PORT} RESPONDING";
                         else
-                            status += $"\n\n⚠️ PORT 8001 ERROR ({response.StatusCode})";
+                            status += $"\n[!] PORT {ServerConfig.AI_BRAIN_PORT} ERROR ({response.StatusCode})";
                     }
                 }
                 catch
                 {
-                    status += "\n\n❌ PORT 8001 UNREACHABLE";
+                    status += $"\n[X] PORT {ServerConfig.AI_BRAIN_PORT} UNREACHABLE";
                 }
 
-                TaskDialog.Show("AI Brain Status", status);
+                status += $"\n\n=== RENDER ENHANCER (Port {ServerConfig.RENDER_SERVER_PORT}) ===\n";
+
+                // 3. Check Render Server
+                try
+                {
+                    using (var client = new HttpClient())
+                    {
+                        client.Timeout = TimeSpan.FromSeconds(2);
+                        var response = client.GetAsync(ServerConfig.RenderServerUrl).Result;
+                        if (response.IsSuccessStatusCode)
+                            status += $"[OK] PORT {ServerConfig.RENDER_SERVER_PORT} RESPONDING";
+                        else
+                            status += $"[!] PORT {ServerConfig.RENDER_SERVER_PORT} ERROR ({response.StatusCode})";
+                    }
+                }
+                catch
+                {
+                    status += $"[X] PORT {ServerConfig.RENDER_SERVER_PORT} NOT RUNNING";
+                }
+
+                TaskDialog.Show("Server Status", status);
                 return Result.Succeeded;
             }
             catch (Exception ex)

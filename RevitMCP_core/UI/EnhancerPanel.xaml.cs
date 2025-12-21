@@ -16,8 +16,6 @@ namespace RevitMCP.UI
 {
     public partial class EnhancerPanel : UserControl, IDockablePaneProvider
     {
-        private const string RENDER_SERVER_URL = "http://localhost:5000";
-        private static Process _serverProcess;
         private bool _initialized = false;
 
         public EnhancerPanel()
@@ -98,7 +96,7 @@ namespace RevitMCP.UI
             if (await IsServerRunning())
             {
                 StatusText.Text = "Loading UI...";
-                Browser.Source = new Uri(RENDER_SERVER_URL);
+                Browser.Source = new Uri(ServerConfig.RenderServerUrl);
             }
             else
             {
@@ -128,7 +126,7 @@ namespace RevitMCP.UI
                 using (var client = new HttpClient())
                 {
                     client.Timeout = TimeSpan.FromSeconds(2);
-                    var response = await client.GetAsync(RENDER_SERVER_URL);
+                    var response = await client.GetAsync(ServerConfig.RenderServerUrl);
                     return response.IsSuccessStatusCode;
                 }
             }
@@ -161,7 +159,8 @@ namespace RevitMCP.UI
 
                 if (batPath == null) return false;
 
-                _serverProcess = Process.Start(new ProcessStartInfo
+                // Track in App for kill switch on shutdown
+                App.RenderServerProcess = Process.Start(new ProcessStartInfo
                 {
                     FileName = batPath,
                     UseShellExecute = true,
@@ -191,7 +190,7 @@ namespace RevitMCP.UI
             {
                 Process.Start(new ProcessStartInfo
                 {
-                    FileName = RENDER_SERVER_URL,
+                    FileName = ServerConfig.RenderServerUrl,
                     UseShellExecute = true
                 });
             }
