@@ -1,4 +1,5 @@
 ﻿import uvicorn
+import uuid
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -13,6 +14,9 @@ from client_orchestrator import create_orchestrator
 
 # Import all registered MCP tools
 from tools import TOOL_FUNCTIONS
+
+# Import QBD Interview for design conversations
+from qbd_interview import QBDInterview, InterviewPhase
 
 
 # =============================================================================
@@ -622,6 +626,154 @@ async def log_stream():
 #        except Exception as e:
 #             print(f"   ❌ Proxy Connection Error: {e}")
 #             return {"error": str(e)}
+
+
+# =============================================================================
+# INTERVIEW ENDPOINTS - Design conversation through chat
+# =============================================================================
+
+# In-memory session storage (simple dict for now)
+interview_sessions: Dict[str, QBDInterview] = {}
+
+
+class InterviewAnswerRequest(BaseModel):
+    answer: str
+
+
+@app.post("/interview/start")
+async def start_interview():
+    """Start a new design interview session"""
+    interview = QBDInterview()
+    greeting = interview.start()
+
+    # Generate session ID
+    session_id = str(uuid.uuid4())[:8]
+    interview_sessions[session_id] = interview
+
+    await broadcast_log(f"Started design interview: {session_id}", "info")
+
+    return {
+        "session_id": session_id,
+        "message": greeting,
+        "phase": interview.context.phase.value,
+        "progress": 0,
+        "requirements": {}
+    }
+
+
+@app.post("/interview/{session_id}/answer")
+async def process_interview_answer(session_id: str, request: InterviewAnswerRequest):
+    """Process an answer in the interview"""
+    interview = interview_sessions.get(session_id)
+    if not interview:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+
+    # Process the answer
+    response = interview.process_input(request.answer)
+
+    # Calculate progress (rough estimate based on phase)
+    phase_progress = {
+        InterviewPhase.GREETING: 0,
+        InterviewPhase.BUILDING_TYPE: 15,
+        InterviewPhase.SIZE_SCOPE: 30,
+        InterviewPhase.ROOM_REQUIREMENTS: 50,
+        InterviewPhase.SPECIAL_FEATURES: 65,
+        InterviewPhase.STYLE_PREFERENCES: 80,
+        InterviewPhase.REVIEW: 90,
+        InterviewPhase.GENERATING: 95,
+        InterviewPhase.COMPLETE: 100,
+    }
+    progress = phase_progress.get(interview.context.phase, 50)
+
+    # Get current requirements
+    req = interview.context.requirements
+    requirements = {
+        "building_type": req.building_type,
+        "sqft": req.target_sqft,
+        "bedrooms": req.bedrooms,
+        "bathrooms": req.bathrooms,
+        "garage": req.garage,
+        "style": req.style,
+    }
+
+    return {
+        "session_id": session_id,
+        "message": response,
+        "phase": interview.context.phase.value,
+        "progress": progress,
+        "requirements": requirements,
+        "is_complete": interview.context.phase == InterviewPhase.COMPLETE
+    }
+
+
+@app.get("/interview/{session_id}/state")
+async def get_interview_state(session_id: str):
+    """Get current interview state"""
+    interview = interview_sessions.get(session_id)
+    if not interview:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+
+    req = interview.context.requirements
+    return {
+        "session_id": session_id,
+        "phase": interview.context.phase.value,
+        "requirements": {
+            "building_type": req.building_type,
+            "sqft": req.target_sqft,
+            "bedrooms": req.bedrooms,
+            "bathrooms": req.bathrooms,
+            "garage": req.garage,
+            "style": req.style,
+            "special_rooms": req.special_rooms,
+        },
+        "history": interview.context.history
+    }
+
+
+@app.post("/interview/{session_id}/generate")
+async def generate_from_interview(session_id: str, creative_mode: bool = False):
+    """Generate floor plan from completed interview"""
+    interview = interview_sessions.get(session_id)
+    if not interview:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+
+    # Get QBD answers from interview
+    from qbd_layout_generator import generate_floor_plan_from_qbd, OutputFormat
+
+    answers = interview.context.requirements.to_qbd_answers()
+
+    await broadcast_log(f"Generating floor plan from interview {session_id}", "info")
+
+    try:
+        result = generate_floor_plan_from_qbd(
+            answers,
+            output_format=OutputFormat.ARCHENGINE,
+            creative_mode=creative_mode
+        )
+
+        if result["success"]:
+            await broadcast_log(
+                f"Generated {result['summary']['rooms_placed']}/{result['summary']['rooms_requested']} rooms",
+                "success"
+            )
+        else:
+            await broadcast_log(f"Generation failed: {result.get('error', 'Unknown')}", "error")
+
+        return result
+
+    except Exception as e:
+        await broadcast_log(f"Generation error: {str(e)}", "error")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/interview/{session_id}")
+async def end_interview(session_id: str):
+    """End and cleanup an interview session"""
+    if session_id in interview_sessions:
+        del interview_sessions[session_id]
+        return {"status": "ended", "session_id": session_id}
+    raise HTTPException(status_code=404, detail="Interview session not found")
+
 
 if __name__ == "__main__":
     print("\n Revit AI Server Running on http://localhost:8001")

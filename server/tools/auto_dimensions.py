@@ -1,0 +1,658 @@
+"""
+Auto-Dimension Tools for RevitMCP
+==================================
+Single-command dimension tools that internally execute multiple steps
+to create professional architectural dimensions.
+
+Tools:
+- auto_dimension_walls: 3-tier wall dimensioning
+- auto_dimension_rooms: Room boundary dimensions
+- auto_dimension_openings: Door/window position dimensions
+- auto_dimension_all: Complete dimensioning in one command
+"""
+
+import httpx
+import json
+from typing import List, Optional, Dict, Any
+from mcp.server.fastmcp import Context
+from .registry import mcp, register_tool
+from .error_helpers import format_error_response, ErrorCategory
+
+REVIT_API_URL = "http://localhost:48884/revit_mcp"
+
+
+async def revit_get(endpoint: str) -> dict:
+    """GET request to Revit server with improved error handling."""
+    url = f"{REVIT_API_URL}{endpoint}"
+    if not url.endswith("/"):
+        url += "/"
+    async with httpx.AsyncClient() as client:
+        try:
+            resp = await client.get(url, timeout=30.0)
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.ConnectError as e:
+            return format_error_response(e, f"GET {endpoint}")
+        except httpx.TimeoutException as e:
+            return format_error_response(e, f"GET {endpoint} (timeout)")
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+
+async def revit_post(endpoint: str, payload: Any) -> dict:
+    """POST request to Revit server with improved error handling."""
+    url = f"{REVIT_API_URL}{endpoint}"
+    if not url.endswith("/"):
+        url += "/"
+    async with httpx.AsyncClient() as client:
+        try:
+            resp = await client.post(url, json=payload, timeout=45.0)
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.ConnectError as e:
+            return format_error_response(e, f"POST {endpoint}")
+        except httpx.TimeoutException as e:
+            return format_error_response(e, f"POST {endpoint} (timeout)")
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+
+def format_response(response: Any) -> str:
+    """Standard formatter for tool output."""
+    if isinstance(response, dict):
+        return json.dumps(response, indent=2)
+    return str(response)
+
+
+# =============================================================================
+# HELPER FUNCTIONS
+# =============================================================================
+
+def group_walls_by_orientation(walls: List[Dict]) -> Dict[str, List[Dict]]:
+    """
+    Group walls into horizontal (runs along X) and vertical (runs along Y).
+
+    Returns:
+        {
+            "horizontal": [wall_data, ...],  # Walls along X axis
+            "vertical": [wall_data, ...]     # Walls along Y axis
+        }
+    """
+    horizontal = []
+    vertical = []
+
+    for wall in walls:
+        start = wall.get("start_point", wall.get("start", [0, 0, 0]))
+        end = wall.get("end_point", wall.get("end", [0, 0, 0]))
+
+        dx = abs(end[0] - start[0])
+        dy = abs(end[1] - start[1])
+
+        wall_data = {
+            "id": wall.get("id") or wall.get("element_id"),
+            "start": start,
+            "end": end,
+            "is_exterior": wall.get("is_exterior", False)
+        }
+
+        if dx > dy:
+            # Horizontal wall (runs along X)
+            wall_data["y_pos"] = (start[1] + end[1]) / 2
+            horizontal.append(wall_data)
+        else:
+            # Vertical wall (runs along Y)
+            wall_data["x_pos"] = (start[0] + end[0]) / 2
+            vertical.append(wall_data)
+
+    # Sort for consistent dimensioning
+    horizontal.sort(key=lambda w: w["y_pos"])
+    vertical.sort(key=lambda w: w["x_pos"])
+
+    return {"horizontal": horizontal, "vertical": vertical}
+
+
+def calculate_dimension_extents(walls: List[Dict]) -> Dict[str, float]:
+    """Calculate the bounding box of walls for dimension line placement."""
+    if not walls:
+        return {"min_x": 0, "max_x": 100, "min_y": 0, "max_y": 100}
+
+    all_points = []
+    for wall in walls:
+        start = wall.get("start_point", wall.get("start", [0, 0, 0]))
+        end = wall.get("end_point", wall.get("end", [0, 0, 0]))
+        all_points.extend([start, end])
+
+    xs = [p[0] for p in all_points]
+    ys = [p[1] for p in all_points]
+
+    return {
+        "min_x": min(xs),
+        "max_x": max(xs),
+        "min_y": min(ys),
+        "max_y": max(ys)
+    }
+
+
+# =============================================================================
+# AUTO-DIMENSION WALLS
+# =============================================================================
+
+@mcp.tool()
+@register_tool
+async def auto_dimension_walls(
+    level_name: Optional[str] = None,
+    include_interior: bool = True,
+    tier_1_offset: float = 3.0,
+    tier_2_offset: float = 6.0,
+    tier_3_offset: float = 9.0,
+    ctx: Context = None
+) -> str:
+    """
+    Automatically dimensions ALL walls on a level with professional 3-tier layout.
+
+    Creates:
+    - Tier 1 (3ft): Detail dimensions - all wall centerlines + openings
+    - Tier 2 (6ft): Wall dimensions - all wall centerlines
+    - Tier 3 (9ft): Overall dimensions - exterior walls only
+
+    Args:
+        level_name: Level to dimension (default: lowest level)
+        include_interior: Include interior walls in Tier 1/2 (default: True)
+        tier_1_offset: Detail dimension offset in feet (default: 3.0)
+        tier_2_offset: Wall centerline offset in feet (default: 6.0)
+        tier_3_offset: Overall dimension offset in feet (default: 9.0)
+
+    Returns:
+        Summary of dimensions created with element IDs
+    """
+    results = {
+        "success": True,
+        "level": level_name,
+        "dimensions_created": [],
+        "errors": []
+    }
+
+    # Step 1: Get level info if not specified
+    if not level_name:
+        levels = await revit_get("/list_levels")
+        if levels.get("levels"):
+            # Get lowest level by elevation
+            sorted_levels = sorted(levels["levels"], key=lambda x: x.get("elevation", 0))
+            level_name = sorted_levels[0].get("name", "Level 1")
+            results["level"] = level_name
+
+    # Step 2: Get all walls on level
+    walls_response = await revit_post("/list_wall_ids", {"level_name": level_name})
+    if walls_response.get("status") == "error":
+        return format_response({"success": False, "error": f"Could not get walls: {walls_response.get('message')}"})
+
+    walls = walls_response.get("walls", [])
+    if not walls:
+        return format_response({"success": False, "error": f"No walls found on {level_name}"})
+
+    results["walls_found"] = len(walls)
+
+    # Step 3: Get or create floor plan view
+    view_response = await revit_post("/get_or_create_view", {
+        "view_type": "FloorPlan",
+        "level_name": level_name
+    })
+    view_id = view_response.get("view_id") or view_response.get("id")
+    if not view_id:
+        return format_response({"success": False, "error": "Could not get or create floor plan view"})
+
+    results["view_id"] = view_id
+
+    # Step 4: Group walls by orientation
+    grouped = group_walls_by_orientation(walls)
+    extents = calculate_dimension_extents(walls)
+
+    # Step 5: Get doors and windows for detail dimensions
+    doors = await revit_post("/list_elements", {"category_name": "Doors", "level_name": level_name})
+    windows = await revit_post("/list_elements", {"category_name": "Windows", "level_name": level_name})
+
+    door_ids = [d.get("id") for d in doors.get("elements", []) if d.get("id")]
+    window_ids = [w.get("id") for w in windows.get("elements", []) if w.get("id")]
+
+    # Step 6: Create horizontal dimensions (below south wall)
+    horiz_walls = grouped["horizontal"]
+    vert_walls = grouped["vertical"]
+
+    if vert_walls:
+        # Get wall IDs for vertical walls
+        vert_ids = [w["id"] for w in vert_walls if w.get("id")]
+        exterior_vert_ids = [w["id"] for w in vert_walls if w.get("is_exterior") and w.get("id")]
+
+        # Tier 3: Overall (exterior only) - furthest from building
+        if len(exterior_vert_ids) >= 2:
+            dim_result = await revit_post("/create_dimension", {
+                "element_ids": exterior_vert_ids,
+                "start_point": [extents["min_x"] - 10, extents["min_y"] - tier_3_offset, 0],
+                "end_point": [extents["max_x"] + 10, extents["min_y"] - tier_3_offset, 0],
+                "view_id": view_id
+            })
+            if dim_result.get("status") != "error":
+                results["dimensions_created"].append({
+                    "type": "horizontal_overall",
+                    "tier": 3,
+                    "offset": tier_3_offset,
+                    "id": dim_result.get("dimension_id")
+                })
+
+        # Tier 2: All walls
+        if include_interior and len(vert_ids) >= 2:
+            dim_result = await revit_post("/create_dimension", {
+                "element_ids": vert_ids,
+                "start_point": [extents["min_x"] - 10, extents["min_y"] - tier_2_offset, 0],
+                "end_point": [extents["max_x"] + 10, extents["min_y"] - tier_2_offset, 0],
+                "view_id": view_id
+            })
+            if dim_result.get("status") != "error":
+                results["dimensions_created"].append({
+                    "type": "horizontal_walls",
+                    "tier": 2,
+                    "offset": tier_2_offset,
+                    "id": dim_result.get("dimension_id")
+                })
+
+        # Tier 1: Walls + openings (detail)
+        detail_ids = vert_ids + door_ids + window_ids
+        if len(detail_ids) >= 2:
+            dim_result = await revit_post("/create_dimension", {
+                "element_ids": detail_ids,
+                "start_point": [extents["min_x"] - 10, extents["min_y"] - tier_1_offset, 0],
+                "end_point": [extents["max_x"] + 10, extents["min_y"] - tier_1_offset, 0],
+                "view_id": view_id
+            })
+            if dim_result.get("status") != "error":
+                results["dimensions_created"].append({
+                    "type": "horizontal_detail",
+                    "tier": 1,
+                    "offset": tier_1_offset,
+                    "id": dim_result.get("dimension_id")
+                })
+
+    # Step 7: Create vertical dimensions (left of west wall)
+    if horiz_walls:
+        horiz_ids = [w["id"] for w in horiz_walls if w.get("id")]
+        exterior_horiz_ids = [w["id"] for w in horiz_walls if w.get("is_exterior") and w.get("id")]
+
+        # Tier 3: Overall (exterior only)
+        if len(exterior_horiz_ids) >= 2:
+            dim_result = await revit_post("/create_dimension", {
+                "element_ids": exterior_horiz_ids,
+                "start_point": [extents["min_x"] - tier_3_offset, extents["min_y"] - 10, 0],
+                "end_point": [extents["min_x"] - tier_3_offset, extents["max_y"] + 10, 0],
+                "view_id": view_id
+            })
+            if dim_result.get("status") != "error":
+                results["dimensions_created"].append({
+                    "type": "vertical_overall",
+                    "tier": 3,
+                    "offset": tier_3_offset,
+                    "id": dim_result.get("dimension_id")
+                })
+
+        # Tier 2: All walls
+        if include_interior and len(horiz_ids) >= 2:
+            dim_result = await revit_post("/create_dimension", {
+                "element_ids": horiz_ids,
+                "start_point": [extents["min_x"] - tier_2_offset, extents["min_y"] - 10, 0],
+                "end_point": [extents["min_x"] - tier_2_offset, extents["max_y"] + 10, 0],
+                "view_id": view_id
+            })
+            if dim_result.get("status") != "error":
+                results["dimensions_created"].append({
+                    "type": "vertical_walls",
+                    "tier": 2,
+                    "offset": tier_2_offset,
+                    "id": dim_result.get("dimension_id")
+                })
+
+        # Tier 1: Walls + openings
+        detail_ids = horiz_ids + door_ids + window_ids
+        if len(detail_ids) >= 2:
+            dim_result = await revit_post("/create_dimension", {
+                "element_ids": detail_ids,
+                "start_point": [extents["min_x"] - tier_1_offset, extents["min_y"] - 10, 0],
+                "end_point": [extents["min_x"] - tier_1_offset, extents["max_y"] + 10, 0],
+                "view_id": view_id
+            })
+            if dim_result.get("status") != "error":
+                results["dimensions_created"].append({
+                    "type": "vertical_detail",
+                    "tier": 1,
+                    "offset": tier_1_offset,
+                    "id": dim_result.get("dimension_id")
+                })
+
+    results["total_dimensions"] = len(results["dimensions_created"])
+    results["summary"] = f"Created {results['total_dimensions']} dimension strings on {level_name}"
+
+    return format_response(results)
+
+
+# =============================================================================
+# AUTO-DIMENSION ROOMS
+# =============================================================================
+
+@mcp.tool()
+@register_tool
+async def auto_dimension_rooms(
+    level_name: Optional[str] = None,
+    room_ids: Optional[List[int]] = None,
+    offset: float = 1.0,
+    ctx: Context = None
+) -> str:
+    """
+    Automatically dimensions room boundaries (width and depth for each room).
+
+    Args:
+        level_name: Level to dimension (default: lowest level)
+        room_ids: Specific room IDs to dimension (default: all rooms on level)
+        offset: Distance inside room boundary for dimension lines (default: 1.0 ft)
+
+    Returns:
+        Summary of room dimensions created
+    """
+    results = {
+        "success": True,
+        "level": level_name,
+        "rooms_dimensioned": [],
+        "errors": []
+    }
+
+    # Step 1: Get level info if not specified
+    if not level_name:
+        levels = await revit_get("/list_levels")
+        if levels.get("levels"):
+            sorted_levels = sorted(levels["levels"], key=lambda x: x.get("elevation", 0))
+            level_name = sorted_levels[0].get("name", "Level 1")
+            results["level"] = level_name
+
+    # Step 2: Get rooms on level
+    rooms_response = await revit_post("/list_elements", {
+        "category_name": "Rooms",
+        "level_name": level_name
+    })
+
+    rooms = rooms_response.get("elements", [])
+    if room_ids:
+        rooms = [r for r in rooms if r.get("id") in room_ids]
+
+    if not rooms:
+        return format_response({"success": False, "error": f"No rooms found on {level_name}"})
+
+    results["rooms_found"] = len(rooms)
+
+    # Step 3: Get or create floor plan view
+    view_response = await revit_post("/get_or_create_view", {
+        "view_type": "FloorPlan",
+        "level_name": level_name
+    })
+    view_id = view_response.get("view_id") or view_response.get("id")
+
+    # Step 4: Dimension each room
+    for room in rooms:
+        room_id = room.get("id")
+        room_name = room.get("name", f"Room {room_id}")
+
+        # Get room boundary (bounding box or boundary segments)
+        boundary = room.get("boundary") or room.get("bounding_box")
+        if not boundary:
+            # Try to get detailed room info
+            room_detail = await revit_post("/get_element_info", {"element_id": room_id})
+            boundary = room_detail.get("boundary") or room_detail.get("bounding_box")
+
+        if boundary:
+            # Extract min/max from boundary
+            if isinstance(boundary, dict):
+                min_pt = boundary.get("min", [0, 0, 0])
+                max_pt = boundary.get("max", [0, 0, 0])
+            else:
+                # Assume list of points
+                xs = [p[0] for p in boundary]
+                ys = [p[1] for p in boundary]
+                min_pt = [min(xs), min(ys), 0]
+                max_pt = [max(xs), max(ys), 0]
+
+            # Create width dimension (horizontal)
+            width_dim = await revit_post("/create_dimension", {
+                "element_ids": [room_id],  # Room reference
+                "start_point": [min_pt[0], min_pt[1] + offset, 0],
+                "end_point": [max_pt[0], min_pt[1] + offset, 0],
+                "view_id": view_id
+            })
+
+            # Create depth dimension (vertical)
+            depth_dim = await revit_post("/create_dimension", {
+                "element_ids": [room_id],
+                "start_point": [min_pt[0] + offset, min_pt[1], 0],
+                "end_point": [min_pt[0] + offset, max_pt[1], 0],
+                "view_id": view_id
+            })
+
+            results["rooms_dimensioned"].append({
+                "room_id": room_id,
+                "room_name": room_name,
+                "width_dim_id": width_dim.get("dimension_id"),
+                "depth_dim_id": depth_dim.get("dimension_id")
+            })
+
+    results["total_rooms_dimensioned"] = len(results["rooms_dimensioned"])
+    results["summary"] = f"Dimensioned {results['total_rooms_dimensioned']} rooms on {level_name}"
+
+    return format_response(results)
+
+
+# =============================================================================
+# AUTO-DIMENSION OPENINGS
+# =============================================================================
+
+@mcp.tool()
+@register_tool
+async def auto_dimension_openings(
+    level_name: Optional[str] = None,
+    wall_ids: Optional[List[int]] = None,
+    include_doors: bool = True,
+    include_windows: bool = True,
+    offset: float = 2.0,
+    ctx: Context = None
+) -> str:
+    """
+    Automatically dimensions door and window positions from wall ends.
+
+    Creates chain dimensions showing opening positions relative to wall endpoints.
+
+    Args:
+        level_name: Level to dimension (default: lowest level)
+        wall_ids: Specific walls to dimension openings for (default: all walls)
+        include_doors: Include door dimensions (default: True)
+        include_windows: Include window dimensions (default: True)
+        offset: Dimension line offset from wall (default: 2.0 ft)
+
+    Returns:
+        Summary of opening dimensions created
+    """
+    results = {
+        "success": True,
+        "level": level_name,
+        "openings_dimensioned": [],
+        "errors": []
+    }
+
+    # Step 1: Get level info if not specified
+    if not level_name:
+        levels = await revit_get("/list_levels")
+        if levels.get("levels"):
+            sorted_levels = sorted(levels["levels"], key=lambda x: x.get("elevation", 0))
+            level_name = sorted_levels[0].get("name", "Level 1")
+            results["level"] = level_name
+
+    # Step 2: Get walls
+    walls_response = await revit_post("/list_wall_ids", {"level_name": level_name})
+    walls = walls_response.get("walls", [])
+
+    if wall_ids:
+        walls = [w for w in walls if w.get("id") in wall_ids]
+
+    if not walls:
+        return format_response({"success": False, "error": f"No walls found on {level_name}"})
+
+    # Step 3: Get view
+    view_response = await revit_post("/get_or_create_view", {
+        "view_type": "FloorPlan",
+        "level_name": level_name
+    })
+    view_id = view_response.get("view_id") or view_response.get("id")
+
+    # Step 4: Get openings
+    openings = []
+
+    if include_doors:
+        doors = await revit_post("/list_elements", {
+            "category_name": "Doors",
+            "level_name": level_name
+        })
+        for door in doors.get("elements", []):
+            door["opening_type"] = "door"
+            openings.append(door)
+
+    if include_windows:
+        windows = await revit_post("/list_elements", {
+            "category_name": "Windows",
+            "level_name": level_name
+        })
+        for window in windows.get("elements", []):
+            window["opening_type"] = "window"
+            openings.append(window)
+
+    results["openings_found"] = len(openings)
+
+    # Step 5: Group openings by host wall
+    wall_openings = {}
+    for opening in openings:
+        host_id = opening.get("host_id") or opening.get("wall_id")
+        if host_id:
+            if host_id not in wall_openings:
+                wall_openings[host_id] = []
+            wall_openings[host_id].append(opening)
+
+    # Step 6: Create chain dimensions for each wall with openings
+    for wall in walls:
+        wall_id = wall.get("id")
+        if wall_id not in wall_openings:
+            continue
+
+        # Get wall endpoints
+        start = wall.get("start_point", wall.get("start", [0, 0, 0]))
+        end = wall.get("end_point", wall.get("end", [0, 0, 0]))
+
+        # Determine wall orientation
+        dx = abs(end[0] - start[0])
+        dy = abs(end[1] - start[1])
+        is_horizontal = dx > dy
+
+        # Build element ID list: wall start + openings + wall end
+        opening_ids = [o.get("id") for o in wall_openings[wall_id] if o.get("id")]
+        element_ids = [wall_id] + opening_ids
+
+        # Calculate dimension line position
+        if is_horizontal:
+            # Horizontal wall - dimension line below
+            y_offset = min(start[1], end[1]) - offset
+            dim_start = [min(start[0], end[0]) - 2, y_offset, 0]
+            dim_end = [max(start[0], end[0]) + 2, y_offset, 0]
+        else:
+            # Vertical wall - dimension line to left
+            x_offset = min(start[0], end[0]) - offset
+            dim_start = [x_offset, min(start[1], end[1]) - 2, 0]
+            dim_end = [x_offset, max(start[1], end[1]) + 2, 0]
+
+        # Create dimension
+        dim_result = await revit_post("/create_dimension", {
+            "element_ids": element_ids,
+            "start_point": dim_start,
+            "end_point": dim_end,
+            "view_id": view_id
+        })
+
+        if dim_result.get("status") != "error":
+            results["openings_dimensioned"].append({
+                "wall_id": wall_id,
+                "opening_count": len(opening_ids),
+                "dimension_id": dim_result.get("dimension_id")
+            })
+
+    results["walls_with_openings_dimensioned"] = len(results["openings_dimensioned"])
+    results["summary"] = f"Created opening dimensions for {results['walls_with_openings_dimensioned']} walls"
+
+    return format_response(results)
+
+
+# =============================================================================
+# AUTO-DIMENSION ALL
+# =============================================================================
+
+@mcp.tool()
+@register_tool
+async def auto_dimension_all(
+    level_name: Optional[str] = None,
+    ctx: Context = None
+) -> str:
+    """
+    Complete one-command dimensioning: walls, rooms, and openings.
+
+    Executes:
+    1. auto_dimension_walls (3-tier professional layout)
+    2. auto_dimension_rooms (room width/depth)
+    3. auto_dimension_openings (door/window positions)
+
+    Args:
+        level_name: Level to dimension (default: lowest level)
+
+    Returns:
+        Combined summary of all dimensions created
+    """
+    results = {
+        "success": True,
+        "level": level_name,
+        "wall_dimensions": None,
+        "room_dimensions": None,
+        "opening_dimensions": None,
+        "total_dimensions": 0
+    }
+
+    # Step 1: Auto-dimension walls
+    walls_result = await auto_dimension_walls(level_name=level_name, ctx=ctx)
+    walls_data = json.loads(walls_result) if isinstance(walls_result, str) else walls_result
+    results["wall_dimensions"] = walls_data
+    results["level"] = walls_data.get("level", level_name)
+
+    if walls_data.get("success"):
+        results["total_dimensions"] += walls_data.get("total_dimensions", 0)
+
+    # Step 2: Auto-dimension rooms
+    rooms_result = await auto_dimension_rooms(level_name=results["level"], ctx=ctx)
+    rooms_data = json.loads(rooms_result) if isinstance(rooms_result, str) else rooms_result
+    results["room_dimensions"] = rooms_data
+
+    if rooms_data.get("success"):
+        results["total_dimensions"] += rooms_data.get("total_rooms_dimensioned", 0) * 2  # Width + depth
+
+    # Step 3: Auto-dimension openings
+    openings_result = await auto_dimension_openings(level_name=results["level"], ctx=ctx)
+    openings_data = json.loads(openings_result) if isinstance(openings_result, str) else openings_result
+    results["opening_dimensions"] = openings_data
+
+    if openings_data.get("success"):
+        results["total_dimensions"] += openings_data.get("walls_with_openings_dimensioned", 0)
+
+    results["summary"] = (
+        f"Complete dimensioning on {results['level']}: "
+        f"{walls_data.get('total_dimensions', 0)} wall dims, "
+        f"{rooms_data.get('total_rooms_dimensioned', 0)} rooms, "
+        f"{openings_data.get('walls_with_openings_dimensioned', 0)} opening chains"
+    )
+
+    return format_response(results)
