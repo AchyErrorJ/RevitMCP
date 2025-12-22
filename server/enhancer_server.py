@@ -1,10 +1,11 @@
-﻿# render_server.py
+﻿# enhancer_server.py
 
-# Disable HuggingFace network checks to prevent startup hangs
+# HuggingFace configuration - always allow online downloads
 import os
-os.environ.setdefault('HF_HUB_OFFLINE', '1')
-os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
+os.environ.pop('HF_HUB_OFFLINE', None)
+os.environ.pop('TRANSFORMERS_OFFLINE', None)
 os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY', '1')
+print("[INFO] HuggingFace online mode - models will download if needed")
 
 print("=== STARTING SERVER ===")
 import time

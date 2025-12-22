@@ -1,25 +1,14 @@
 ﻿# render_server.py
 
-# HuggingFace cache configuration
+# HuggingFace configuration - always allow online downloads
 import os
 from pathlib import Path
 
-# Check if HF cache exists with models - only go offline if cache is populated
-_hf_cache = Path(os.environ.get('HF_HOME', Path.home() / '.cache' / 'huggingface'))
-_has_cached_models = (_hf_cache / 'hub').exists() and any((_hf_cache / 'hub').glob('models--*'))
-
-if _has_cached_models:
-    # Offline mode for faster startup when models are cached
-    os.environ.setdefault('HF_HUB_OFFLINE', '1')
-    os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
-    print(f"[OK] Models cached at {_hf_cache}, using offline mode")
-else:
-    # Allow downloads on fresh install
-    os.environ.pop('HF_HUB_OFFLINE', None)
-    os.environ.pop('TRANSFORMERS_OFFLINE', None)
-    print(f"[INFO] No cached models found at {_hf_cache}, will download on first use")
-
+# Never force offline mode - allow models to download
+os.environ.pop('HF_HUB_OFFLINE', None)
+os.environ.pop('TRANSFORMERS_OFFLINE', None)
 os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY', '1')
+print("[INFO] HuggingFace online mode - models will download if needed")
 
 print("=== STARTING SERVER ===")
 import time
@@ -4999,6 +4988,11 @@ def get_model_status():
 @app.route('/api/models/download', methods=['POST'])
 def download_models():
     """Download all required AI models from HuggingFace."""
+    # Force online mode for downloads
+    os.environ.pop('HF_HUB_OFFLINE', None)
+    os.environ.pop('TRANSFORMERS_OFFLINE', None)
+    os.environ['HF_HUB_OFFLINE'] = '0'
+
     from huggingface_hub import snapshot_download
     import urllib.request
 
