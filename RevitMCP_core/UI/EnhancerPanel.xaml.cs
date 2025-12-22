@@ -72,8 +72,8 @@ namespace RevitMCP.UI
                     LoadingOverlay.Visibility = Visibility.Collapsed;
                     MessageBox.Show(
                         "Could not start AI Enhancer Server.\n\n" +
-                        "Please ensure RevitMCP_Enhancer.exe is installed at:\n" +
-                        @"C:\RevitMCP\Enhancer\RevitMCP_Enhancer.exe",
+                        "Please ensure enhancer.exe is installed at:\n" +
+                        @"C:\RevitMCP\Enhancer\enhancer.exe",
                         "Server Error"
                     );
                     return;
@@ -144,11 +144,11 @@ namespace RevitMCP.UI
                 string[] possiblePaths = new string[]
                 {
                     // Installed location
-                    @"C:\RevitMCP\Enhancer\RevitMCP_Enhancer.exe",
+                    @"C:\RevitMCP\Enhancer\enhancer.exe",
                     // Development build location
-                    @"X:\ARCH\Software\RevitMCP\server\dist\RevitMCP_Enhancer\RevitMCP_Enhancer.exe",
+                    @"X:\ARCH\Software\RevitMCP\server\dist\enhancer\enhancer.exe",
                     // Relative to assembly
-                    Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "Enhancer", "RevitMCP_Enhancer.exe"),
+                    Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "Enhancer", "enhancer.exe"),
                     // Fallback: bat files for dev when exe not built
                     @"X:\ARCH\Software\RevitMCP-rendering\server\start_enhancer.bat",
                     @"C:\RevitMCP\server\start_enhancer.bat",
