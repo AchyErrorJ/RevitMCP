@@ -303,28 +303,26 @@ namespace RevitMCP.Routes
                     foreach (JToken vt in viewTypes)
                     {
                         string viewType = vt.ToString().ToLower();
-                        View view = null;
+                        Autodesk.Revit.DB.View view = null;
 
-                        switch (viewType)
+                        try
                         {
-                            case "detail":
-                                if (AssemblyViewUtils.CanCreateDetailSection(doc, assembly.Id))
-                                {
+                            switch (viewType)
+                            {
+                                case "detail":
                                     view = AssemblyViewUtils.CreateDetailSection(doc, assembly.Id, AssemblyDetailViewOrientation.DetailSectionA);
-                                }
-                                break;
-                            case "section":
-                                if (AssemblyViewUtils.CanCreateDetailSection(doc, assembly.Id))
-                                {
+                                    break;
+                                case "section":
                                     view = AssemblyViewUtils.CreateDetailSection(doc, assembly.Id, AssemblyDetailViewOrientation.HorizontalDetail);
-                                }
-                                break;
-                            case "3d":
-                                if (AssemblyViewUtils.CanCreate3DOrthographic(doc, assembly.Id))
-                                {
+                                    break;
+                                case "3d":
                                     view = AssemblyViewUtils.Create3DOrthographic(doc, assembly.Id);
-                                }
-                                break;
+                                    break;
+                            }
+                        }
+                        catch
+                        {
+                            // View creation not supported for this assembly
                         }
 
                         if (view != null)

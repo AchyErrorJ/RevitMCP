@@ -27,12 +27,12 @@ AllowNoIcons=yes
 OutputDir=output
 OutputBaseFilename=RevitMCP_Setup_v{#MyAppVersion}_build
 ; Fast compression for development (change to lzma2/ultra64 for production)
-Compression=lzma2/ultra64
-SolidCompression=yes
+Compression=lzma2/fast
+SolidCompression=no
 WizardStyle=modern
 PrivilegesRequired=admin
 ; Show disk space requirements
-DiskSpanning=no
+DiskSpanning=yes
 MinVersion=10.0
 
 [Languages]
@@ -58,6 +58,9 @@ Source: "..\bin\Newtonsoft.Json.dll"; DestDir: "{app}"; Flags: ignoreversion ski
 Source: "..\bin\Microsoft.Web.WebView2.Core.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
 Source: "..\bin\Microsoft.Web.WebView2.WinForms.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
 Source: "..\bin\Microsoft.Web.WebView2.Wpf.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
+
+; === UI Files (for ChatPanel) ===
+Source: "..\RevitMCP_core\UI\index.html"; DestDir: "{app}\ui"; Flags: ignoreversion; Components: core
 
 ; === RevitAI Brain (MCP Server) ===
 ; Standalone exe with all dependencies
