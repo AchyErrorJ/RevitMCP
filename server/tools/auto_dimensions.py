@@ -133,6 +133,33 @@ def calculate_dimension_extents(walls: List[Dict]) -> Dict[str, float]:
     }
 
 
+async def get_or_create_floor_plan_view(level_name: str) -> Optional[int]:
+    """
+    Get existing floor plan view for level, or create one if it doesn't exist.
+
+    Returns:
+        View ID if found/created, None otherwise
+    """
+    # First, try to find an existing floor plan for this level
+    views_response = await revit_get("/list_views")
+
+    # Handle list response
+    views = views_response if isinstance(views_response, list) else views_response.get("views", [])
+
+    # Look for a FloorPlan view matching the level name
+    for view in views:
+        if view.get("type") == "FloorPlan" and view.get("name") == level_name:
+            return view.get("id")
+
+    # No existing view found, create one
+    create_response = await revit_post("/create_floor_plan", {
+        "level_name": level_name,
+        "view_name": f"{level_name} - Auto Dimensions"
+    })
+
+    return create_response.get("view_id") or create_response.get("id")
+
+
 # =============================================================================
 # AUTO-DIMENSION WALLS
 # =============================================================================
@@ -174,32 +201,33 @@ async def auto_dimension_walls(
 
     # Step 1: Get level info if not specified
     if not level_name:
-        levels = await revit_get("/list_levels")
-        if levels.get("levels"):
+        levels_response = await revit_get("/list_levels")
+        levels = levels_response if isinstance(levels_response, list) else levels_response.get("levels", [])
+        if levels:
             # Get lowest level by elevation
-            sorted_levels = sorted(levels["levels"], key=lambda x: x.get("elevation", 0))
+            sorted_levels = sorted(levels, key=lambda x: x.get("elevation", 0))
             level_name = sorted_levels[0].get("name", "Level 1")
             results["level"] = level_name
 
     # Step 2: Get all walls on level
-    walls_response = await revit_post("/list_wall_ids", {"level_name": level_name})
-    if walls_response.get("status") == "error":
-        return format_response({"success": False, "error": f"Could not get walls: {walls_response.get('message')}"})
+    walls_response = await revit_get("/list_walls")
 
-    walls = walls_response.get("walls", [])
+    # Handle both list and dict responses
+    if isinstance(walls_response, list):
+        walls = walls_response
+    elif walls_response.get("status") == "error":
+        return format_response({"success": False, "error": f"Could not get walls: {walls_response.get('message')}"})
+    else:
+        walls = walls_response.get("walls", [])
     if not walls:
         return format_response({"success": False, "error": f"No walls found on {level_name}"})
 
     results["walls_found"] = len(walls)
 
     # Step 3: Get or create floor plan view
-    view_response = await revit_post("/get_or_create_view", {
-        "view_type": "FloorPlan",
-        "level_name": level_name
-    })
-    view_id = view_response.get("view_id") or view_response.get("id")
+    view_id = await get_or_create_floor_plan_view(level_name)
     if not view_id:
-        return format_response({"success": False, "error": "Could not get or create floor plan view"})
+        return format_response({"success": False, "error": f"Could not get or create floor plan view for {level_name}"})
 
     results["view_id"] = view_id
 
@@ -208,11 +236,15 @@ async def auto_dimension_walls(
     extents = calculate_dimension_extents(walls)
 
     # Step 5: Get doors and windows for detail dimensions
-    doors = await revit_post("/list_elements", {"category_name": "Doors", "level_name": level_name})
-    windows = await revit_post("/list_elements", {"category_name": "Windows", "level_name": level_name})
+    doors_response = await revit_post("/list_elements", {"category_name": "Doors", "level_name": level_name})
+    windows_response = await revit_post("/list_elements", {"category_name": "Windows", "level_name": level_name})
 
-    door_ids = [d.get("id") for d in doors.get("elements", []) if d.get("id")]
-    window_ids = [w.get("id") for w in windows.get("elements", []) if w.get("id")]
+    # Handle list or dict responses
+    doors = doors_response if isinstance(doors_response, list) else doors_response.get("elements", [])
+    windows = windows_response if isinstance(windows_response, list) else windows_response.get("elements", [])
+
+    door_ids = [d.get("id") for d in doors if d.get("id")]
+    window_ids = [w.get("id") for w in windows if w.get("id")]
 
     # Step 6: Create horizontal dimensions (below south wall)
     horiz_walls = grouped["horizontal"]
@@ -376,7 +408,8 @@ async def auto_dimension_rooms(
         "level_name": level_name
     })
 
-    rooms = rooms_response.get("elements", [])
+    # Handle list or dict responses
+    rooms = rooms_response if isinstance(rooms_response, list) else rooms_response.get("elements", [])
     if room_ids:
         rooms = [r for r in rooms if r.get("id") in room_ids]
 
@@ -386,11 +419,7 @@ async def auto_dimension_rooms(
     results["rooms_found"] = len(rooms)
 
     # Step 3: Get or create floor plan view
-    view_response = await revit_post("/get_or_create_view", {
-        "view_type": "FloorPlan",
-        "level_name": level_name
-    })
-    view_id = view_response.get("view_id") or view_response.get("id")
+    view_id = await get_or_create_floor_plan_view(level_name)
 
     # Step 4: Dimension each room
     for room in rooms:
@@ -490,8 +519,11 @@ async def auto_dimension_openings(
             results["level"] = level_name
 
     # Step 2: Get walls
-    walls_response = await revit_post("/list_wall_ids", {"level_name": level_name})
-    walls = walls_response.get("walls", [])
+    walls_response = await revit_get("/list_walls")
+    if isinstance(walls_response, list):
+        walls = walls_response
+    else:
+        walls = walls_response.get("walls", [])
 
     if wall_ids:
         walls = [w for w in walls if w.get("id") in wall_ids]
@@ -500,30 +532,28 @@ async def auto_dimension_openings(
         return format_response({"success": False, "error": f"No walls found on {level_name}"})
 
     # Step 3: Get view
-    view_response = await revit_post("/get_or_create_view", {
-        "view_type": "FloorPlan",
-        "level_name": level_name
-    })
-    view_id = view_response.get("view_id") or view_response.get("id")
+    view_id = await get_or_create_floor_plan_view(level_name)
 
     # Step 4: Get openings
     openings = []
 
     if include_doors:
-        doors = await revit_post("/list_elements", {
+        doors_response = await revit_post("/list_elements", {
             "category_name": "Doors",
             "level_name": level_name
         })
-        for door in doors.get("elements", []):
+        doors_list = doors_response if isinstance(doors_response, list) else doors_response.get("elements", [])
+        for door in doors_list:
             door["opening_type"] = "door"
             openings.append(door)
 
     if include_windows:
-        windows = await revit_post("/list_elements", {
+        windows_response = await revit_post("/list_elements", {
             "category_name": "Windows",
             "level_name": level_name
         })
-        for window in windows.get("elements", []):
+        windows_list = windows_response if isinstance(windows_response, list) else windows_response.get("elements", [])
+        for window in windows_list:
             window["opening_type"] = "window"
             openings.append(window)
 

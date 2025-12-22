@@ -289,9 +289,10 @@ async def document_view(
     }
 
     # Step 1: Find the view
-    views = await revit_get("/list_views")
+    views_response = await revit_get("/list_views")
+    views = views_response if isinstance(views_response, list) else views_response.get("views", [])
     target_view = None
-    for view in views.get("views", []):
+    for view in views:
         if view_name.lower() in view.get("name", "").lower():
             target_view = view
             break
@@ -389,19 +390,20 @@ async def create_room_sections(
 
     # Step 1: Get level
     if not level_name:
-        levels = await revit_get("/list_levels")
-        if levels.get("levels"):
-            sorted_levels = sorted(levels["levels"], key=lambda x: x.get("elevation", 0))
+        levels_response = await revit_get("/list_levels")
+        levels = levels_response if isinstance(levels_response, list) else levels_response.get("levels", [])
+        if levels:
+            sorted_levels = sorted(levels, key=lambda x: x.get("elevation", 0))
             level_name = sorted_levels[0].get("name", "Level 1")
             results["level"] = level_name
 
     # Step 2: Get rooms
-    rooms = await revit_post("/list_elements", {
+    rooms_response = await revit_post("/list_elements", {
         "category_name": "Rooms",
         "level_name": level_name
     })
 
-    room_list = rooms.get("elements", [])
+    room_list = rooms_response if isinstance(rooms_response, list) else rooms_response.get("elements", [])
 
     if room_names:
         room_list = [r for r in room_list if r.get("name") in room_names]
