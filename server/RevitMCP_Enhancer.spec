@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_data_files
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('render_ui.html', '.'), ('postprocessor.py', '.'), ('upscaler.py', '.'), ('ai_enhancer.py', '.'), ('ai_segmentation.py', '.'), ('image_channels.py', '.'), ('gpu_memory.py', '.'), ('channel_extractor_warp.py', '.'), ('progress_state.py', '.')]
+datas = [('render_ui.html', '.'), ('postprocessor.py', '.'), ('upscaler.py', '.'), ('ai_enhancer.py', '.'), ('ai_segmentation.py', '.'), ('image_channels.py', '.'), ('gpu_memory.py', '.'), ('channel_extractor_warp.py', '.'), ('progress_state.py', '.'), ('render/enhance/inpainting.py', 'render/enhance'), ('render/enhance/style_harmonizer.py', 'render/enhance')]
 binaries = []
 hiddenimports = ['torch', 'torchvision', 'diffusers', 'transformers', 'controlnet_aux', 'xformers', 'flask', 'flask_cors', 'PIL', 'cv2', 'numpy', 'scipy', 'huggingface_hub', 'safetensors', 'accelerate', 'warp', 'trimesh', 'spandrel', 'skimage']
 datas += collect_data_files('torch')
