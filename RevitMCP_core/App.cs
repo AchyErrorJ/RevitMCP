@@ -414,8 +414,9 @@ namespace RevitMCP
 
             string[] searchPaths = new string[]
             {
-                Path.Combine(dllPath, "RevitAI_Brain.exe"),           // Ideal: Next to DLL
-                @"C:\RevitMCP\RevitAI_Brain.exe",                     // Common install path
+                Path.Combine(dllPath, "Brain", "RevitAI_Brain.exe"),  // Installed location (subfolder)
+                @"C:\RevitMCP\Brain\RevitAI_Brain.exe",               // Common install path
+                Path.Combine(dllPath, "RevitAI_Brain.exe"),           // Next to DLL
                 Path.Combine(dllPath, "dist", "RevitAI_Brain.exe"),   // Dev environment
             };
 
