@@ -2,9 +2,9 @@
 from PyInstaller.utils.hooks import collect_data_files
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('render_ui.html', '.'), ('postprocessor.py', '.'), ('upscaler.py', '.'), ('ai_enhancer.py', '.'), ('ai_segmentation.py', '.'), ('image_channels.py', '.'), ('gpu_memory.py', '.'), ('channel_extractor_warp.py', '.')]
+datas = [('render_ui.html', '.'), ('postprocessor.py', '.'), ('upscaler.py', '.'), ('ai_enhancer.py', '.'), ('ai_segmentation.py', '.'), ('image_channels.py', '.'), ('gpu_memory.py', '.'), ('channel_extractor_warp.py', '.'), ('progress_state.py', '.')]
 binaries = []
-hiddenimports = ['torch', 'torchvision', 'diffusers', 'transformers', 'controlnet_aux', 'xformers', 'flask', 'PIL', 'cv2', 'numpy', 'scipy', 'huggingface_hub', 'safetensors', 'accelerate', 'warp']
+hiddenimports = ['torch', 'torchvision', 'diffusers', 'transformers', 'controlnet_aux', 'xformers', 'flask', 'flask_cors', 'PIL', 'cv2', 'numpy', 'scipy', 'huggingface_hub', 'safetensors', 'accelerate', 'warp', 'trimesh', 'spandrel', 'skimage']
 datas += collect_data_files('torch')
 tmp_ret = collect_all('diffusers')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
@@ -14,10 +14,16 @@ tmp_ret = collect_all('controlnet_aux')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('warp')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+tmp_ret = collect_all('scipy')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+tmp_ret = collect_all('skimage')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+tmp_ret = collect_all('trimesh')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
-    ['enhancer_server.py'],
+    ['render_server.py'],
     pathex=[],
     binaries=binaries,
     datas=datas,
@@ -36,7 +42,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='RevitMCP_Enhancer',
+    name='enhancer',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -55,5 +61,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='RevitMCP_Enhancer',
+    name='enhancer',
 )

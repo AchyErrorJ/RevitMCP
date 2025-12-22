@@ -4996,6 +4996,77 @@ def get_model_status():
     })
 
 
+@app.route('/api/models/download', methods=['POST'])
+def download_models():
+    """Download all required AI models from HuggingFace."""
+    from huggingface_hub import snapshot_download
+    import urllib.request
+
+    # Models to download
+    models = [
+        {'id': 'runwayml/stable-diffusion-inpainting', 'name': 'SD 1.5 Inpainting'},
+        {'id': 'Intel/dpt-swinv2-tiny-256', 'name': 'Depth Estimator'},
+        {'id': 'facebook/sam-vit-base', 'name': 'SAM Segmentation'},
+        {'id': 'lllyasviel/control_v11f1p_sd15_depth', 'name': 'ControlNet Depth'},
+    ]
+
+    results = []
+    progress.start("DOWNLOAD", len(models) + 1, "Downloading AI models...")
+
+    for i, model in enumerate(models):
+        try:
+            progress.update_step(i + 1, f"Downloading {model['name']}...")
+            progress.update_stage("Download", model['name'])
+
+            # Download from HuggingFace
+            snapshot_download(
+                repo_id=model['id'],
+                local_files_only=False,
+                resume_download=True
+            )
+
+            results.append({'model': model['name'], 'status': 'ok'})
+            print(f"[OK] Downloaded {model['name']}")
+
+        except Exception as e:
+            results.append({'model': model['name'], 'status': 'error', 'error': str(e)})
+            print(f"[ERROR] Failed to download {model['name']}: {e}")
+
+    # Download Real-ESRGAN upscaler
+    try:
+        progress.update_step(len(models) + 1, "Downloading Real-ESRGAN...")
+        progress.update_stage("Download", "Real-ESRGAN 4x")
+
+        models_dir = Path(__file__).parent / "models"
+        models_dir.mkdir(exist_ok=True)
+        upscaler_path = models_dir / "RealESRGAN_x4plus.pth"
+
+        if not upscaler_path.exists():
+            url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
+            urllib.request.urlretrieve(url, upscaler_path)
+            results.append({'model': 'Real-ESRGAN 4x', 'status': 'ok'})
+            print("[OK] Downloaded Real-ESRGAN 4x")
+        else:
+            results.append({'model': 'Real-ESRGAN 4x', 'status': 'ok', 'note': 'already cached'})
+
+    except Exception as e:
+        results.append({'model': 'Real-ESRGAN 4x', 'status': 'error', 'error': str(e)})
+        print(f"[ERROR] Failed to download Real-ESRGAN: {e}")
+
+    success_count = sum(1 for r in results if r['status'] == 'ok')
+    progress.complete(f"Downloaded {success_count}/{len(results)} models")
+
+    return jsonify({
+        'status': 'ok',
+        'results': results,
+        'summary': {
+            'total': len(results),
+            'success': success_count,
+            'failed': len(results) - success_count
+        }
+    })
+
+
 # Pre-load default mesh
 DEFAULT_MESH = "C:\\Users\\jerro\\Desktop\\channel_test\\Small gothic cottage JR 3D View.obj"
 if Path(DEFAULT_MESH).exists():

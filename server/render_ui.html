@@ -1773,7 +1773,7 @@
                 const data = await resp.json();
 
                 if (data.summary && data.summary.needed > 0) {
-                    // Show model warning
+                    // Show model warning with download button
                     const warning = document.createElement('div');
                     warning.id = 'modelWarning';
                     warning.style.cssText = 'background:#332200;border:1px solid #664400;color:#ffaa00;padding:12px;margin:10px;border-radius:6px;font-size:11px;';
@@ -1789,10 +1789,13 @@
                             <strong>AI Models Required</strong>
                         </div>
                         <div style="margin-bottom:8px;">
-                            ${data.summary.needed} models (~${(data.summary.download_size_mb / 1024).toFixed(1)}GB) will download on first use:
+                            ${data.summary.needed} models (~${(data.summary.download_size_mb / 1024).toFixed(1)}GB) need downloading:
                         </div>
-                        <div style="color:#cc8800;margin-left:12px;">${modelList}</div>
-                        <div style="margin-top:8px;color:#888;">Models are cached at: ${data.cache_path}</div>
+                        <div style="color:#cc8800;margin-left:12px;margin-bottom:10px;">${modelList}</div>
+                        <button onclick="downloadAllModels()" id="downloadModelsBtn" style="width:100%;padding:8px;background:#4a7fff;color:white;border:none;border-radius:4px;cursor:pointer;font-weight:bold;">
+                            ⬇️ Download All Models Now
+                        </button>
+                        <div style="margin-top:8px;color:#666;font-size:10px;">Or models will download on first use</div>
                         <button onclick="this.parentElement.remove()" style="position:absolute;top:8px;right:8px;background:none;border:none;color:#666;cursor:pointer;font-size:14px;">✕</button>
                     `;
                     warning.style.position = 'relative';
@@ -1804,6 +1807,56 @@
                 }
             } catch (e) {
                 console.log('Model status check failed:', e);
+            }
+        }
+
+        // Download all AI models
+        async function downloadAllModels() {
+            const btn = document.getElementById('downloadModelsBtn');
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '⏳ Downloading... (see progress bar)';
+                btn.style.background = '#666';
+            }
+
+            try {
+                const resp = await fetch('/api/models/download', { method: 'POST' });
+                const data = await resp.json();
+
+                if (data.summary) {
+                    const warning = document.getElementById('modelWarning');
+                    if (warning) {
+                        if (data.summary.failed === 0) {
+                            warning.style.background = '#1a3320';
+                            warning.style.borderColor = '#2a5530';
+                            warning.innerHTML = `
+                                <div style="color:#44ff44;display:flex;align-items:center;gap:8px;">
+                                    <span style="font-size:16px;">✅</span>
+                                    <strong>All ${data.summary.success} models downloaded successfully!</strong>
+                                </div>
+                                <button onclick="this.parentElement.remove()" style="position:absolute;top:8px;right:8px;background:none;border:none;color:#666;cursor:pointer;font-size:14px;">✕</button>
+                            `;
+                            warning.style.position = 'relative';
+                        } else {
+                            warning.innerHTML = `
+                                <div style="color:#ffaa00;">
+                                    Downloaded ${data.summary.success}/${data.summary.total} models.
+                                    ${data.summary.failed} failed - check console for details.
+                                </div>
+                                <button onclick="downloadAllModels()" style="margin-top:8px;padding:6px 12px;background:#4a7fff;color:white;border:none;border-radius:4px;cursor:pointer;">
+                                    🔄 Retry Failed
+                                </button>
+                            `;
+                        }
+                    }
+                }
+            } catch (e) {
+                console.error('Download failed:', e);
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = '❌ Download Failed - Click to Retry';
+                    btn.style.background = '#a44';
+                }
             }
         }
 
