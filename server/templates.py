@@ -16,17 +16,16 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     """
     Detect which template matches the user query.
     Returns template dict with 'name' and 'plan', or None if no match.
+
+    Template order is critical - most specific triggers first to avoid false matches.
     """
     query_lower = user_query.lower()
 
-    # Try each template detector in order (most specific first)
-
-    # Help / Tool Discovery - check first for meta queries
+    # === META QUERIES (check first) ===
     template = detect_help_template(query_lower, variables)
     if template:
         return template
 
-    # Model configuration
     template = detect_model_config_template(query_lower, variables)
     if template:
         return template
@@ -35,22 +34,56 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
-    # Construction detail templates
+    # === SCHEDULES (very specific triggers) ===
+    template = detect_material_schedule_template(query_lower, variables)
+    if template:
+        return template
+
+    template = detect_opening_schedule_template(query_lower, variables)
+    if template:
+        return template
+
+    template = detect_room_finish_schedule_template(query_lower, variables)
+    if template:
+        return template
+
+    # === ANALYSIS (very specific triggers) ===
+    template = detect_structural_analysis_template(query_lower, variables)
+    if template:
+        return template
+
+    template = detect_thermal_analysis_template(query_lower, variables)
+    if template:
+        return template
+
+    # === RENDER PIPELINE ===
+    template = detect_render_pipeline_template(query_lower, variables)
+    if template:
+        return template
+
+    # === DOCUMENTATION ===
+    template = detect_cd_set_template(query_lower, variables)
+    if template:
+        return template
+
     template = detect_detail_template(query_lower, variables)
     if template:
         return template
 
-    # Foundation template
+    # === GEOMETRY CREATION ===
     template = detect_foundation_template(query_lower, variables)
     if template:
         return template
 
-    # Check for geometry discovery templates
+    template = detect_interior_fitout_template(query_lower, variables)
+    if template:
+        return template
+
     template = detect_geometry_discovery_template(query_lower, variables)
     if template:
         return template
 
-    # Enhanced window geometry (more detailed than window discovery)
+    # === ELEMENT DISCOVERY ===
     template = detect_window_geometry_template(query_lower, variables)
     if template:
         return template
@@ -63,33 +96,32 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
-    # Check for family-from-photo BEFORE sketch-to-walls
+    # === VISION PROCESSING ===
     template = detect_family_from_photo_template(query_lower, variables)
     if template:
         return template
 
-    # Check for sketch/image to walls (vision processing)
     template = detect_sketch_to_walls_template(query_lower, variables)
     if template:
         return template
 
-    # Check for elevation dimensioning
+    # === DIMENSIONING ===
     template = detect_elevation_dimension_template(query_lower, variables)
     if template:
         return template
 
-    # Check for room layout first (handles "X bed Y bath" patterns)
+    # === ROOM/HOUSE CREATION ===
     template = detect_room_layout_template(query_lower, variables)
     if template:
         return template
 
-    template = detect_floor_plan_template(query_lower, variables)
-    if template:
-        return template
+    # REMOVED: detect_floor_plan_template - redundant with room_layout
+
     template = detect_house_template(query_lower, variables)
     if template:
         return template
 
+    # === ANNOTATION (catch-all, check last) ===
     template = detect_dimension_template(query_lower, variables)
     if template:
         return template
@@ -1334,11 +1366,24 @@ def detect_tagging_template(query_lower: str, variables: Dict = None) -> Optiona
 # =============================================================================
 
 def detect_annotation_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
-    """Detect and build annotation/documentation template"""
-    
-    doc_triggers = ["document", "annotate"]
+    """Detect and build annotation/documentation template for floor plans.
+
+    NOTE: This is a catch-all template. More specific triggers are handled by:
+    - detect_cd_set_template: "cd set", "construction documents", "drawing set"
+    - detect_tagging_template: "tag", "label"
+    - detect_dimension_template: "dimension", "dim", "measure"
+    """
+
+    # More specific triggers to avoid overlap with tagging template
+    doc_triggers = ["document floor", "floor plan documentation", "annotate floor",
+                    "document level", "document the floor", "annotate the floor"]
     has_doc_trigger = any(t in query_lower for t in doc_triggers)
-    
+
+    # Also catch generic "document" but only if combined with level/floor context
+    if not has_doc_trigger:
+        if "document" in query_lower and ("level" in query_lower or "floor" in query_lower):
+            has_doc_trigger = True
+
     if not has_doc_trigger:
         return None
     
@@ -1928,11 +1973,16 @@ def detect_window_geometry_template(query_lower: str, variables: Dict = None) ->
 # =============================================================================
 
 def detect_elevation_dimension_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
-    """Detect requests for elevation/vertical dimensioning"""
+    """Detect requests for elevation/vertical dimensioning.
 
-    triggers = ["dimension elevation", "vertical dimensions", "elevation dims",
-                "height dimensions", "dimension the elevation", "elevation dimension",
-                "dim elevation", "add elevation dims"]
+    NOTE: Uses specific triggers to avoid overlap with general dimension template.
+    "vertical dimensions" removed as too generic - use "elevation dims" instead.
+    """
+
+    triggers = ["dimension elevation", "elevation dims", "dimension the elevation",
+                "elevation dimension", "dim elevation", "add elevation dims",
+                "dims on elevation", "dimension north", "dimension south",
+                "dimension east", "dimension west"]
 
     if not any(t in query_lower for t in triggers):
         return None
@@ -2331,27 +2381,827 @@ def calculate_dimension_plan_from_walls(walls: List[Dict], view_id: str = None) 
 
 
 # =============================================================================
+# SCHEDULE TEMPLATES
+# =============================================================================
+
+def detect_material_schedule_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to create a material schedule/takeoff"""
+
+    triggers = ["material schedule", "material takeoff", "materials list", "material quantities",
+                "list materials", "materials schedule"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Material Schedule Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "create_schedule",
+            "description": "Create material schedule",
+            "args": {
+                "category_name": "Materials",
+                "name": "Material Takeoff"
+            },
+            "extract": "schedule_id"
+        },
+        {
+            "step": 2,
+            "tool": "add_schedule_fields",
+            "description": "Add material fields",
+            "args": {
+                "schedule_id": "${schedule_id}",
+                "parameter_names": ["Name", "Description", "Area", "Volume", "Cost"]
+            }
+        },
+        {
+            "step": 3,
+            "tool": "set_schedule_sorting",
+            "description": "Sort by material name",
+            "args": {
+                "schedule_id": "${schedule_id}",
+                "field_name": "Name",
+                "ascending": True
+            }
+        },
+        {
+            "step": 4,
+            "tool": "get_schedule_data",
+            "description": "Get schedule data",
+            "args": {
+                "schedule_id": "${schedule_id}"
+            }
+        }
+    ]
+
+    return {
+        "name": "Material Schedule/Takeoff",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+def detect_opening_schedule_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to create door/window schedules"""
+
+    triggers = ["door schedule", "window schedule", "opening schedule",
+                "doors and windows schedule", "openings schedule"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Determine which type(s) of schedule to create
+    include_doors = "door" in query_lower or "opening" in query_lower
+    include_windows = "window" in query_lower or "opening" in query_lower
+
+    print(f"   🎯 Opening Schedule Template: doors={include_doors}, windows={include_windows}")
+
+    plan = []
+    step_num = 1
+
+    if include_doors:
+        plan.extend([
+            {
+                "step": step_num,
+                "tool": "create_schedule",
+                "description": "Create door schedule",
+                "args": {
+                    "category_name": "Doors",
+                    "name": "Door Schedule"
+                },
+                "extract": "door_schedule_id"
+            },
+            {
+                "step": step_num + 1,
+                "tool": "add_schedule_fields",
+                "description": "Add door fields",
+                "args": {
+                    "schedule_id": "${door_schedule_id}",
+                    "parameter_names": ["Mark", "Type", "Width", "Height", "Level", "Frame Type", "Fire Rating"]
+                }
+            },
+            {
+                "step": step_num + 2,
+                "tool": "set_schedule_grouping",
+                "description": "Group doors by level",
+                "args": {
+                    "schedule_id": "${door_schedule_id}",
+                    "field_name": "Level",
+                    "show_header": True
+                }
+            },
+            {
+                "step": step_num + 3,
+                "tool": "set_schedule_sorting",
+                "description": "Sort doors by mark",
+                "args": {
+                    "schedule_id": "${door_schedule_id}",
+                    "field_name": "Mark",
+                    "ascending": True
+                }
+            }
+        ])
+        step_num += 4
+
+    if include_windows:
+        plan.extend([
+            {
+                "step": step_num,
+                "tool": "create_schedule",
+                "description": "Create window schedule",
+                "args": {
+                    "category_name": "Windows",
+                    "name": "Window Schedule"
+                },
+                "extract": "window_schedule_id"
+            },
+            {
+                "step": step_num + 1,
+                "tool": "add_schedule_fields",
+                "description": "Add window fields",
+                "args": {
+                    "schedule_id": "${window_schedule_id}",
+                    "parameter_names": ["Mark", "Type", "Width", "Height", "Sill Height", "Level", "Glazing"]
+                }
+            },
+            {
+                "step": step_num + 2,
+                "tool": "set_schedule_grouping",
+                "description": "Group windows by level",
+                "args": {
+                    "schedule_id": "${window_schedule_id}",
+                    "field_name": "Level",
+                    "show_header": True
+                }
+            },
+            {
+                "step": step_num + 3,
+                "tool": "set_schedule_sorting",
+                "description": "Sort windows by mark",
+                "args": {
+                    "schedule_id": "${window_schedule_id}",
+                    "field_name": "Mark",
+                    "ascending": True
+                }
+            }
+        ])
+
+    schedule_types = []
+    if include_doors:
+        schedule_types.append("Door")
+    if include_windows:
+        schedule_types.append("Window")
+
+    return {
+        "name": f"{' & '.join(schedule_types)} Schedule",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+def detect_room_finish_schedule_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to create a room finish schedule"""
+
+    triggers = ["finish schedule", "room finishes", "room finish schedule",
+                "finishes schedule", "finish legend"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    print(f"   🎯 Room Finish Schedule Template")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "create_schedule",
+            "description": "Create room finish schedule",
+            "args": {
+                "category_name": "Rooms",
+                "name": "Room Finish Schedule"
+            },
+            "extract": "schedule_id"
+        },
+        {
+            "step": 2,
+            "tool": "add_schedule_fields",
+            "description": "Add finish fields",
+            "args": {
+                "schedule_id": "${schedule_id}",
+                "parameter_names": ["Number", "Name", "Level", "Floor Finish", "Wall Finish",
+                                   "Ceiling Finish", "Base Finish", "Area"]
+            }
+        },
+        {
+            "step": 3,
+            "tool": "set_schedule_grouping",
+            "description": "Group by level",
+            "args": {
+                "schedule_id": "${schedule_id}",
+                "field_name": "Level",
+                "show_header": True,
+                "show_footer": True
+            }
+        },
+        {
+            "step": 4,
+            "tool": "set_schedule_sorting",
+            "description": "Sort by room number",
+            "args": {
+                "schedule_id": "${schedule_id}",
+                "field_name": "Number",
+                "ascending": True
+            }
+        },
+        {
+            "step": 5,
+            "tool": "get_schedule_data",
+            "description": "Get schedule data",
+            "args": {
+                "schedule_id": "${schedule_id}"
+            }
+        }
+    ]
+
+    return {
+        "name": "Room Finish Schedule",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+# =============================================================================
+# INTERIOR FIT-OUT TEMPLATE
+# =============================================================================
+
+def detect_interior_fitout_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to fit out an existing shell with interior partitions"""
+
+    triggers = ["fit out", "fit-out", "fitout", "partition interior",
+                "subdivide shell", "interior fit", "add partitions to"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Parse bedroom/bathroom count
+    bed_match = re.search(r'(\d+)\s*(?:bed|bedroom|br)', query_lower)
+    bath_match = re.search(r'(\d+)\s*(?:bath|bathroom|ba)', query_lower)
+
+    bedrooms = int(bed_match.group(1)) if bed_match else 2
+    bathrooms = int(bath_match.group(1)) if bath_match else 1
+
+    print(f"   🎯 Interior Fit-Out Template: {bedrooms} bed, {bathrooms} bath")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get existing perimeter walls",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate available interior space",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        },
+        {
+            "step": 3,
+            "tool": "generate_floor_plan_walls",
+            "description": "Generate interior partitions",
+            "args": {
+                "width": "${bounds.width}",
+                "depth": "${bounds.depth}",
+                "rooms": [
+                    {"type": "entry", "min_area": 40},
+                    {"type": "living", "min_area": 180},
+                    {"type": "kitchen", "min_area": 100},
+                    {"type": "primary_bedroom", "min_area": 140},
+                ] + [{"type": "bedroom", "min_area": 100, "name": f"Bedroom {i+2}"} for i in range(bedrooms - 1)]
+                  + [{"type": "primary_bath", "min_area": 50}]
+                  + [{"type": "bathroom", "min_area": 40, "name": f"Bath {i+2}"} for i in range(bathrooms - 1)]
+                  + [{"type": "hallway", "min_area": 30}],
+                "level_name": "${base_level_name}",
+                "wall_height": 10.0,
+                "interior_wall_type": "${default_interior_wall_type}",
+                "wet_wall_type": "${default_wet_wall_type}",
+                "interior_only": True,
+                "origin_x": "${bounds.min_x}",
+                "origin_y": "${bounds.min_y}"
+            },
+            "extract": "partition_result"
+        },
+        {
+            "step": 4,
+            "tool": "create_doors_batch",
+            "description": "Place interior doors",
+            "args": {
+                "doors": "${generate_floor_plan_walls_doors}",
+                "level_name": "${base_level_name}"
+            }
+        },
+        {
+            "step": 5,
+            "tool": "create_floor_plan",
+            "description": "Create floor plan view",
+            "args": {
+                "level_name": "${base_level_name}",
+                "view_name": "Interior Fit-Out Plan"
+            }
+        },
+        {
+            "step": 6,
+            "tool": "auto_dimension_all",
+            "description": "Dimension the layout",
+            "args": {
+                "level_name": "${base_level_name}"
+            }
+        }
+    ]
+
+    return {
+        "name": f"Interior Fit-Out: {bedrooms} bed {bathrooms} bath",
+        "plan": plan
+    }
+
+
+# =============================================================================
+# CONSTRUCTION DOCUMENT SET TEMPLATE
+# =============================================================================
+
+def detect_cd_set_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to create a full construction document set"""
+
+    triggers = ["cd set", "construction documents", "drawing set", "documentation package",
+                "full documentation", "complete drawings", "drawing package"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Check for level name
+    level_name = "Level 1"
+    level_match = re.search(r'(?:for|on)\s+(?:level\s+)?["\']?([^"\']+)["\']?', query_lower)
+    if level_match:
+        level_name = level_match.group(1).strip().title()
+
+    print(f"   🎯 Construction Document Set Template: Level = {level_name}")
+
+    plan = [
+        # Step 1: Discover existing geometry
+        {
+            "step": 1,
+            "tool": "list_walls",
+            "description": "Get existing walls for grid placement",
+            "args": {},
+            "extract": "walls_data"
+        },
+        {
+            "step": 2,
+            "tool": "analyze_geometry_bounds",
+            "description": "Calculate building bounds",
+            "args": {
+                "walls": "${walls_data}"
+            },
+            "extract": "bounds"
+        },
+        # Step 3: Create floor plan view
+        {
+            "step": 3,
+            "tool": "create_floor_plan",
+            "description": "Create annotated floor plan",
+            "args": {
+                "level_name": level_name,
+                "view_name": f"{level_name} - Floor Plan"
+            },
+            "extract": "floor_plan_view"
+        },
+        # Step 4-7: Create 4 elevations
+        {
+            "step": 4,
+            "tool": "create_elevation",
+            "description": "Create North elevation",
+            "args": {
+                "point": ["${bounds.center_x}", "${bounds.max_y}", 0],
+                "view_name": "North Elevation",
+                "scale": 48
+            },
+            "extract": "north_elev"
+        },
+        {
+            "step": 5,
+            "tool": "create_elevation",
+            "description": "Create South elevation",
+            "args": {
+                "point": ["${bounds.center_x}", "${bounds.min_y}", 0],
+                "view_name": "South Elevation",
+                "scale": 48
+            },
+            "extract": "south_elev"
+        },
+        {
+            "step": 6,
+            "tool": "create_elevation",
+            "description": "Create East elevation",
+            "args": {
+                "point": ["${bounds.max_x}", "${bounds.center_y}", 0],
+                "view_name": "East Elevation",
+                "scale": 48
+            },
+            "extract": "east_elev"
+        },
+        {
+            "step": 7,
+            "tool": "create_elevation",
+            "description": "Create West elevation",
+            "args": {
+                "point": ["${bounds.min_x}", "${bounds.center_y}", 0],
+                "view_name": "West Elevation",
+                "scale": 48
+            },
+            "extract": "west_elev"
+        },
+        # Step 8-9: Create sections
+        {
+            "step": 8,
+            "tool": "create_section",
+            "description": "Create longitudinal section",
+            "args": {
+                "start_point": ["${bounds.min_x}", "${bounds.center_y}", 0],
+                "end_point": ["${bounds.max_x}", "${bounds.center_y}", 0],
+                "height": 15.0,
+                "view_name": "Section A-A"
+            },
+            "extract": "section_a"
+        },
+        {
+            "step": 9,
+            "tool": "create_section",
+            "description": "Create transverse section",
+            "args": {
+                "start_point": ["${bounds.center_x}", "${bounds.min_y}", 0],
+                "end_point": ["${bounds.center_x}", "${bounds.max_y}", 0],
+                "height": 15.0,
+                "view_name": "Section B-B"
+            },
+            "extract": "section_b"
+        },
+        # Step 10: Create grid lines
+        {
+            "step": 10,
+            "tool": "create_grids_batch",
+            "description": "Create structural grids",
+            "args": {
+                "grids": [
+                    {"start_point": ["${bounds.min_x}", "${bounds.min_y}", 0],
+                     "end_point": ["${bounds.min_x}", "${bounds.max_y}", 0], "name": "1"},
+                    {"start_point": ["${bounds.max_x}", "${bounds.min_y}", 0],
+                     "end_point": ["${bounds.max_x}", "${bounds.max_y}", 0], "name": "2"},
+                    {"start_point": ["${bounds.min_x}", "${bounds.min_y}", 0],
+                     "end_point": ["${bounds.max_x}", "${bounds.min_y}", 0], "name": "A"},
+                    {"start_point": ["${bounds.min_x}", "${bounds.max_y}", 0],
+                     "end_point": ["${bounds.max_x}", "${bounds.max_y}", 0], "name": "B"}
+                ]
+            }
+        },
+        # Step 11: Dimension the floor plan
+        {
+            "step": 11,
+            "tool": "auto_dimension_all",
+            "description": "Add dimensions to floor plan",
+            "args": {
+                "level_name": level_name
+            }
+        },
+        # Step 12: Create sheets
+        {
+            "step": 12,
+            "tool": "create_sheets_batch",
+            "description": "Create drawing sheets",
+            "args": {
+                "sheets": [
+                    {"name": "Floor Plan", "number": "A101"},
+                    {"name": "Elevations", "number": "A201"},
+                    {"name": "Sections", "number": "A301"}
+                ]
+            },
+            "extract": "sheets"
+        },
+        # Step 13: Place views on sheets
+        {
+            "step": 13,
+            "tool": "place_views_batch",
+            "description": "Place views on sheets",
+            "args": {
+                "placements": [
+                    {"sheet_id": "${sheet_0_id}", "view_id": "${floor_plan_view_id}", "point": [1.5, 1.0, 0]},
+                    {"sheet_id": "${sheet_1_id}", "view_id": "${north_elev_id}", "point": [0.8, 1.5, 0]},
+                    {"sheet_id": "${sheet_1_id}", "view_id": "${south_elev_id}", "point": [2.2, 1.5, 0]},
+                    {"sheet_id": "${sheet_1_id}", "view_id": "${east_elev_id}", "point": [0.8, 0.5, 0]},
+                    {"sheet_id": "${sheet_1_id}", "view_id": "${west_elev_id}", "point": [2.2, 0.5, 0]},
+                    {"sheet_id": "${sheet_2_id}", "view_id": "${section_a_id}", "point": [1.5, 1.5, 0]},
+                    {"sheet_id": "${sheet_2_id}", "view_id": "${section_b_id}", "point": [1.5, 0.5, 0]}
+                ]
+            }
+        }
+    ]
+
+    return {
+        "name": "Construction Document Set",
+        "plan": plan
+    }
+
+
+# =============================================================================
+# STRUCTURAL ANALYSIS TEMPLATE
+# =============================================================================
+
+def detect_structural_analysis_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests for structural analysis"""
+
+    triggers = ["structural analysis", "analyze structure", "frame analysis",
+                "check structure", "structural check", "beam check", "column check",
+                "analyze framing"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Parse specific parameters if provided
+    span_ft = 12.0
+    span_match = re.search(r'(\d+)\s*(?:\'|ft|foot|feet)\s*span', query_lower)
+    if span_match:
+        span_ft = float(span_match.group(1))
+
+    trib_width = 8.0
+    trib_match = re.search(r'(\d+)\s*(?:\'|ft|foot|feet)\s*(?:tributary|trib)', query_lower)
+    if trib_match:
+        trib_width = float(trib_match.group(1))
+
+    print(f"   🎯 Structural Analysis Template: span={span_ft}', trib={trib_width}'")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_assembly_presets",
+            "description": "Get available structural assemblies",
+            "args": {},
+            "extract": "presets"
+        },
+        {
+            "step": 2,
+            "tool": "analyze_beam",
+            "description": "Analyze floor/roof beam",
+            "args": {
+                "span_ft": span_ft,
+                "tributary_width_ft": trib_width,
+                "dead_load_psf": 15.0,
+                "live_load_psf": 40.0,
+                "material": "wood_spf",
+                "depth_in": 9.25,
+                "width_in": 3.5
+            },
+            "extract": "beam_analysis"
+        },
+        {
+            "step": 3,
+            "tool": "analyze_column",
+            "description": "Analyze support column",
+            "args": {
+                "height_ft": 9.0,
+                "axial_load_lbs": 8000,
+                "material": "wood_spf",
+                "depth_in": 5.5,
+                "width_in": 5.5
+            },
+            "extract": "column_analysis"
+        },
+        {
+            "step": 4,
+            "tool": "estimate_fasteners",
+            "description": "Estimate fastener requirements for walls",
+            "args": {
+                "assembly_type": "wall",
+                "length_ft": 40.0,
+                "height_ft": 9.0
+            },
+            "extract": "wall_fasteners"
+        },
+        {
+            "step": 5,
+            "tool": "estimate_fasteners",
+            "description": "Estimate fastener requirements for floor",
+            "args": {
+                "assembly_type": "floor",
+                "length_ft": 40.0,
+                "width_ft": 30.0
+            },
+            "extract": "floor_fasteners"
+        }
+    ]
+
+    return {
+        "name": "Structural Analysis",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+# =============================================================================
+# THERMAL ANALYSIS TEMPLATE
+# =============================================================================
+
+def detect_thermal_analysis_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests for thermal/energy analysis"""
+
+    triggers = ["thermal analysis", "heat loss", "r-value", "thermal performance",
+                "envelope analysis", "energy analysis", "thermal check", "insulation check"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Parse climate zone if provided
+    climate_zone = 5  # Default to zone 5 (cold climate)
+    zone_match = re.search(r'(?:zone|climate)\s*(\d)', query_lower)
+    if zone_match:
+        climate_zone = int(zone_match.group(1))
+
+    # Detect which assembly to analyze
+    assembly = "ext_wall_2x6"  # Default
+    if "floor" in query_lower:
+        assembly = "floor_wood"
+    elif "roof" in query_lower:
+        assembly = "roof_shingle"
+    elif "interior" in query_lower or "partition" in query_lower:
+        assembly = "int_wall_2x4"
+
+    print(f"   🎯 Thermal Analysis Template: zone={climate_zone}, assembly={assembly}")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_assembly_presets",
+            "description": "Get available assemblies",
+            "args": {},
+            "extract": "presets"
+        },
+        {
+            "step": 2,
+            "tool": "get_assembly_details",
+            "description": "Get assembly layer details",
+            "args": {
+                "assembly_name": assembly
+            },
+            "extract": "assembly_details"
+        },
+        {
+            "step": 3,
+            "tool": "analyze_thermal_assembly",
+            "description": "Analyze thermal performance",
+            "args": {
+                "assembly_name": assembly,
+                "interior_temp_f": 70.0,
+                "exterior_temp_f": 0.0,
+                "relative_humidity_pct": 40.0
+            },
+            "extract": "thermal_analysis"
+        },
+        {
+            "step": 4,
+            "tool": "calculate_heat_loss",
+            "description": "Calculate whole-building heat loss",
+            "args": {
+                "climate_zone": climate_zone,
+                "floor_area_sqft": 1200.0,
+                "wall_area_sqft": 800.0,
+                "roof_area_sqft": 1200.0,
+                "window_area_sqft": 150.0,
+                "volume_cuft": 10800.0,
+                "wall_r_value": 21.0,
+                "roof_r_value": 38.0,
+                "window_type": "double_pane_low_e"
+            },
+            "extract": "heat_loss"
+        }
+    ]
+
+    return {
+        "name": f"Thermal Analysis - {assembly}",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+# =============================================================================
+# RENDER PIPELINE TEMPLATE
+# =============================================================================
+
+def detect_render_pipeline_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests for AI-enhanced rendering pipeline"""
+
+    triggers = ["render pipeline", "extract channels", "ai render", "enhance view",
+                "channel extraction", "channel render", "ai visualization"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Parse render parameters
+    prompt = "Photorealistic architectural visualization with warm lighting"
+    if "night" in query_lower:
+        prompt = "Night view with dramatic lighting and interior glow"
+    elif "sunset" in query_lower or "dusk" in query_lower:
+        prompt = "Golden hour sunset with warm tones and long shadows"
+    elif "sketch" in query_lower or "artistic" in query_lower:
+        prompt = "Architectural sketch style with pencil rendering"
+
+    print(f"   🎯 Render Pipeline Template: prompt='{prompt[:40]}...'")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "list_views",
+            "description": "Find 3D views for rendering",
+            "args": {
+                "view_type": "ThreeD"
+            },
+            "extract": "views"
+        },
+        {
+            "step": 2,
+            "tool": "render_channels_from_view",
+            "description": "Export view and extract render channels",
+            "args": {
+                "view_id": "${view_0_id}",
+                "output_dir": "./render_output",
+                "channels": ["depth", "normals", "material_id", "edges"],
+                "resolution_width": 1920,
+                "resolution_height": 1080
+            },
+            "extract": "channels"
+        },
+        {
+            "step": 3,
+            "tool": "enhance_render",
+            "description": "AI-enhance the render",
+            "args": {
+                "depth_path": "${channels.depth}",
+                "material_path": "${channels.material_id}",
+                "prompt": prompt,
+                "output_path": "./render_output/enhanced.png",
+                "strength": 0.8,
+                "steps": 30
+            },
+            "extract": "enhanced"
+        }
+    ]
+
+    return {
+        "name": "AI Render Pipeline",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+# =============================================================================
 # UTILITY FUNCTIONS
 # =============================================================================
 
 def get_template_names() -> List[str]:
     """Return list of available template names for help/discovery"""
     return [
+        # === SCHEDULES ===
+        "Material Schedule (e.g., 'material schedule', 'material takeoff')",
+        "Door/Window Schedule (e.g., 'door schedule', 'window schedule', 'opening schedule')",
+        "Room Finish Schedule (e.g., 'finish schedule', 'room finishes')",
+
+        # === ANALYSIS ===
+        "Structural Analysis (e.g., 'structural analysis', 'frame analysis', 'beam check')",
+        "Thermal Analysis (e.g., 'thermal analysis', 'heat loss', 'r-value analysis')",
+
+        # === RENDERING ===
+        "AI Render Pipeline (e.g., 'render pipeline', 'ai render', 'extract channels')",
+
+        # === DOCUMENTATION ===
+        "Construction Document Set (e.g., 'cd set', 'construction documents', 'drawing set')",
+        "Floor Plan Documentation (e.g., 'document floor plan for Ground Floor')",
+
+        # === GEOMETRY CREATION ===
         "House/Room (e.g., 'create a 40x40 house')",
-        "Floor Plan Documentation (e.g., 'create floor plan for Ground Floor')",
-        "Dimensions (e.g., 'dimension the walls')",
-        "Elevation Dimensions (e.g., 'dimension north elevation', 'vertical dimensions')",
+        "Room Layout (e.g., '35x25 2 bed 1 bath')",
+        "Interior Fit-Out (e.g., 'fit out 2 bed 1 bath', 'partition interior')",
+        "Foundation (e.g., 'create foundation', 'add footing')",
+
+        # === DISCOVERY ===
         "Geometry Discovery (e.g., 'analyze existing geometry', 'find building footprint')",
-        "Window Geometry (e.g., 'window geometry', 'window sill heights', 'detailed windows')",
-        "Window Discovery (e.g., 'find windows', 'window locations for dimensioning')",
+        "Window Geometry (e.g., 'window geometry', 'window sill heights')",
+        "Window Discovery (e.g., 'find windows', 'window locations')",
         "Door Discovery (e.g., 'find doors', 'door locations')",
-        "Partition Existing (e.g., 'subdivide existing shell 2 bed 1 bath')",
-        "Room Layout (e.g., '35x25 interior partitions 2 bed 1 bath')",
-        "Help/Tools (e.g., 'what can you do', 'list tools', 'help')",
-        "QBD - Question Based Design (e.g., 'help me design', 'start design', 'design wizard')",
-        # Construction Detail Tools
+
+        # === ANNOTATION ===
+        "Dimensions (e.g., 'dimension the walls', 'dimension all')",
+        "Elevation Dimensions (e.g., 'dimension north elevation', 'elevation dims')",
+        "Tagging (e.g., 'tag everything', 'tag walls on Level 0')",
+
+        # === CONSTRUCTION DETAILS ===
         "List Assemblies (e.g., 'list assemblies', 'show construction assemblies')",
-        "Explosion View (e.g., 'explode exterior wall', 'show layers', 'layer breakdown')",
+        "Explosion View (e.g., 'explode exterior wall', 'show layers')",
         "Section Detail (e.g., 'wall section detail', 'construction detail')",
         "Assembly Info (e.g., 'assembly info', 'wall assembly details')",
+
+        # === UTILITIES ===
+        "Help/Tools (e.g., 'what can you do', 'list tools', 'help')",
     ]
