@@ -56,6 +56,24 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
+    template = detect_lighting_analysis_template(query_lower, variables)
+    if template:
+        return template
+
+    template = detect_acoustic_analysis_template(query_lower, variables)
+    if template:
+        return template
+
+    # === TYPE DISCOVERY ===
+    template = detect_type_discovery_template(query_lower, variables)
+    if template:
+        return template
+
+    # === ROOM CREATION ===
+    template = detect_room_creation_template(query_lower, variables)
+    if template:
+        return template
+
     # === RENDER PIPELINE ===
     template = detect_render_pipeline_template(query_lower, variables)
     if template:
@@ -3088,6 +3106,413 @@ def detect_thermal_analysis_template(query_lower: str, variables: Dict = None) -
 
 
 # =============================================================================
+# LIGHTING ANALYSIS TEMPLATE
+# =============================================================================
+
+def detect_lighting_analysis_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests for daylighting and electric lighting analysis"""
+
+    triggers = ["lighting analysis", "daylight analysis", "daylighting", "light levels",
+                "electric lighting", "lighting design", "illumination", "lux levels"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Parse room parameters if provided
+    room_width = 20.0
+    room_depth = 15.0
+    room_height = 9.0
+
+    size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
+    if size_match:
+        room_width = float(size_match.group(1))
+        room_depth = float(size_match.group(2))
+
+    height_match = re.search(r'(\d+)\s*(?:\'|ft|foot|feet)\s*(?:tall|high|ceiling)', query_lower)
+    if height_match:
+        room_height = float(height_match.group(1))
+
+    # Detect room type for target lux
+    target_lux = 300  # Default office
+    if any(t in query_lower for t in ["office", "work"]):
+        target_lux = 500
+    elif any(t in query_lower for t in ["living", "lounge", "residential"]):
+        target_lux = 300
+    elif any(t in query_lower for t in ["kitchen", "task"]):
+        target_lux = 500
+    elif any(t in query_lower for t in ["bedroom", "sleep"]):
+        target_lux = 150
+    elif any(t in query_lower for t in ["corridor", "hallway"]):
+        target_lux = 100
+
+    print(f"   🎯 Lighting Analysis Template: {room_width}x{room_depth}, target={target_lux} lux")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "analyze_daylighting",
+            "description": "Analyze natural daylight levels",
+            "args": {
+                "room_width_ft": room_width,
+                "room_depth_ft": room_depth,
+                "room_height_ft": room_height,
+                "window_area_sqft": room_width * 3,  # Assume 3ft high windows across width
+                "window_orientation": "south",
+                "glazing_vlt": 0.7
+            },
+            "extract": "daylight_analysis"
+        },
+        {
+            "step": 2,
+            "tool": "calculate_electric_lighting",
+            "description": "Calculate supplemental electric lighting needs",
+            "args": {
+                "room_area_sqft": room_width * room_depth,
+                "target_lux": target_lux,
+                "daylight_factor": "${daylight_analysis.daylight_factor}",
+                "fixture_type": "LED_panel",
+                "mounting_height_ft": room_height - 0.5
+            },
+            "extract": "electric_lighting"
+        }
+    ]
+
+    return {
+        "name": f"Lighting Analysis - {room_width}x{room_depth} room",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+# =============================================================================
+# ACOUSTIC ANALYSIS TEMPLATE
+# =============================================================================
+
+def detect_acoustic_analysis_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests for acoustic/sound analysis"""
+
+    triggers = ["acoustic analysis", "acoustics", "sound analysis", "stc rating",
+                "reverberation", "reverb time", "noise control", "sound isolation",
+                "acoustic design", "rt60"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Parse room parameters if provided
+    room_volume = 3000.0  # Default cubic feet
+
+    size_match = re.search(r'(\d+)\s*(?:x|by|×)\s*(\d+)', query_lower)
+    if size_match:
+        width = float(size_match.group(1))
+        depth = float(size_match.group(2))
+        room_volume = width * depth * 9.0  # Assume 9ft ceiling
+
+    # Detect room type for target RT
+    room_type = "office"
+    if any(t in query_lower for t in ["theater", "auditorium", "concert"]):
+        room_type = "theater"
+    elif any(t in query_lower for t in ["classroom", "lecture"]):
+        room_type = "classroom"
+    elif any(t in query_lower for t in ["studio", "recording"]):
+        room_type = "studio"
+    elif any(t in query_lower for t in ["restaurant", "dining"]):
+        room_type = "restaurant"
+
+    # Detect wall assembly for STC
+    wall_assembly = "int_wall_2x4"
+    if "exterior" in query_lower:
+        wall_assembly = "ext_wall_2x6"
+    elif "party" in query_lower or "demising" in query_lower:
+        wall_assembly = "party_wall"
+
+    print(f"   🎯 Acoustic Analysis Template: {room_type}, volume={room_volume} cuft")
+
+    plan = [
+        {
+            "step": 1,
+            "tool": "analyze_wall_stc",
+            "description": "Analyze wall sound transmission class",
+            "args": {
+                "assembly_name": wall_assembly
+            },
+            "extract": "stc_analysis"
+        },
+        {
+            "step": 2,
+            "tool": "calculate_reverberation_time",
+            "description": "Calculate room reverberation time (RT60)",
+            "args": {
+                "room_volume_cuft": room_volume,
+                "room_type": room_type,
+                "surface_materials": {
+                    "floor": "carpet",
+                    "ceiling": "acoustic_tile",
+                    "walls": "gypsum"
+                }
+            },
+            "extract": "reverb_analysis"
+        },
+        {
+            "step": 3,
+            "tool": "list_materials",
+            "description": "Get available acoustic materials",
+            "args": {
+                "category": "acoustic"
+            },
+            "extract": "acoustic_materials"
+        }
+    ]
+
+    return {
+        "name": f"Acoustic Analysis - {room_type}",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+# =============================================================================
+# ROOM CREATION TEMPLATE
+# =============================================================================
+
+def detect_room_creation_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to create rooms with separation lines"""
+
+    triggers = ["create rooms", "add rooms", "place rooms", "room creation",
+                "define rooms", "room boundaries", "room separation"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Check for level name
+    level_name = "${base_level_name}"
+    level_match = re.search(r'(?:on|for|at)\s+(?:level\s+)?["\']?([^"\']+)["\']?', query_lower)
+    if level_match:
+        level_name = level_match.group(1).strip().title()
+
+    # Parse room count if specified
+    room_count = 1
+    count_match = re.search(r'(\d+)\s*rooms?', query_lower)
+    if count_match:
+        room_count = int(count_match.group(1))
+
+    # Check if automatic room detection is requested
+    auto_detect = any(t in query_lower for t in ["auto", "automatic", "detect", "find"])
+
+    print(f"   🎯 Room Creation Template: {room_count} rooms on {level_name}, auto={auto_detect}")
+
+    if auto_detect:
+        # Auto-detect rooms from enclosed areas
+        plan = [
+            {
+                "step": 1,
+                "tool": "list_walls",
+                "description": "Get walls to find enclosed areas",
+                "args": {
+                    "level_name": level_name
+                },
+                "extract": "walls_data"
+            },
+            {
+                "step": 2,
+                "tool": "analyze_geometry_bounds",
+                "description": "Analyze building geometry",
+                "args": {
+                    "walls": "${walls_data}"
+                },
+                "extract": "bounds"
+            },
+            {
+                "step": 3,
+                "tool": "create_rooms_batch",
+                "description": "Create rooms in enclosed areas",
+                "args": {
+                    "level_name": level_name,
+                    "auto_detect": True
+                },
+                "extract": "rooms_created"
+            },
+            {
+                "step": 4,
+                "tool": "create_floor_plan",
+                "description": "Create floor plan view",
+                "args": {
+                    "level_name": level_name,
+                    "view_name": f"{level_name} - Rooms"
+                }
+            }
+        ]
+    else:
+        # Manual room placement with separation lines
+        plan = [
+            {
+                "step": 1,
+                "tool": "list_walls",
+                "description": "Get existing walls",
+                "args": {
+                    "level_name": level_name
+                },
+                "extract": "walls_data"
+            },
+            {
+                "step": 2,
+                "tool": "analyze_geometry_bounds",
+                "description": "Analyze building bounds",
+                "args": {
+                    "walls": "${walls_data}"
+                },
+                "extract": "bounds"
+            },
+            {
+                "step": 3,
+                "tool": "create_room_separation_lines",
+                "description": "Create room separation lines where needed",
+                "args": {
+                    "level_name": level_name,
+                    "bounds": "${bounds}"
+                },
+                "extract": "separation_lines"
+            },
+            {
+                "step": 4,
+                "tool": "create_rooms_batch",
+                "description": "Place rooms",
+                "args": {
+                    "level_name": level_name,
+                    "count": room_count
+                },
+                "extract": "rooms_created"
+            },
+            {
+                "step": 5,
+                "tool": "create_floor_plan",
+                "description": "Create floor plan view",
+                "args": {
+                    "level_name": level_name,
+                    "view_name": f"{level_name} - Rooms"
+                }
+            }
+        ]
+
+    return {
+        "name": f"Room Creation - {room_count} room(s)",
+        "plan": plan
+    }
+
+
+# =============================================================================
+# TYPE DISCOVERY TEMPLATE
+# =============================================================================
+
+def detect_type_discovery_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect requests to discover/list available element types"""
+
+    triggers = ["list types", "available types", "show types", "what types",
+                "type discovery", "find types", "get types", "all types"]
+    if not any(t in query_lower for t in triggers):
+        return None
+
+    # Determine which categories to list
+    list_walls = "wall" in query_lower or "all" in query_lower
+    list_doors = "door" in query_lower or "all" in query_lower
+    list_windows = "window" in query_lower or "all" in query_lower
+    list_floors = "floor" in query_lower or "all" in query_lower
+    list_ceilings = "ceiling" in query_lower or "all" in query_lower
+    list_roofs = "roof" in query_lower or "all" in query_lower
+    list_furniture = "furniture" in query_lower
+
+    # If no specific category, list common ones
+    if not any([list_walls, list_doors, list_windows, list_floors, list_ceilings, list_roofs, list_furniture]):
+        list_walls = list_doors = list_windows = True
+
+    print(f"   🎯 Type Discovery Template: walls={list_walls}, doors={list_doors}, windows={list_windows}")
+
+    plan = []
+    step_num = 1
+
+    if list_walls:
+        plan.append({
+            "step": step_num,
+            "tool": "list_wall_types",
+            "description": "Get available wall types",
+            "args": {},
+            "extract": "wall_types"
+        })
+        step_num += 1
+
+    if list_doors:
+        plan.append({
+            "step": step_num,
+            "tool": "list_door_types",
+            "description": "Get available door types",
+            "args": {},
+            "extract": "door_types"
+        })
+        step_num += 1
+
+    if list_windows:
+        plan.append({
+            "step": step_num,
+            "tool": "list_window_types",
+            "description": "Get available window types",
+            "args": {},
+            "extract": "window_types"
+        })
+        step_num += 1
+
+    if list_floors:
+        plan.append({
+            "step": step_num,
+            "tool": "list_floor_types",
+            "description": "Get available floor types",
+            "args": {},
+            "extract": "floor_types"
+        })
+        step_num += 1
+
+    if list_ceilings:
+        plan.append({
+            "step": step_num,
+            "tool": "list_ceiling_types",
+            "description": "Get available ceiling types",
+            "args": {},
+            "extract": "ceiling_types"
+        })
+        step_num += 1
+
+    if list_roofs:
+        plan.append({
+            "step": step_num,
+            "tool": "list_roof_types",
+            "description": "Get available roof types",
+            "args": {},
+            "extract": "roof_types"
+        })
+        step_num += 1
+
+    if list_furniture:
+        plan.append({
+            "step": step_num,
+            "tool": "list_furniture_types",
+            "description": "Get available furniture types",
+            "args": {},
+            "extract": "furniture_types"
+        })
+        step_num += 1
+
+    categories = []
+    if list_walls: categories.append("Wall")
+    if list_doors: categories.append("Door")
+    if list_windows: categories.append("Window")
+    if list_floors: categories.append("Floor")
+    if list_ceilings: categories.append("Ceiling")
+    if list_roofs: categories.append("Roof")
+    if list_furniture: categories.append("Furniture")
+
+    return {
+        "name": f"Type Discovery - {', '.join(categories)}",
+        "plan": plan,
+        "display_in_chat": True
+    }
+
+
+# =============================================================================
 # RENDER PIPELINE TEMPLATE
 # =============================================================================
 
@@ -3171,6 +3596,14 @@ def get_template_names() -> List[str]:
         # === ANALYSIS ===
         "Structural Analysis (e.g., 'structural analysis', 'frame analysis', 'beam check')",
         "Thermal Analysis (e.g., 'thermal analysis', 'heat loss', 'r-value analysis')",
+        "Lighting Analysis (e.g., 'lighting analysis', 'daylighting', 'lux levels')",
+        "Acoustic Analysis (e.g., 'acoustic analysis', 'stc rating', 'reverberation')",
+
+        # === TYPE DISCOVERY ===
+        "Type Discovery (e.g., 'list types', 'available wall types', 'show door types')",
+
+        # === ROOM CREATION ===
+        "Room Creation (e.g., 'create rooms', 'add rooms', 'room boundaries')",
 
         # === RENDERING ===
         "AI Render Pipeline (e.g., 'render pipeline', 'ai render', 'extract channels')",
