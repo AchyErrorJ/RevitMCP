@@ -146,18 +146,31 @@ async def get_or_create_floor_plan_view(level_name: str) -> Optional[int]:
     # Handle list response
     views = views_response if isinstance(views_response, list) else views_response.get("views", [])
 
-    # Look for a FloorPlan view matching the level name
+    # Look for a FloorPlan view matching the level name (flexible matching)
+    level_lower = level_name.lower().strip()
     for view in views:
-        if view.get("type") == "FloorPlan" and view.get("name") == level_name:
-            return view.get("id")
+        view_type = view.get("type", "").lower()
+        view_name = view.get("name", "").lower()
+        # Match if it's a floor plan AND contains the level name
+        if "floorplan" in view_type.replace(" ", "") or view_type == "floorplan":
+            if level_lower in view_name or view_name == level_lower:
+                print(f"   [DIM] Found existing view: {view.get('name')} (ID: {view.get('id')})")
+                return view.get("id")
 
     # No existing view found, create one
+    print(f"   [DIM] Creating new floor plan view for {level_name}")
     create_response = await revit_post("/create_floor_plan", {
         "level_name": level_name,
         "view_name": f"{level_name} - Auto Dimensions"
     })
 
-    return create_response.get("view_id") or create_response.get("id")
+    if create_response.get("status") == "error":
+        print(f"   [DIM] ERROR creating view: {create_response.get('message')}")
+        return None
+
+    view_id = create_response.get("view_id") or create_response.get("id")
+    print(f"   [DIM] Created view ID: {view_id}")
+    return view_id
 
 
 # =============================================================================
@@ -250,58 +263,78 @@ async def auto_dimension_walls(
     horiz_walls = grouped["horizontal"]
     vert_walls = grouped["vertical"]
 
+    print(f"   [DIM] Found {len(horiz_walls)} horizontal walls, {len(vert_walls)} vertical walls")
+
     if vert_walls:
         # Get wall IDs for vertical walls
         vert_ids = [w["id"] for w in vert_walls if w.get("id")]
         exterior_vert_ids = [w["id"] for w in vert_walls if w.get("is_exterior") and w.get("id")]
 
-        # Tier 3: Overall (exterior only) - furthest from building
+        # Fallback: if no exterior walls, use outermost walls for overall dimension
+        if len(exterior_vert_ids) < 2 and len(vert_ids) >= 2:
+            print(f"   [DIM] No exterior walls found, using outermost walls for overall dimension")
+            # Use first and last wall (sorted by x_pos)
+            exterior_vert_ids = [vert_walls[0]["id"], vert_walls[-1]["id"]]
+
+        # Tier 3: Overall (exterior/outermost) - furthest from building
         if len(exterior_vert_ids) >= 2:
+            print(f"   [DIM] Creating horizontal overall dimension with {len(exterior_vert_ids)} walls")
             dim_result = await revit_post("/create_dimension", {
                 "element_ids": exterior_vert_ids,
                 "start_point": [extents["min_x"] - 10, extents["min_y"] - tier_3_offset, 0],
                 "end_point": [extents["max_x"] + 10, extents["min_y"] - tier_3_offset, 0],
                 "view_id": view_id
             })
-            if dim_result.get("status") != "error":
+            if dim_result.get("status") == "error":
+                print(f"   [DIM] ERROR creating overall dim: {dim_result.get('message', dim_result.get('error'))}")
+                results["errors"].append(f"horizontal_overall: {dim_result.get('message', dim_result.get('error'))}")
+            else:
                 results["dimensions_created"].append({
                     "type": "horizontal_overall",
                     "tier": 3,
                     "offset": tier_3_offset,
-                    "id": dim_result.get("dimension_id")
+                    "id": dim_result.get("dimension", {}).get("id") or dim_result.get("dimension_id")
                 })
 
         # Tier 2: All walls
         if include_interior and len(vert_ids) >= 2:
+            print(f"   [DIM] Creating horizontal walls dimension with {len(vert_ids)} walls")
             dim_result = await revit_post("/create_dimension", {
                 "element_ids": vert_ids,
                 "start_point": [extents["min_x"] - 10, extents["min_y"] - tier_2_offset, 0],
                 "end_point": [extents["max_x"] + 10, extents["min_y"] - tier_2_offset, 0],
                 "view_id": view_id
             })
-            if dim_result.get("status") != "error":
+            if dim_result.get("status") == "error":
+                print(f"   [DIM] ERROR creating walls dim: {dim_result.get('message', dim_result.get('error'))}")
+                results["errors"].append(f"horizontal_walls: {dim_result.get('message', dim_result.get('error'))}")
+            else:
                 results["dimensions_created"].append({
                     "type": "horizontal_walls",
                     "tier": 2,
                     "offset": tier_2_offset,
-                    "id": dim_result.get("dimension_id")
+                    "id": dim_result.get("dimension", {}).get("id") or dim_result.get("dimension_id")
                 })
 
         # Tier 1: Walls + openings (detail)
         detail_ids = vert_ids + door_ids + window_ids
         if len(detail_ids) >= 2:
+            print(f"   [DIM] Creating horizontal detail dimension with {len(detail_ids)} elements")
             dim_result = await revit_post("/create_dimension", {
                 "element_ids": detail_ids,
                 "start_point": [extents["min_x"] - 10, extents["min_y"] - tier_1_offset, 0],
                 "end_point": [extents["max_x"] + 10, extents["min_y"] - tier_1_offset, 0],
                 "view_id": view_id
             })
-            if dim_result.get("status") != "error":
+            if dim_result.get("status") == "error":
+                print(f"   [DIM] ERROR creating detail dim: {dim_result.get('message', dim_result.get('error'))}")
+                results["errors"].append(f"horizontal_detail: {dim_result.get('message', dim_result.get('error'))}")
+            else:
                 results["dimensions_created"].append({
                     "type": "horizontal_detail",
                     "tier": 1,
                     "offset": tier_1_offset,
-                    "id": dim_result.get("dimension_id")
+                    "id": dim_result.get("dimension", {}).get("id") or dim_result.get("dimension_id")
                 })
 
     # Step 7: Create vertical dimensions (left of west wall)
@@ -309,53 +342,70 @@ async def auto_dimension_walls(
         horiz_ids = [w["id"] for w in horiz_walls if w.get("id")]
         exterior_horiz_ids = [w["id"] for w in horiz_walls if w.get("is_exterior") and w.get("id")]
 
-        # Tier 3: Overall (exterior only)
+        # Fallback: if no exterior walls, use outermost walls
+        if len(exterior_horiz_ids) < 2 and len(horiz_ids) >= 2:
+            print(f"   [DIM] No exterior horizontal walls, using outermost walls")
+            exterior_horiz_ids = [horiz_walls[0]["id"], horiz_walls[-1]["id"]]
+
+        # Tier 3: Overall (exterior/outermost)
         if len(exterior_horiz_ids) >= 2:
+            print(f"   [DIM] Creating vertical overall dimension with {len(exterior_horiz_ids)} walls")
             dim_result = await revit_post("/create_dimension", {
                 "element_ids": exterior_horiz_ids,
                 "start_point": [extents["min_x"] - tier_3_offset, extents["min_y"] - 10, 0],
                 "end_point": [extents["min_x"] - tier_3_offset, extents["max_y"] + 10, 0],
                 "view_id": view_id
             })
-            if dim_result.get("status") != "error":
+            if dim_result.get("status") == "error":
+                print(f"   [DIM] ERROR creating vertical overall: {dim_result.get('message', dim_result.get('error'))}")
+                results["errors"].append(f"vertical_overall: {dim_result.get('message', dim_result.get('error'))}")
+            else:
                 results["dimensions_created"].append({
                     "type": "vertical_overall",
                     "tier": 3,
                     "offset": tier_3_offset,
-                    "id": dim_result.get("dimension_id")
+                    "id": dim_result.get("dimension", {}).get("id") or dim_result.get("dimension_id")
                 })
 
         # Tier 2: All walls
         if include_interior and len(horiz_ids) >= 2:
+            print(f"   [DIM] Creating vertical walls dimension with {len(horiz_ids)} walls")
             dim_result = await revit_post("/create_dimension", {
                 "element_ids": horiz_ids,
                 "start_point": [extents["min_x"] - tier_2_offset, extents["min_y"] - 10, 0],
                 "end_point": [extents["min_x"] - tier_2_offset, extents["max_y"] + 10, 0],
                 "view_id": view_id
             })
-            if dim_result.get("status") != "error":
+            if dim_result.get("status") == "error":
+                print(f"   [DIM] ERROR creating vertical walls: {dim_result.get('message', dim_result.get('error'))}")
+                results["errors"].append(f"vertical_walls: {dim_result.get('message', dim_result.get('error'))}")
+            else:
                 results["dimensions_created"].append({
                     "type": "vertical_walls",
                     "tier": 2,
                     "offset": tier_2_offset,
-                    "id": dim_result.get("dimension_id")
+                    "id": dim_result.get("dimension", {}).get("id") or dim_result.get("dimension_id")
                 })
 
         # Tier 1: Walls + openings
         detail_ids = horiz_ids + door_ids + window_ids
         if len(detail_ids) >= 2:
+            print(f"   [DIM] Creating vertical detail dimension with {len(detail_ids)} elements")
             dim_result = await revit_post("/create_dimension", {
                 "element_ids": detail_ids,
                 "start_point": [extents["min_x"] - tier_1_offset, extents["min_y"] - 10, 0],
                 "end_point": [extents["min_x"] - tier_1_offset, extents["max_y"] + 10, 0],
                 "view_id": view_id
             })
-            if dim_result.get("status") != "error":
+            if dim_result.get("status") == "error":
+                print(f"   [DIM] ERROR creating vertical detail: {dim_result.get('message', dim_result.get('error'))}")
+                results["errors"].append(f"vertical_detail: {dim_result.get('message', dim_result.get('error'))}")
+            else:
                 results["dimensions_created"].append({
                     "type": "vertical_detail",
                     "tier": 1,
                     "offset": tier_1_offset,
-                    "id": dim_result.get("dimension_id")
+                    "id": dim_result.get("dimension", {}).get("id") or dim_result.get("dimension_id")
                 })
 
     results["total_dimensions"] = len(results["dimensions_created"])
