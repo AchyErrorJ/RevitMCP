@@ -804,11 +804,25 @@ class PlanExecutor:
                 )
                 import asyncio
 
+                def run_async_tool(coro):
+                    """Run async coroutine from sync code safely."""
+                    try:
+                        # Try to get existing loop (will fail if none running)
+                        loop = asyncio.get_running_loop()
+                        # If we're here, there's a running loop - use thread
+                        import concurrent.futures
+                        with concurrent.futures.ThreadPoolExecutor() as pool:
+                            future = pool.submit(asyncio.run, coro)
+                            return future.result(timeout=120)
+                    except RuntimeError:
+                        # No running loop - safe to use asyncio.run()
+                        return asyncio.run(coro)
+
                 level_name = args.get("level_name")
                 print(f"   📐 Running {tool_name} on {level_name or 'default level'}...")
 
                 if tool_name == "auto_dimension_walls":
-                    result = asyncio.get_event_loop().run_until_complete(
+                    result = run_async_tool(
                         auto_dimension_walls(
                             level_name=level_name,
                             include_interior=args.get("include_interior", True),
@@ -818,7 +832,7 @@ class PlanExecutor:
                         )
                     )
                 elif tool_name == "auto_dimension_rooms":
-                    result = asyncio.get_event_loop().run_until_complete(
+                    result = run_async_tool(
                         auto_dimension_rooms(
                             level_name=level_name,
                             room_ids=args.get("room_ids"),
@@ -826,7 +840,7 @@ class PlanExecutor:
                         )
                     )
                 elif tool_name == "auto_dimension_openings":
-                    result = asyncio.get_event_loop().run_until_complete(
+                    result = run_async_tool(
                         auto_dimension_openings(
                             level_name=level_name,
                             wall_ids=args.get("wall_ids"),
@@ -836,7 +850,7 @@ class PlanExecutor:
                         )
                     )
                 else:  # auto_dimension_all
-                    result = asyncio.get_event_loop().run_until_complete(
+                    result = run_async_tool(
                         auto_dimension_all(level_name=level_name)
                     )
 

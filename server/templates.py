@@ -419,7 +419,8 @@ def build_foundation_plan(width: Optional[int], depth: Optional[int],
     footing_bottom_elevation = footing_top_elevation - footing_thickness
 
     # Step 1: Get existing geometry if width/depth not specified
-    if width is None or depth is None:
+    use_geometry = width is None or depth is None
+    if use_geometry:
         plan.append({
             "tool": "list_walls",
             "description": "Get existing walls to find building perimeter",
@@ -434,15 +435,6 @@ def build_foundation_plan(width: Optional[int], depth: Optional[int],
             },
             "extract": "bounds"
         })
-        width_var = "${bounds.width}"
-        depth_var = "${bounds.depth}"
-        origin_x = "${bounds.min_x}"
-        origin_y = "${bounds.min_y}"
-    else:
-        width_var = width
-        depth_var = depth
-        origin_x = 0
-        origin_y = 0
 
     # Step 2: Create foundation levels
     plan.append({
@@ -458,38 +450,52 @@ def build_foundation_plan(width: Optional[int], depth: Optional[int],
 
     # Step 3: Create foundation walls around perimeter
     # Foundation walls go from top of footing to grade
+    # When using geometry bounds, use max_x/max_y directly instead of arithmetic
+    if use_geometry:
+        # Use bounds variables - no arithmetic needed
+        corner_min_x = "${bounds.min_x}"
+        corner_min_y = "${bounds.min_y}"
+        corner_max_x = "${bounds.max_x}"
+        corner_max_y = "${bounds.max_y}"
+    else:
+        # User specified dimensions - start at origin
+        corner_min_x = 0
+        corner_min_y = 0
+        corner_max_x = width
+        corner_max_y = depth
+
     plan.append({
         "tool": "create_walls_batch",
         "args": {
             "walls": [
                 # South wall
                 {
-                    "start_point": [origin_x, origin_y, footing_top_elevation],
-                    "end_point": [f"${{{width_var}}}+{origin_x}", origin_y, footing_top_elevation],
+                    "start_point": [corner_min_x, corner_min_y, footing_top_elevation],
+                    "end_point": [corner_max_x, corner_min_y, footing_top_elevation],
                     "height": foundation_height,
                     "level_name": "Top of Footing",
                     "wall_type": "Foundation - 12\" Concrete"
                 },
                 # East wall
                 {
-                    "start_point": [f"${{{width_var}}}+{origin_x}", origin_y, footing_top_elevation],
-                    "end_point": [f"${{{width_var}}}+{origin_x}", f"${{{depth_var}}}+{origin_y}", footing_top_elevation],
+                    "start_point": [corner_max_x, corner_min_y, footing_top_elevation],
+                    "end_point": [corner_max_x, corner_max_y, footing_top_elevation],
                     "height": foundation_height,
                     "level_name": "Top of Footing",
                     "wall_type": "Foundation - 12\" Concrete"
                 },
                 # North wall
                 {
-                    "start_point": [f"${{{width_var}}}+{origin_x}", f"${{{depth_var}}}+{origin_y}", footing_top_elevation],
-                    "end_point": [origin_x, f"${{{depth_var}}}+{origin_y}", footing_top_elevation],
+                    "start_point": [corner_max_x, corner_max_y, footing_top_elevation],
+                    "end_point": [corner_min_x, corner_max_y, footing_top_elevation],
                     "height": foundation_height,
                     "level_name": "Top of Footing",
                     "wall_type": "Foundation - 12\" Concrete"
                 },
                 # West wall
                 {
-                    "start_point": [origin_x, f"${{{depth_var}}}+{origin_y}", footing_top_elevation],
-                    "end_point": [origin_x, origin_y, footing_top_elevation],
+                    "start_point": [corner_min_x, corner_max_y, footing_top_elevation],
+                    "end_point": [corner_min_x, corner_min_y, footing_top_elevation],
                     "height": foundation_height,
                     "level_name": "Top of Footing",
                     "wall_type": "Foundation - 12\" Concrete"
@@ -499,16 +505,15 @@ def build_foundation_plan(width: Optional[int], depth: Optional[int],
     })
 
     # Step 4: Create footing slab
-    # Footing extends beyond foundation walls by footing_width on all sides
-    footing_offset = footing_width / 2.0
+    # Footing extends at the foundation wall corners (offset handled by floor type)
     plan.append({
         "tool": "create_floor",
         "args": {
             "points": [
-                [f"{origin_x}-{footing_offset}", f"{origin_y}-{footing_offset}", footing_top_elevation],
-                [f"${{{width_var}}}+{origin_x}+{footing_offset}", f"{origin_y}-{footing_offset}", footing_top_elevation],
-                [f"${{{width_var}}}+{origin_x}+{footing_offset}", f"${{{depth_var}}}+{origin_y}+{footing_offset}", footing_top_elevation],
-                [f"{origin_x}-{footing_offset}", f"${{{depth_var}}}+{origin_y}+{footing_offset}", footing_top_elevation]
+                [corner_min_x, corner_min_y, footing_top_elevation],
+                [corner_max_x, corner_min_y, footing_top_elevation],
+                [corner_max_x, corner_max_y, footing_top_elevation],
+                [corner_min_x, corner_max_y, footing_top_elevation]
             ],
             "level_name": "Top of Footing",
             "floor_type": "Concrete Footing"
@@ -517,50 +522,33 @@ def build_foundation_plan(width: Optional[int], depth: Optional[int],
 
     # Step 5: Create weeping tile as generic sweep at footing height
     # Weeping tile runs around perimeter at footing level
-    # Using model lines to represent weeping tile (4" diameter typical)
-    weeping_tile_offset = 0.33  # 4" = 0.33 feet outside of footing
+    # Using model lines to represent weeping tile (placement at corners, offset in line style)
     plan.append({
         "tool": "create_model_lines_batch",
         "args": {
             "lines": [
                 # South side
                 {
-                    "start": [f"{origin_x}-{footing_offset}-{weeping_tile_offset}",
-                             f"{origin_y}-{footing_offset}-{weeping_tile_offset}",
-                             footing_top_elevation],
-                    "end": [f"${{{width_var}}}+{origin_x}+{footing_offset}+{weeping_tile_offset}",
-                           f"{origin_y}-{footing_offset}-{weeping_tile_offset}",
-                           footing_top_elevation],
+                    "start": [corner_min_x, corner_min_y, footing_top_elevation],
+                    "end": [corner_max_x, corner_min_y, footing_top_elevation],
                     "line_style": "Weeping Tile"
                 },
                 # East side
                 {
-                    "start": [f"${{{width_var}}}+{origin_x}+{footing_offset}+{weeping_tile_offset}",
-                             f"{origin_y}-{footing_offset}-{weeping_tile_offset}",
-                             footing_top_elevation],
-                    "end": [f"${{{width_var}}}+{origin_x}+{footing_offset}+{weeping_tile_offset}",
-                           f"${{{depth_var}}}+{origin_y}+{footing_offset}+{weeping_tile_offset}",
-                           footing_top_elevation],
+                    "start": [corner_max_x, corner_min_y, footing_top_elevation],
+                    "end": [corner_max_x, corner_max_y, footing_top_elevation],
                     "line_style": "Weeping Tile"
                 },
                 # North side
                 {
-                    "start": [f"${{{width_var}}}+{origin_x}+{footing_offset}+{weeping_tile_offset}",
-                             f"${{{depth_var}}}+{origin_y}+{footing_offset}+{weeping_tile_offset}",
-                             footing_top_elevation],
-                    "end": [f"{origin_x}-{footing_offset}-{weeping_tile_offset}",
-                           f"${{{depth_var}}}+{origin_y}+{footing_offset}+{weeping_tile_offset}",
-                           footing_top_elevation],
+                    "start": [corner_max_x, corner_max_y, footing_top_elevation],
+                    "end": [corner_min_x, corner_max_y, footing_top_elevation],
                     "line_style": "Weeping Tile"
                 },
                 # West side
                 {
-                    "start": [f"{origin_x}-{footing_offset}-{weeping_tile_offset}",
-                             f"${{{depth_var}}}+{origin_y}+{footing_offset}+{weeping_tile_offset}",
-                             footing_top_elevation],
-                    "end": [f"{origin_x}-{footing_offset}-{weeping_tile_offset}",
-                           f"{origin_y}-{footing_offset}-{weeping_tile_offset}",
-                           footing_top_elevation],
+                    "start": [corner_min_x, corner_max_y, footing_top_elevation],
+                    "end": [corner_min_x, corner_min_y, footing_top_elevation],
                     "line_style": "Weeping Tile"
                 }
             ]

@@ -280,6 +280,14 @@ OUTPUT FORMAT (JSON only, no explanation):
     # --- EXISTING UTILITIES ---
 
     def _normalize_scale(self, corners: List[List[float]], target_size: float = 1000.0) -> List[List[float]]:
+        """
+        Normalize corners to a target size and flip Y axis.
+
+        Image coordinates: Y=0 at top, increases downward
+        Revit coordinates: Y=0 at origin, increases upward
+
+        We flip Y so the sketch appears correctly oriented in Revit.
+        """
         if not corners: return []
         min_x = min(p[0] for p in corners)
         max_x = max(p[0] for p in corners)
@@ -290,7 +298,9 @@ OUTPUT FORMAT (JSON only, no explanation):
         max_dim = max(width, height)
         if max_dim == 0: return corners
         scale = target_size / max_dim
-        return [[(p[0]-min_x) * scale, (p[1]-min_y) * scale] for p in corners]
+        # Flip Y axis: (max_y - p[1]) instead of (p[1] - min_y)
+        # This converts from screen coordinates (Y down) to Revit coordinates (Y up)
+        return [[(p[0]-min_x) * scale, (max_y - p[1]) * scale] for p in corners]
 
     def _ensure_ccw(self, corners: List[List[float]]) -> List[List[float]]:
         area = 0.0
