@@ -95,5 +95,12 @@ try:
 except Exception as e:
     print(f"  - detail_tools FAILED: {e}")
 
-# 15. Print confirmation
+# 15. Import Smart Tool Selector (for local LLM mode)
+try:
+    from . import tool_selector
+    print(f"  - tool_selector loaded: 3 tools")
+except Exception as e:
+    print(f"  - tool_selector FAILED: {e}")
+
+# 16. Print confirmation
 print(f"Tools Package Loaded. Actual Count: {len(TOOL_FUNCTIONS)}")
