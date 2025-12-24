@@ -46,5 +46,54 @@ try:
 except Exception as e:
     print(f"  - demo_workflows FAILED: {e}")
 
-# 8. Print confirmation
+# 8. Import Export tools (DWG, PDF, IFC, images)
+try:
+    from . import export_tools
+    print(f"  - export_tools loaded: 14 tools")
+except Exception as e:
+    print(f"  - export_tools FAILED: {e}")
+
+# 9. Import Stair and Railing tools
+try:
+    from . import stair_tools
+    print(f"  - stair_tools loaded: 18 tools")
+except Exception as e:
+    print(f"  - stair_tools FAILED: {e}")
+
+# 10. Import Curtain Wall tools
+try:
+    from . import curtain_wall_tools
+    print(f"  - curtain_wall_tools loaded: 24 tools")
+except Exception as e:
+    print(f"  - curtain_wall_tools FAILED: {e}")
+
+# 11. Import Structural Framing tools (beams, columns, braces)
+try:
+    from . import structural_tools
+    print(f"  - structural_tools loaded: 22 tools")
+except Exception as e:
+    print(f"  - structural_tools FAILED: {e}")
+
+# 12. Import CAD/Image/Point Cloud import tools
+try:
+    from . import import_tools
+    print(f"  - import_tools loaded: 24 tools")
+except Exception as e:
+    print(f"  - import_tools FAILED: {e}")
+
+# 13. Import View Filter and VG Override tools
+try:
+    from . import view_filter_tools
+    print(f"  - view_filter_tools loaded: 26 tools")
+except Exception as e:
+    print(f"  - view_filter_tools FAILED: {e}")
+
+# 14. Import Detail Line and Drafting tools
+try:
+    from . import detail_tools
+    print(f"  - detail_tools loaded: 26 tools")
+except Exception as e:
+    print(f"  - detail_tools FAILED: {e}")
+
+# 15. Print confirmation
 print(f"Tools Package Loaded. Actual Count: {len(TOOL_FUNCTIONS)}")
