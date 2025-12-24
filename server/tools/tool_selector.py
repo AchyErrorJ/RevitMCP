@@ -148,6 +148,15 @@ TOOL_INDEX = {
     "load": ["load_family"],
     "type": ["list_wall_types", "list_door_types", "list_window_types", "list_floor_types"],
 
+    # META / SYSTEM INFO
+    "how many": ["get_system_info"],
+    "tools": ["get_system_info", "select_tools", "list_tool_categories"],
+    "status": ["get_system_info", "get_revit_status"],
+    "info": ["get_system_info"],
+    "help": ["get_system_info", "list_tool_categories"],
+    "capabilities": ["get_system_info", "list_tool_categories"],
+    "what can": ["get_system_info", "list_tool_categories"],
+
     # GENERAL
     "delete": ["delete_elements", "delete_element"],
     "move": ["move_element", "move_elements"],
@@ -162,6 +171,11 @@ TOOL_INDEX = {
 # =============================================================================
 
 CORE_TOOLS = [
+    # System info - always available for meta questions
+    "get_system_info",
+    "select_tools",
+    "list_tool_categories",
+
     # Discovery - essential for understanding the model
     "list_levels",
     "list_walls",
@@ -180,10 +194,6 @@ CORE_TOOLS = [
     "create_level",
     "place_door",
     "place_window",
-
-    # Tool selector itself
-    "select_tools",
-    "list_tool_categories",
 ]
 
 # =============================================================================
@@ -277,6 +287,29 @@ def get_tools_by_category(category: str) -> List[str]:
 # =============================================================================
 # MCP TOOLS - Exposed to LLM
 # =============================================================================
+
+@mcp.tool()
+@register_tool
+async def get_system_info(ctx: Context = None) -> str:
+    """
+    Get quick info about RevitMCP - tool count, categories, status.
+
+    Use this for questions like:
+    - "How many tools are there?"
+    - "What can you do?"
+    - "System status"
+
+    Returns:
+        JSON with tool count, categories, and core tools
+    """
+    return json.dumps({
+        "total_tools": len(TOOL_FUNCTIONS),
+        "categories": len(TOOL_CATEGORIES),
+        "core_tools": len(CORE_TOOLS),
+        "category_list": list(TOOL_CATEGORIES.keys()),
+        "message": f"RevitMCP has {len(TOOL_FUNCTIONS)} tools across {len(TOOL_CATEGORIES)} categories. Use select_tools() to find specific tools."
+    }, indent=2)
+
 
 @mcp.tool()
 @register_tool
