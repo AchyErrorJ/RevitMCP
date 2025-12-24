@@ -81,6 +81,23 @@ except ImportError:
     TOOL_MODES = {}
     print("Warning: tool_modes not available")
 
+# Smart Tool Selector (for reducing LLM context)
+try:
+    from tools.tool_selector import select_tools_for_query, get_core_tools
+    from tools.registry import TOOL_FUNCTIONS
+    TOOL_SELECTOR_AVAILABLE = True
+except ImportError:
+    try:
+        from tool_selector import select_tools_for_query, get_core_tools
+        from registry import TOOL_FUNCTIONS
+        TOOL_SELECTOR_AVAILABLE = True
+    except ImportError:
+        TOOL_SELECTOR_AVAILABLE = False
+        select_tools_for_query = None
+        get_core_tools = None
+        TOOL_FUNCTIONS = {}
+        print("Warning: tool_selector not available")
+
 # --- CONFIGURATION ---
 REVIT_MCP_API_URL = "http://localhost:8001"  # Python server (for /chat endpoint)
 REVIT_DIRECT_API_URL = "http://localhost:48884"  # C# Revit API directly (for discovery & commands)
@@ -1684,6 +1701,14 @@ Example for walls:
             "available tools": {"tool": "list_available_tools", "args": {}},
             "what tools": {"tool": "list_available_tools", "args": {}},
             "show tools": {"tool": "list_available_tools", "args": {}},
+            # System info (fast response for meta queries)
+            "how many tools": {"tool": "get_system_info", "args": {}},
+            "tool count": {"tool": "get_system_info", "args": {}},
+            "system info": {"tool": "get_system_info", "args": {}},
+            "capabilities": {"tool": "get_system_info", "args": {}},
+            "what can you do": {"tool": "list_tool_categories", "args": {}},
+            "list categories": {"tool": "list_tool_categories", "args": {}},
+            "help": {"tool": "list_tool_categories", "args": {}},
             # Mode commands
             "list modes": {"tool": "list_modes", "args": {}},
             "show modes": {"tool": "list_modes", "args": {}},
@@ -1825,27 +1850,44 @@ Example for walls:
         return await self._llm_guided_execution(user_query, discovery_data)
 
     async def _try_get_structured_plan(self, user_query: str, discovery_data: Dict) -> Optional[List[Dict]]:
-        """Try to get structured plan from LLM"""
-        
+        """Try to get structured plan from LLM using smart tool selection"""
+
         self.executor._populate_variables_from_discovery(discovery_data)
-        
+
         # Build context string
         variables_str = "\n".join([
-            f"- ${{ {k} }}: {v}" 
-            for k, v in self.executor.variables.items() 
+            f"- ${{ {k} }}: {v}"
+            for k, v in self.executor.variables.items()
             if "id" in k or "type" in k or "name" in k
         ])
-        
+
+        # Use tool selector to find relevant tools (reduces context significantly)
+        tools_list = []
+        if TOOL_SELECTOR_AVAILABLE and select_tools_for_query:
+            tool_names = select_tools_for_query(user_query, max_tools=15)
+            for tool_name in tool_names:
+                if tool_name in TOOL_FUNCTIONS:
+                    func = TOOL_FUNCTIONS[tool_name]
+                    doc = func.__doc__ or "No description"
+                    first_line = doc.strip().split('\n')[0]
+                    tools_list.append(f"- {tool_name}: {first_line}")
+            print(f"   🔧 Planning with {len(tools_list)} relevant tools")
+
+        tools_str = "\n".join(tools_list) if tools_list else "Use any appropriate Revit tool."
+
         planning_prompt = f"""
 User Request: {user_query}
+
+Available Tools:
+{tools_str}
 
 Available Variables (USE THESE EXACTLY):
 {variables_str}
 
-Create a JSON plan. Use variables like ${{level_0_id}} for IDs.
+Create a JSON plan using only the tools listed above. Use variables like ${{level_0_id}} for IDs.
 Your JSON plan (ONLY the JSON array):
 """
-        
+
         reply = await self.lm_client.generate_plan(self.PLANNER_SYSTEM_PROMPT, planning_prompt)
         
         # Extract JSON
@@ -1864,13 +1906,78 @@ Your JSON plan (ONLY the JSON array):
         return None
 
     async def _llm_guided_execution(self, user_query: str, discovery_data: Dict) -> Dict:
-        """Fallback execution"""
-        result = self.send_to_server(user_query, [])
-        return {
-            "success": True,
-            "strategy": "llm_guided",
-            "final_response": result.get("reply", "")
-        }
+        """
+        Fallback execution - calls LLM directly for conversational response.
+        Uses smart tool selector to reduce context and avoid infinite loops.
+        """
+        print("   📝 Getting conversational response from LLM...")
+
+        # Use tool selector to find relevant tools (reduces context significantly)
+        relevant_tools = []
+        if TOOL_SELECTOR_AVAILABLE and select_tools_for_query:
+            tool_names = select_tools_for_query(user_query, max_tools=10)
+            for tool_name in tool_names:
+                if tool_name in TOOL_FUNCTIONS:
+                    func = TOOL_FUNCTIONS[tool_name]
+                    doc = func.__doc__ or "No description"
+                    first_line = doc.strip().split('\n')[0]
+                    relevant_tools.append(f"- {tool_name}: {first_line}")
+            print(f"   🔧 Selected {len(relevant_tools)} relevant tools")
+
+        # Build variables context
+        variables_str = ""
+        if discovery_data:
+            self.executor._populate_variables_from_discovery(discovery_data)
+            var_items = [
+                f"- {k}: {v}"
+                for k, v in self.executor.variables.items()
+                if "id" in k or "type" in k or "name" in k
+            ]
+            variables_str = "\n".join(var_items[:15])  # Limit to 15 variables
+
+        # Build tools context
+        tools_str = "\n".join(relevant_tools) if relevant_tools else "No specific tools selected."
+
+        # Conversational system prompt (not planning prompt)
+        conv_system_prompt = f"""You are AriA, a helpful Revit assistant.
+
+You help users with Revit tasks. If you need to perform an action, describe what tools you would use.
+
+Available tools for this query:
+{tools_str}
+
+Available model data:
+{variables_str}
+
+Respond conversationally. If the user's request is unclear, ask for clarification.
+If you cannot help, explain why and suggest alternatives."""
+
+        user_prompt = f"User: {user_query}"
+
+        try:
+            # Call LLM directly (not through /chat to avoid loop)
+            reply = await self.lm_client.generate_plan(conv_system_prompt, user_prompt)
+
+            if reply and reply.strip():
+                print(f"   ✅ Got LLM response ({len(reply)} chars)")
+                return {
+                    "success": True,
+                    "strategy": "llm_guided",
+                    "reply": reply.strip()
+                }
+            else:
+                return {
+                    "success": False,
+                    "strategy": "llm_guided",
+                    "reply": "I couldn't process that request. Please try rephrasing or ask for 'help' to see available commands."
+                }
+        except Exception as e:
+            print(f"   ❌ LLM fallback error: {e}")
+            return {
+                "success": False,
+                "strategy": "llm_guided",
+                "reply": f"Sorry, I encountered an error: {str(e)}. Try 'status' or 'list tools' for available commands."
+            }
 
     async def _quick_discovery(self) -> Dict:
         """Fast discovery of essential info"""
