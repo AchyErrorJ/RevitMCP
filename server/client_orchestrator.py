@@ -795,6 +795,66 @@ class PlanExecutor:
             except ImportError:
                 return {"status": "error", "message": "Model config tool not available"}
 
+        # --- AUTO-DIMENSION TOOLS (Python-side orchestration) ---
+        if tool_name in ["auto_dimension_walls", "auto_dimension_rooms", "auto_dimension_openings", "auto_dimension_all"]:
+            try:
+                from tools.auto_dimensions import (
+                    auto_dimension_walls, auto_dimension_rooms,
+                    auto_dimension_openings, auto_dimension_all
+                )
+                import asyncio
+
+                level_name = args.get("level_name")
+                print(f"   📐 Running {tool_name} on {level_name or 'default level'}...")
+
+                if tool_name == "auto_dimension_walls":
+                    result = asyncio.get_event_loop().run_until_complete(
+                        auto_dimension_walls(
+                            level_name=level_name,
+                            include_interior=args.get("include_interior", True),
+                            tier_1_offset=args.get("tier_1_offset", 3.0),
+                            tier_2_offset=args.get("tier_2_offset", 6.0),
+                            tier_3_offset=args.get("tier_3_offset", 9.0)
+                        )
+                    )
+                elif tool_name == "auto_dimension_rooms":
+                    result = asyncio.get_event_loop().run_until_complete(
+                        auto_dimension_rooms(
+                            level_name=level_name,
+                            room_ids=args.get("room_ids"),
+                            offset=args.get("offset", 1.0)
+                        )
+                    )
+                elif tool_name == "auto_dimension_openings":
+                    result = asyncio.get_event_loop().run_until_complete(
+                        auto_dimension_openings(
+                            level_name=level_name,
+                            wall_ids=args.get("wall_ids"),
+                            include_doors=args.get("include_doors", True),
+                            include_windows=args.get("include_windows", True),
+                            offset=args.get("offset", 2.0)
+                        )
+                    )
+                else:  # auto_dimension_all
+                    result = asyncio.get_event_loop().run_until_complete(
+                        auto_dimension_all(level_name=level_name)
+                    )
+
+                # Parse result if it's a JSON string
+                if isinstance(result, str):
+                    import json
+                    try:
+                        result = json.loads(result)
+                    except:
+                        pass
+
+                return result
+
+            except ImportError as e:
+                return {"status": "error", "message": f"Auto-dimension tools not available: {e}"}
+            except Exception as e:
+                return {"status": "error", "message": f"Auto-dimension failed: {e}"}
+
         # --- CONSTRUCTION DETAIL TOOLS ---
         if tool_name == "list_construction_assemblies":
             if not DETAIL_TOOLS_AVAILABLE:
