@@ -16,6 +16,18 @@ try:
 except ImportError:
     from geometry_tools import revit_post, revit_get, format_response
 
+# Import validation
+try:
+    from .validation import (
+        validate_point, validate_level_name, validate_positive,
+        validate_element_id, with_validation, ValidationError
+    )
+except ImportError:
+    from validation import (
+        validate_point, validate_level_name, validate_positive,
+        validate_element_id, with_validation, ValidationError
+    )
+
 
 # =============================================================================
 # STRUCTURAL TYPE DISCOVERY
@@ -105,6 +117,7 @@ async def list_structural_elements(
 
 @mcp.tool()
 @register_tool
+@with_validation
 async def create_beam(
     start_point: List[float],
     end_point: List[float],
@@ -126,10 +139,15 @@ async def create_beam(
     Returns:
         JSON with created beam info including element ID
     """
+    # Validate inputs
+    start = validate_point(start_point, "start_point")
+    end = validate_point(end_point, "end_point")
+    level = validate_level_name(level_name)
+
     payload = {
-        "start_point": start_point,
-        "end_point": end_point,
-        "level_name": level_name,
+        "start_point": start,
+        "end_point": end,
+        "level_name": level,
         "beam_type": beam_type,
         "structural_usage": structural_usage
     }
@@ -202,6 +220,7 @@ async def create_beam_system(
 
 @mcp.tool()
 @register_tool
+@with_validation
 async def create_column(
     location: List[float],
     base_level_name: str,
@@ -225,9 +244,15 @@ async def create_column(
     Returns:
         JSON with created column info including element ID
     """
+    # Validate inputs
+    loc = validate_point(location, "location")
+    base_level = validate_level_name(base_level_name, "base_level_name")
+    if height is not None:
+        height = validate_positive(height, "height")
+
     payload = {
-        "location": location,
-        "base_level_name": base_level_name,
+        "location": loc,
+        "base_level_name": base_level,
         "top_level_name": top_level_name,
         "height": height,
         "column_type": column_type,

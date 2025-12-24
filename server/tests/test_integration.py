@@ -397,6 +397,234 @@ class TestBatchOperations:
 
 
 # =============================================================================
+# TEST 8: TOOL MODULE IMPORTS (Offline)
+# =============================================================================
+
+class TestToolModuleImports:
+    """Test that all tool modules import correctly - no Revit needed"""
+
+    def test_export_tools_import(self):
+        """Verify export_tools module imports"""
+        from tools import export_tools
+        assert hasattr(export_tools, 'export_dwg')
+        assert hasattr(export_tools, 'export_pdf')
+        assert hasattr(export_tools, 'export_ifc')
+
+    def test_stair_tools_import(self):
+        """Verify stair_tools module imports"""
+        from tools import stair_tools
+        assert hasattr(stair_tools, 'create_stair_by_run')
+        assert hasattr(stair_tools, 'create_railing')
+        assert hasattr(stair_tools, 'list_stair_types')
+
+    def test_curtain_wall_tools_import(self):
+        """Verify curtain_wall_tools module imports"""
+        from tools import curtain_wall_tools
+        assert hasattr(curtain_wall_tools, 'create_curtain_wall')
+        assert hasattr(curtain_wall_tools, 'add_curtain_grid_line')
+        assert hasattr(curtain_wall_tools, 'add_mullion')
+
+    def test_structural_tools_import(self):
+        """Verify structural_tools module imports"""
+        from tools import structural_tools
+        assert hasattr(structural_tools, 'create_beam')
+        assert hasattr(structural_tools, 'create_column')
+        assert hasattr(structural_tools, 'list_beam_types')
+
+    def test_import_tools_import(self):
+        """Verify import_tools module imports"""
+        from tools import import_tools
+        assert hasattr(import_tools, 'import_cad')
+        assert hasattr(import_tools, 'link_cad')
+        assert hasattr(import_tools, 'link_point_cloud')
+
+    def test_view_filter_tools_import(self):
+        """Verify view_filter_tools module imports"""
+        from tools import view_filter_tools
+        assert hasattr(view_filter_tools, 'create_rule_filter')
+        assert hasattr(view_filter_tools, 'set_category_visibility')
+        assert hasattr(view_filter_tools, 'apply_view_template')
+
+    def test_detail_tools_import(self):
+        """Verify detail_tools module imports"""
+        from tools import detail_tools
+        assert hasattr(detail_tools, 'create_detail_line')
+        assert hasattr(detail_tools, 'create_filled_region')
+        assert hasattr(detail_tools, 'create_drafting_view')
+
+    def test_tool_registry_count(self):
+        """Verify expected number of tools are registered"""
+        from tools import TOOL_FUNCTIONS
+        # Should have at least 250 tools after all additions
+        assert len(TOOL_FUNCTIONS) >= 250, f"Expected 250+ tools, got {len(TOOL_FUNCTIONS)}"
+
+
+# =============================================================================
+# TEST 9: VALIDATION MODULE (Offline)
+# =============================================================================
+
+class TestValidation:
+    """Test input validation functions - no Revit needed"""
+
+    def test_validate_point_list(self):
+        """Test point validation with list input"""
+        from tools.validation import validate_point
+        result = validate_point([10, 20, 30], "test_point")
+        assert result == [10.0, 20.0, 30.0]
+
+    def test_validate_point_2d(self):
+        """Test point validation with 2D input"""
+        from tools.validation import validate_point
+        result = validate_point([10, 20], "test_point")
+        assert result == [10.0, 20.0, 0.0]
+
+    def test_validate_point_dict(self):
+        """Test point validation with dict input"""
+        from tools.validation import validate_point
+        result = validate_point({"x": 10, "y": 20, "z": 30}, "test_point")
+        assert result == [10.0, 20.0, 30.0]
+
+    def test_validate_point_invalid(self):
+        """Test point validation rejects invalid input"""
+        from tools.validation import validate_point, ValidationError
+        with pytest.raises(ValidationError):
+            validate_point("not a point", "test_point")
+
+    def test_validate_positive(self):
+        """Test positive number validation"""
+        from tools.validation import validate_positive
+        assert validate_positive(10, "height") == 10.0
+        assert validate_positive(0.5, "width") == 0.5
+
+    def test_validate_positive_rejects_negative(self):
+        """Test positive validation rejects negative"""
+        from tools.validation import validate_positive, ValidationError
+        with pytest.raises(ValidationError):
+            validate_positive(-5, "height")
+
+    def test_validate_level_name(self):
+        """Test level name validation"""
+        from tools.validation import validate_level_name
+        assert validate_level_name("Level 1") == "Level 1"
+        assert validate_level_name("Ground Floor") == "Ground Floor"
+
+    def test_validate_level_name_incomplete(self):
+        """Test level name rejects incomplete names"""
+        from tools.validation import validate_level_name, ValidationError
+        with pytest.raises(ValidationError):
+            validate_level_name("Level")  # Too generic
+
+    def test_validate_element_id(self):
+        """Test element ID validation"""
+        from tools.validation import validate_element_id
+        assert validate_element_id(12345) == 12345
+        assert validate_element_id("67890") == 67890
+
+    def test_validate_element_id_invalid(self):
+        """Test element ID rejects invalid input"""
+        from tools.validation import validate_element_id, ValidationError
+        with pytest.raises(ValidationError):
+            validate_element_id(-1)
+        with pytest.raises(ValidationError):
+            validate_element_id("not_a_number")
+
+    def test_validate_wall_params(self):
+        """Test wall parameter validation"""
+        from tools.validation import validate_wall_params
+        result = validate_wall_params([0, 0, 0], [10, 0, 0], 10)
+        assert "start_point" in result
+        assert "end_point" in result
+        assert "length" in result
+        assert result["length"] == 10.0
+
+    def test_validate_wall_params_zero_length(self):
+        """Test wall validation rejects zero-length walls"""
+        from tools.validation import validate_wall_params, ValidationError
+        with pytest.raises(ValidationError):
+            validate_wall_params([0, 0, 0], [0, 0, 0])
+
+
+# =============================================================================
+# TEST 10: NEW TOOL DISCOVERY (Requires Revit)
+# =============================================================================
+
+class TestNewToolDiscovery:
+    """Test discovery endpoints for new tool categories"""
+
+    @pytest.mark.asyncio
+    async def test_list_stair_types(self, skip_if_no_revit):
+        """List available stair types"""
+        result = await revit_get("/list_stair_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_railing_types(self, skip_if_no_revit):
+        """List available railing types"""
+        result = await revit_get("/list_railing_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_curtain_wall_types(self, skip_if_no_revit):
+        """List available curtain wall types"""
+        result = await revit_get("/list_curtain_wall_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_mullion_types(self, skip_if_no_revit):
+        """List available mullion types"""
+        result = await revit_get("/list_mullion_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_beam_types(self, skip_if_no_revit):
+        """List available structural beam types"""
+        result = await revit_get("/list_beam_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_column_types(self, skip_if_no_revit):
+        """List available structural column types"""
+        result = await revit_get("/list_column_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_view_filters(self, skip_if_no_revit):
+        """List all view filters"""
+        result = await revit_get("/list_view_filters/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_view_templates(self, skip_if_no_revit):
+        """List all view templates"""
+        result = await revit_get("/list_view_templates/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_line_styles(self, skip_if_no_revit):
+        """List available line styles"""
+        result = await revit_get("/list_line_styles/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_filled_region_types(self, skip_if_no_revit):
+        """List filled region types"""
+        result = await revit_get("/list_filled_region_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_linked_cad(self, skip_if_no_revit):
+        """List linked CAD files"""
+        result = await revit_get("/list_linked_cad/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_revit_links(self, skip_if_no_revit):
+        """List linked Revit models"""
+        result = await revit_get("/list_revit_links/")
+        assert result is not None
+
+
+# =============================================================================
 # MAIN
 # =============================================================================
 

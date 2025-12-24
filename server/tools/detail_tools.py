@@ -625,7 +625,7 @@ async def change_line_style(
 async def offset_detail_line(
     element_id: int,
     offset_distance: float,
-    copy: bool = False,
+    create_copy: bool = False,
     ctx: Context = None
 ) -> str:
     """
@@ -634,7 +634,7 @@ async def offset_detail_line(
     Args:
         element_id: Element ID of the detail line
         offset_distance: Offset distance in feet (positive = right side)
-        copy: True to create a copy, False to move original
+        create_copy: True to create a copy, False to move original
 
     Returns:
         JSON with resulting line info
@@ -642,7 +642,7 @@ async def offset_detail_line(
     payload = {
         "element_id": element_id,
         "offset_distance": offset_distance,
-        "copy": copy
+        "create_copy": create_copy
     }
     response = await revit_post("/offset_detail_line/", payload, ctx)
     return format_response(response)

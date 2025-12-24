@@ -15,6 +15,18 @@ try:
 except ImportError:
     from geometry_tools import revit_post, revit_get, format_response
 
+# Import validation
+try:
+    from .validation import (
+        validate_point, validate_level_name, validate_positive,
+        with_validation, ValidationError
+    )
+except ImportError:
+    from validation import (
+        validate_point, validate_level_name, validate_positive,
+        with_validation, ValidationError
+    )
+
 
 # =============================================================================
 # STAIR TYPES AND DISCOVERY
@@ -96,6 +108,7 @@ async def list_railings(
 
 @mcp.tool()
 @register_tool
+@with_validation
 async def create_stair_by_run(
     base_level_name: str,
     top_level_name: str,
@@ -121,12 +134,19 @@ async def create_stair_by_run(
     Returns:
         JSON with created stair info including element ID
     """
+    # Validate inputs
+    base_level = validate_level_name(base_level_name, "base_level_name")
+    top_level = validate_level_name(top_level_name, "top_level_name")
+    start = validate_point(start_point, "start_point")
+    end = validate_point(end_point, "end_point")
+    w = validate_positive(width, "width")
+
     payload = {
-        "base_level_name": base_level_name,
-        "top_level_name": top_level_name,
-        "start_point": start_point,
-        "end_point": end_point,
-        "width": width,
+        "base_level_name": base_level,
+        "top_level_name": top_level,
+        "start_point": start,
+        "end_point": end,
+        "width": w,
         "stair_type_name": stair_type_name,
         "include_railing": include_railing
     }

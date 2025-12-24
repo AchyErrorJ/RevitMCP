@@ -435,6 +435,439 @@ All tools return JSON with consistent structure:
 
 ---
 
+## Export Tools
+
+### `export_dwg`
+Export views to DWG format.
+
+```json
+{
+  "view_ids": [12345, 67890],
+  "output_folder": "C:/Exports",
+  "dwg_version": "AutoCAD2018",
+  "file_naming": "view_name"
+}
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `view_ids` | array | Yes | List of view element IDs |
+| `output_folder` | string | Yes | Destination folder path |
+| `dwg_version` | string | No | AutoCAD2018, AutoCAD2013, AutoCAD2010 |
+| `file_naming` | string | No | view_name, sheet_number, or custom |
+
+---
+
+### `export_pdf`
+Export views to PDF format.
+
+```json
+{
+  "view_ids": [12345],
+  "output_path": "C:/Exports/plans.pdf",
+  "combine_into_single": true,
+  "paper_size": "ARCH_D",
+  "color_mode": "Color"
+}
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `view_ids` | array | Yes | List of view element IDs |
+| `output_path` | string | Yes | Output file or folder path |
+| `combine_into_single` | bool | No | True for single PDF (default) |
+| `paper_size` | string | No | Letter, Legal, Tabloid, ARCH_D, A4, A3, etc. |
+| `color_mode` | string | No | Color, Grayscale, BlackWhite |
+
+---
+
+### `export_ifc`
+Export model to IFC format for BIM coordination.
+
+```json
+{
+  "output_path": "C:/Exports/model.ifc",
+  "ifc_version": "IFC4",
+  "export_base_quantities": true
+}
+```
+
+---
+
+### `export_image`
+Export a view to an image file.
+
+```json
+{
+  "view_id": 12345,
+  "output_path": "C:/Exports/view.png",
+  "image_format": "PNG",
+  "resolution": 300
+}
+```
+
+---
+
+## Structural Tools
+
+### `create_beam`
+Create a structural beam between two points.
+
+```json
+{
+  "start_point": [0, 0, 10],
+  "end_point": [20, 0, 10],
+  "level_name": "Level 1",
+  "beam_type": "W12x26",
+  "structural_usage": "Girder"
+}
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `start_point` | [x,y,z] | Yes | Start point in feet |
+| `end_point` | [x,y,z] | Yes | End point in feet |
+| `level_name` | string | Yes | Reference level |
+| `beam_type` | string | No | Beam type name (e.g., "W12x26", "2x10") |
+| `structural_usage` | string | No | Girder, Joist, Purlin, Other |
+
+---
+
+### `create_column`
+Create a structural column.
+
+```json
+{
+  "location": [10, 10, 0],
+  "base_level_name": "Level 1",
+  "top_level_name": "Level 2",
+  "column_type": "W10x49",
+  "rotation": 0.0
+}
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `location` | [x,y,z] | Yes | Column location in feet |
+| `base_level_name` | string | Yes | Base level name |
+| `top_level_name` | string | No | Top level (or use height) |
+| `height` | float | No | Column height if no top level |
+| `column_type` | string | No | Column type name |
+
+---
+
+### `create_beam_system`
+Create a joist system within a boundary.
+
+```json
+{
+  "boundary_points": [[0,0,10], [20,0,10], [20,15,10], [0,15,10]],
+  "level_name": "Level 1",
+  "beam_type": "2x10",
+  "direction_point": [10, 15, 10],
+  "spacing": 1.33
+}
+```
+
+---
+
+### `list_beam_types` / `list_column_types`
+Get available structural framing types.
+
+```json
+{}
+```
+
+**Returns:** Array of type names with section properties.
+
+---
+
+## Stair & Railing Tools
+
+### `create_stair_by_run`
+Create a straight-run stair between levels.
+
+```json
+{
+  "base_level_name": "Level 1",
+  "top_level_name": "Level 2",
+  "start_point": [5, 0, 0],
+  "end_point": [5, 12, 0],
+  "width": 3.0,
+  "include_railing": true
+}
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `base_level_name` | string | Yes | Base level name |
+| `top_level_name` | string | Yes | Top level name |
+| `start_point` | [x,y,z] | Yes | Starting point |
+| `end_point` | [x,y,z] | Yes | Direction of run |
+| `width` | float | No | Stair width in feet (default 3.0) |
+| `include_railing` | bool | No | Add railings (default true) |
+
+---
+
+### `create_u_shaped_stair` / `create_l_shaped_stair`
+Create multi-run stairs with landings.
+
+```json
+{
+  "base_level_name": "Level 1",
+  "top_level_name": "Level 2",
+  "start_point": [0, 0, 0],
+  "first_run_direction": "Y",
+  "width": 3.5
+}
+```
+
+---
+
+### `create_railing`
+Create a railing along a path.
+
+```json
+{
+  "path_points": [[0,0,0], [10,0,0], [10,10,0]],
+  "level_name": "Level 1",
+  "railing_type_name": "Handrail - Pipe"
+}
+```
+
+---
+
+## Curtain Wall Tools
+
+### `create_curtain_wall`
+Create a linear curtain wall.
+
+```json
+{
+  "start_point": [0, 0, 0],
+  "end_point": [30, 0, 0],
+  "level_name": "Level 1",
+  "height": 15.0,
+  "curtain_wall_type": "Storefront"
+}
+```
+
+---
+
+### `add_curtain_grid_line`
+Add a grid line to a curtain wall.
+
+```json
+{
+  "curtain_wall_id": 12345,
+  "direction": "vertical",
+  "position": 0.5
+}
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `curtain_wall_id` | int | Yes | Curtain wall element ID |
+| `direction` | string | Yes | "horizontal" or "vertical" |
+| `position` | float | Yes | Position (0.0-1.0 ratio or feet) |
+
+---
+
+### `add_mullion` / `add_all_mullions`
+Add mullions to curtain wall grid lines.
+
+```json
+{
+  "curtain_wall_id": 12345,
+  "horizontal_mullion_type": "2.5\" x 5\" Rectangular",
+  "vertical_mullion_type": "2.5\" x 5\" Rectangular"
+}
+```
+
+---
+
+### `change_curtain_panel_type`
+Change a panel's type (glass, spandrel, door).
+
+```json
+{
+  "panel_id": 12345,
+  "new_panel_type": "System Panel - Spandrel"
+}
+```
+
+---
+
+## Import Tools
+
+### `import_cad` / `link_cad`
+Import or link a CAD file (DWG, DXF, DGN).
+
+```json
+{
+  "file_path": "C:/CAD/site_plan.dwg",
+  "view_id": 12345,
+  "import_units": "Feet",
+  "positioning": "Origin",
+  "current_view_only": true
+}
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `file_path` | string | Yes | Path to CAD file |
+| `view_id` | int | Yes | Target view element ID |
+| `import_units` | string | No | Auto, Feet, Inches, Meters, etc. |
+| `positioning` | string | No | Origin, Center, Manual |
+| `current_view_only` | bool | No | Show in current view only |
+
+---
+
+### `link_point_cloud`
+Link a point cloud file (RCP, RCS, E57).
+
+```json
+{
+  "file_path": "C:/Scans/building.rcp",
+  "positioning": "Auto"
+}
+```
+
+---
+
+### `link_revit`
+Link another Revit model.
+
+```json
+{
+  "file_path": "C:/Models/structural.rvt",
+  "positioning": "SharedCoordinates"
+}
+```
+
+---
+
+## View Filter Tools
+
+### `create_rule_filter`
+Create a rule-based view filter.
+
+```json
+{
+  "name": "Exterior Walls",
+  "categories": ["Walls"],
+  "rules": [
+    {"parameter": "Function", "operator": "equals", "value": "Exterior"}
+  ]
+}
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `name` | string | Yes | Filter name |
+| `categories` | array | Yes | Categories to filter |
+| `rules` | array | Yes | Filter rules (see below) |
+
+**Rule operators:** equals, not_equals, contains, greater_than, less_than, begins_with, ends_with
+
+---
+
+### `set_filter_overrides`
+Set graphic overrides for a filter in a view.
+
+```json
+{
+  "view_id": 12345,
+  "filter_id": 67890,
+  "projection_color": [255, 0, 0],
+  "surface_color": [255, 200, 200],
+  "transparency": 50
+}
+```
+
+---
+
+### `set_category_visibility`
+Toggle category visibility in a view.
+
+```json
+{
+  "view_id": 12345,
+  "category_name": "Furniture",
+  "visible": false
+}
+```
+
+---
+
+### `hide_elements_in_view` / `isolate_elements_in_view`
+Hide or isolate specific elements.
+
+```json
+{
+  "view_id": 12345,
+  "element_ids": [111, 222, 333]
+}
+```
+
+---
+
+## Detail Tools
+
+### `create_detail_line`
+Create a detail line in a view.
+
+```json
+{
+  "view_id": 12345,
+  "start_point": [0, 0],
+  "end_point": [5, 0],
+  "line_style": "Wide Lines"
+}
+```
+
+---
+
+### `create_filled_region`
+Create a filled region.
+
+```json
+{
+  "view_id": 12345,
+  "boundary_points": [[0,0], [5,0], [5,3], [0,3]],
+  "region_type": "Solid Black"
+}
+```
+
+---
+
+### `create_drafting_view`
+Create a new drafting view.
+
+```json
+{
+  "name": "Detail 1",
+  "scale": 48
+}
+```
+
+---
+
+### `place_detail_component`
+Place a detail component.
+
+```json
+{
+  "view_id": 12345,
+  "family_name": "Break Line",
+  "type_name": "Break Line",
+  "location": [2.5, 1.5],
+  "rotation": 0
+}
+```
+
+---
+
 ## Templates
 
 Templates are pre-built workflows triggered by natural language. See `server/templates.py` for full list.
