@@ -1048,10 +1048,15 @@ class PlanExecutor:
                     "flipped": w.get("flipped", False)
                 }
 
-                # Log wall coordinates
+                # Ensure coordinates are floats (they might be strings from variable resolution)
                 start = wall_dict["start_point"]
                 end = wall_dict["end_point"]
                 if start and end:
+                    # Convert to float in case they're strings
+                    start = [float(x) if isinstance(x, (int, float, str)) else 0.0 for x in start]
+                    end = [float(x) if isinstance(x, (int, float, str)) else 0.0 for x in end]
+                    wall_dict["start_point"] = start
+                    wall_dict["end_point"] = end
                     length = ((end[0]-start[0])**2 + (end[1]-start[1])**2)**0.5
                     print(f"   📏 Wall {i+1}: ({start[0]:.1f},{start[1]:.1f}) → ({end[0]:.1f},{end[1]:.1f}) len={length:.1f}ft level={wall_dict['level_name']}")
 
