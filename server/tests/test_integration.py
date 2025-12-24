@@ -1,0 +1,405 @@
+"""
+RevitMCP Integration Tests
+
+These tests verify end-to-end workflows with a running Revit instance.
+
+Usage:
+    pytest tests/test_integration.py -v              # Run all tests
+    pytest tests/test_integration.py -v -k discovery # Run discovery tests only
+    pytest tests/test_integration.py -v -k physics   # Run physics tests only
+    pytest tests/test_integration.py -v --no-revit   # Run offline tests only
+
+Requirements:
+    - Revit 2024+ running with RevitMCP plugin loaded
+    - Python environment with pytest installed
+    - Server running on localhost:48884
+"""
+
+import pytest
+import asyncio
+import json
+import sys
+import os
+
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# Try to import server functions
+try:
+    from server import revit_post, revit_get
+    REVIT_AVAILABLE = True
+except ImportError:
+    REVIT_AVAILABLE = False
+    revit_post = None
+    revit_get = None
+
+
+# =============================================================================
+# FIXTURES
+# =============================================================================
+
+@pytest.fixture(scope="session")
+def event_loop():
+    """Create event loop for async tests"""
+    loop = asyncio.get_event_loop_policy().new_event_loop()
+    yield loop
+    loop.close()
+
+
+@pytest.fixture
+def skip_if_no_revit():
+    """Skip test if Revit is not available"""
+    if not REVIT_AVAILABLE:
+        pytest.skip("Revit connection not available")
+
+
+# =============================================================================
+# TEST 1: CONNECTION & STATUS
+# =============================================================================
+
+class TestConnection:
+    """Test basic connectivity to Revit"""
+
+    @pytest.mark.asyncio
+    async def test_revit_status(self, skip_if_no_revit):
+        """Verify Revit is connected and responsive"""
+        result = await revit_get("/status")
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        assert "version" in data or "status" in data
+
+    @pytest.mark.asyncio
+    async def test_server_manifest(self, skip_if_no_revit):
+        """Verify server manifest is available"""
+        result = await revit_get("/manifest")
+        assert result is not None
+
+
+# =============================================================================
+# TEST 2: DISCOVERY OPERATIONS (Read-Only)
+# =============================================================================
+
+class TestDiscovery:
+    """Test read-only discovery operations - safe on any model"""
+
+    @pytest.mark.asyncio
+    async def test_list_levels(self, skip_if_no_revit):
+        """List all levels in the model"""
+        result = await revit_get("/levels")
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        # Should return a list (even if empty)
+        assert isinstance(data, (list, dict))
+
+    @pytest.mark.asyncio
+    async def test_list_views(self, skip_if_no_revit):
+        """List all views in the model"""
+        result = await revit_get("/views")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_walls(self, skip_if_no_revit):
+        """List all walls in the model"""
+        result = await revit_get("/walls")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_wall_types(self, skip_if_no_revit):
+        """List available wall types"""
+        result = await revit_get("/wall-types")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_door_types(self, skip_if_no_revit):
+        """List available door types"""
+        result = await revit_get("/door-types")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_window_types(self, skip_if_no_revit):
+        """List available window types"""
+        result = await revit_get("/window-types")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_floor_types(self, skip_if_no_revit):
+        """List available floor types"""
+        result = await revit_get("/floor-types")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_families(self, skip_if_no_revit):
+        """List all loaded families"""
+        result = await revit_get("/families")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_model_info(self, skip_if_no_revit):
+        """Get model information"""
+        result = await revit_get("/model-info")
+        assert result is not None
+
+
+# =============================================================================
+# TEST 3: PHYSICS ANALYSIS (Calculations Only)
+# =============================================================================
+
+class TestPhysicsAnalysis:
+    """Test physics analysis tools - calculations only, no Revit changes"""
+
+    @pytest.mark.asyncio
+    async def test_analyze_beam_wood(self, skip_if_no_revit):
+        """Analyze a typical wood beam"""
+        payload = {
+            "span_ft": 12.0,
+            "tributary_width_ft": 8.0,
+            "dead_load_psf": 15.0,
+            "live_load_psf": 40.0,
+            "material": "wood_spf",
+            "depth_in": 9.25,
+            "width_in": 3.5
+        }
+        result = await revit_post("/analyze-beam", payload)
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        assert "status" in data
+
+    @pytest.mark.asyncio
+    async def test_analyze_column_wood(self, skip_if_no_revit):
+        """Analyze a typical wood column"""
+        payload = {
+            "height_ft": 9.0,
+            "axial_load_lbs": 8000,
+            "material": "wood_spf",
+            "depth_in": 5.5,
+            "width_in": 5.5
+        }
+        result = await revit_post("/analyze-column", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_estimate_fasteners_wall(self, skip_if_no_revit):
+        """Estimate fasteners for a wall assembly"""
+        payload = {
+            "assembly_type": "wall",
+            "length_ft": 40.0,
+            "height_ft": 9.0
+        }
+        result = await revit_post("/estimate-fasteners", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_estimate_fasteners_floor(self, skip_if_no_revit):
+        """Estimate fasteners for a floor assembly"""
+        payload = {
+            "assembly_type": "floor",
+            "length_ft": 40.0,
+            "width_ft": 30.0
+        }
+        result = await revit_post("/estimate-fasteners", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_thermal_analysis(self, skip_if_no_revit):
+        """Analyze thermal performance of assembly"""
+        payload = {
+            "assembly_name": "ext_wall_2x6",
+            "interior_temp_f": 70.0,
+            "exterior_temp_f": 0.0,
+            "relative_humidity_pct": 40.0
+        }
+        result = await revit_post("/analyze-thermal", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_heat_loss_calculation(self, skip_if_no_revit):
+        """Calculate building heat loss"""
+        payload = {
+            "climate_zone": 5,
+            "floor_area_sqft": 1200.0,
+            "wall_area_sqft": 800.0,
+            "roof_area_sqft": 1200.0,
+            "window_area_sqft": 150.0,
+            "volume_cuft": 10800.0
+        }
+        result = await revit_post("/calculate-heat-loss", payload)
+        assert result is not None
+
+
+# =============================================================================
+# TEST 4: TEMPLATE DETECTION
+# =============================================================================
+
+class TestTemplates:
+    """Test template detection and execution"""
+
+    def test_import_templates(self):
+        """Verify templates module can be imported"""
+        from templates import detect_template, get_template_names
+        assert detect_template is not None
+        assert get_template_names is not None
+
+    def test_template_names_available(self):
+        """Verify template names list is populated"""
+        from templates import get_template_names
+        names = get_template_names()
+        assert len(names) > 0
+        assert isinstance(names, list)
+
+    def test_detect_house_template(self):
+        """Test house template detection"""
+        from templates import detect_template
+        result = detect_template("create a 40x30 house")
+        assert result is not None
+        assert "plan" in result
+        assert "name" in result
+
+    def test_detect_material_schedule_template(self):
+        """Test material schedule template detection"""
+        from templates import detect_template
+        result = detect_template("create a material schedule")
+        assert result is not None
+        assert "plan" in result
+
+    def test_detect_structural_analysis_template(self):
+        """Test structural analysis template detection"""
+        from templates import detect_template
+        result = detect_template("run structural analysis")
+        assert result is not None
+        assert "plan" in result
+
+    def test_detect_cd_set_template(self):
+        """Test construction document template detection"""
+        from templates import detect_template
+        result = detect_template("create cd set")
+        assert result is not None
+        assert "plan" in result
+
+    def test_no_template_for_random_query(self):
+        """Verify no template for unrelated query"""
+        from templates import detect_template
+        result = detect_template("what is the weather today")
+        assert result is None
+
+
+# =============================================================================
+# TEST 5: CREATION WORKFLOWS (Modifies Model - Use With Caution)
+# =============================================================================
+
+@pytest.mark.slow
+class TestCreation:
+    """
+    Test creation workflows - CAUTION: These modify the model!
+    Only run on test models, not production files.
+    """
+
+    @pytest.mark.asyncio
+    async def test_create_level(self, skip_if_no_revit):
+        """Create a new level"""
+        payload = {
+            "elevation": 100.0,  # High elevation to avoid conflicts
+            "name": "Test Level - DELETE ME"
+        }
+        result = await revit_post("/create-level", payload)
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        # Should have created or returned existing
+        assert "status" in data or "id" in data or "level" in str(data).lower()
+
+    @pytest.mark.asyncio
+    async def test_create_wall(self, skip_if_no_revit):
+        """Create a test wall"""
+        payload = {
+            "start_point": [1000, 1000, 0],  # Far from origin to avoid conflicts
+            "end_point": [1020, 1000, 0],
+            "level_name": "Level 1",
+            "height": 10.0
+        }
+        result = await revit_post("/create-wall", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_floor_plan_view(self, skip_if_no_revit):
+        """Create a floor plan view"""
+        payload = {
+            "level_name": "Level 1",
+            "view_name": "Test View - DELETE ME"
+        }
+        result = await revit_post("/create-floor-plan", payload)
+        assert result is not None
+
+
+# =============================================================================
+# TEST 6: ERROR HANDLING
+# =============================================================================
+
+class TestErrorHandling:
+    """Test error handling and validation"""
+
+    @pytest.mark.asyncio
+    async def test_invalid_level_name(self, skip_if_no_revit):
+        """Test error when referencing non-existent level"""
+        payload = {
+            "start_point": [0, 0, 0],
+            "end_point": [10, 0, 0],
+            "level_name": "NonExistentLevel12345",
+            "height": 10.0
+        }
+        result = await revit_post("/create-wall", payload)
+        # Should return error, not crash
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        # Should indicate error
+        assert "error" in str(data).lower() or "not found" in str(data).lower()
+
+    @pytest.mark.asyncio
+    async def test_invalid_element_id(self, skip_if_no_revit):
+        """Test error when referencing non-existent element"""
+        payload = {
+            "element_id": 999999999
+        }
+        result = await revit_post("/get-element-parameters", payload)
+        # Should return error, not crash
+        assert result is not None
+
+
+# =============================================================================
+# TEST 7: BATCH OPERATIONS
+# =============================================================================
+
+@pytest.mark.slow
+class TestBatchOperations:
+    """Test batch creation operations"""
+
+    @pytest.mark.asyncio
+    async def test_create_levels_batch(self, skip_if_no_revit):
+        """Create multiple levels at once"""
+        payload = {
+            "levels": [
+                {"name": "Batch Test L1", "elevation": 200.0},
+                {"name": "Batch Test L2", "elevation": 210.0}
+            ]
+        }
+        result = await revit_post("/create-levels-batch", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_walls_batch(self, skip_if_no_revit):
+        """Create multiple walls at once"""
+        payload = {
+            "walls": [
+                {"start_point": [2000,0,0], "end_point": [2020,0,0], "level_name": "Level 1", "height": 10},
+                {"start_point": [2020,0,0], "end_point": [2020,15,0], "level_name": "Level 1", "height": 10}
+            ]
+        }
+        result = await revit_post("/create-walls-batch", payload)
+        assert result is not None
+
+
+# =============================================================================
+# MAIN
+# =============================================================================
+
+if __name__ == "__main__":
+    # Run with: python -m pytest tests/test_integration.py -v
+    pytest.main([__file__, "-v"])

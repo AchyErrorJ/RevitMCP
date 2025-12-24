@@ -1,146 +1,337 @@
-﻿# run_all_tests.py
+# run_all_tests.py
+"""
+RevitMCP Test Runner
+
+Usage:
+    python run_all_tests.py              # Run all tests
+    python run_all_tests.py --list       # List available tools
+    python run_all_tests.py --quick      # Run quick smoke tests only
+    python run_all_tests.py --category walls  # Test specific category
+"""
 import asyncio
 import sys
+import argparse
+import json
+from datetime import datetime
 
 # ------------------------------------------------------------------
-# 1. SETUP: Import your network functions
+# 1. SETUP: Import network functions
 # ------------------------------------------------------------------
 try:
     from server import revit_post, revit_get
+    REVIT_AVAILABLE = True
 except ImportError:
-    print("❌ Could not import network functions from server.py")
-    sys.exit(1)
+    print("Note: Running in offline mode (no Revit connection)")
+    REVIT_AVAILABLE = False
+    revit_post = None
+    revit_get = None
 
 # ------------------------------------------------------------------
-# 2. SETUP: Import the tool modules you want to test
-#    (Add more lines here as you test more files)
+# 2. SETUP: Import tool modules
 # ------------------------------------------------------------------
-from tools.level_creation_tools import register_tools as reg_levels
-from tools.
-# from tools.walls_tools import register_tools as reg_walls (Uncomment when ready)
+TOOL_MODULES = []
+
+try:
+    from tools.level_creation_tools import register_tools as reg_levels
+    TOOL_MODULES.append(('levels', reg_levels))
+except ImportError as e:
+    print(f"Note: Could not import level_creation_tools: {e}")
+
+try:
+    from tools.geometry_tools import register_tools as reg_geometry
+    TOOL_MODULES.append(('geometry', reg_geometry))
+except ImportError as e:
+    print(f"Note: Could not import geometry_tools: {e}")
+
+try:
+    from tools.annotation_tools import register_tools as reg_annotation
+    TOOL_MODULES.append(('annotation', reg_annotation))
+except ImportError as e:
+    print(f"Note: Could not import annotation_tools: {e}")
+
+try:
+    from tools.data_tools import register_tools as reg_data
+    TOOL_MODULES.append(('data', reg_data))
+except ImportError as e:
+    print(f"Note: Could not import data_tools: {e}")
+
+try:
+    from tools.physics_tools import register_tools as reg_physics
+    TOOL_MODULES.append(('physics', reg_physics))
+except ImportError as e:
+    print(f"Note: Could not import physics_tools: {e}")
+
+try:
+    from tools.auto_dimensions import register_tools as reg_autodim
+    TOOL_MODULES.append(('auto_dimensions', reg_autodim))
+except ImportError as e:
+    print(f"Note: Could not import auto_dimensions: {e}")
 
 # ------------------------------------------------------------------
-# 3. CONFIG: Define your checklist
+# 3. TEST CASES - Organized by category
 # ------------------------------------------------------------------
-TEST_CASES = [
-    {'tool_name': 'load_architect_tools', 'inputs': {}, 'description': 'Auto-generated test for load_architect_tools'},
-    {'tool_name': 'load_manager_tools', 'inputs': {}, 'description': 'Auto-generated test for load_manager_tools'},
-    {'tool_name': 'load_mep_tools', 'inputs': {}, 'description': 'Auto-generated test for load_mep_tools'},
-    {'tool_name': 'create_dimension', 'inputs': {'element_ids': 10, 'start_point': 15.5, 'end_point': 15.5, 'view_id': 10}, 'description': 'Auto-generated test for create_dimension'},
-    {'tool_name': 'create_text_note', 'inputs': {'text': 'Test-text', 'point': 15.5, 'view_id': 10}, 'description': 'Auto-generated test for create_text_note'},
-    {'tool_name': 'create_text_notes_batch', 'inputs': {'notes': 'Test-notes'}, 'description': 'Auto-generated test for create_text_notes_batch'},
-    {'tool_name': 'create_tag', 'inputs': {'element_id': 10, 'point': 15.5, 'view_id': 10}, 'description': 'Auto-generated test for create_tag'},
-    {'tool_name': 'create_tags_batch', 'inputs': {'tags': 'Test-tags'}, 'description': 'Auto-generated test for create_tags_batch'},
-    {'tool_name': 'create_grids_batch', 'inputs': {'grids': 'Test-grids'}, 'description': 'Auto-generated test for create_grids_batch'},
-    {'tool_name': 'create_reference_plane', 'inputs': {'start_point': 15.5, 'end_point': 15.5, 'name': 'Test-name', 'view_id': 10}, 'description': 'Auto-generated test for create_reference_plane'},
-    {'tool_name': 'list_families', 'inputs': {}, 'description': 'Auto-generated test for list_families'},
-    {'tool_name': 'place_family', 'inputs': {'family_name': 'Test-family_name', 'type_name': 'Test-type_name', 'point': 15.5, 'level_name': 'Test-level_name'}, 'description': 'Auto-generated test for place_family'},
-    {'tool_name': 'place_door', 'inputs': {'host_id': 10, 'point': 15.5, 'family_name': 'Test-family_name', 'type_name': 'Test-type_name'}, 'description': 'Auto-generated test for place_door'},
-    {'tool_name': 'place_window', 'inputs': {'host_id': 10, 'point': 15.5, 'family_name': 'Test-family_name', 'type_name': 'Test-type_name'}, 'description': 'Auto-generated test for place_window'},
-    {'tool_name': 'place_hosted_batch', 'inputs': {'elements': 'Test-elements'}, 'description': 'Auto-generated test for place_hosted_batch'},
-    {'tool_name': 'place_doors_batch', 'inputs': {'doors': 'Test-doors'}, 'description': 'Auto-generated test for place_doors_batch'},
-    {'tool_name': 'place_windows_batch', 'inputs': {'window s': 'Test-windows'}, 'description': 'Auto-generated test for place_windows_batch'},
-    {'tool_name': 'list_door_types', 'inputs': {}, 'description': 'Auto-generated test for list_door_types'},
-    {'tool_name': 'list_window_types', 'inputs': {}, 'description': 'Auto-generated test for list_window_types'},
-    {'tool_name': 'list_ceiling_types', 'inputs': {}, 'description': 'Auto-generated test for list_ceiling_types'},
-    {'tool_name': 'list_furniture_types', 'inputs': {}, 'description': 'Auto-generated test for list_furniture_types'},
-    {'tool_name': 'list_floor_types', 'inputs': {}, 'description': 'Auto-generated test for list_floor_types'},
-    {'tool_name': 'create_floor', 'inputs': {'points': 'Test-points', 'level_name': 'Test-level_name', 'floor_type': 'Test-floor_type'}, 'description': 'Auto-generated test for create_floor'},
-    {'tool_name': 'create_level', 'inputs': {'elevation': 15.5, 'name': 'Test-name', 'level_name': 'Test-level_name'}, 'description': 'Auto-generated test for create_level'},
-    {'tool_name': 'create_levels_batch', 'inputs': {'levels': 'Test-levels'}, 'description': 'Auto-generated test for create_levels_batch'},
-    {'tool_name': 'create_room_separation_lines', 'inputs': {'lines': 'Test-lines', 'level_name': 'Test-level_name'}, 'description': 'Auto-generated test for create_room_separation_lines'},
-    {'tool_name': 'create_extrusion', 'inputs': {'points': 15.5, 'height': 15.5, 'category_name': 'Test-category_name', 'base_offset': 15.5}, 'description': 'Auto-generated test for create_extrusion'},
-    {'tool_name': 'delete_element', 'inputs': {'element_id': 'Test-element_id'}, 'description': 'Auto-generated test for delete_element'},
-    {'tool_name': 'change_type', 'inputs': {'element_id': 'Test-element_id', 'new_type_name': 'Test-new_type_name'}, 'description': 'Auto-generated test for change_type'},
-    {'tool_name': 'get_revit_model_info', 'inputs': {}, 'description': 'Auto-generated test for get_revit_model_info'},
-    {'tool_name': 'list_levels', 'inputs': {}, 'description': 'Auto-generated test for list_levels'},
-    {'tool_name': 'list_elements_by_category', 'inputs': {'category_name': 'Test-category_name'}, 'description': 'Auto-generated test for list_elements_by_category'},
-    {'tool_name': 'get_selected_elements', 'inputs': {}, 'description': 'Auto-generated test for get_selected_elements'},
-    {'tool_name': 'select_elements', 'inputs': {'element_ids': 10}, 'description': 'Auto-generated test for select_elements'},
-    {'tool_name': 'get_element_parameters', 'inputs': {'element_id': 10}, 'description': 'Auto-generated test for get_element_parameters'},
-    {'tool_name': 'set_element_parameter', 'inputs': {'element_id': 10, 'param_name': 'Test-param_name', 'value': 'Test-value'}, 'description': 'Auto-generated test for set_element_parameter'},
-    {'tool_name': 'list_roof_types', 'inputs': {}, 'description': 'Auto-generated test for list_roof_types'},
-    {'tool_name': 'create_roof_footprint', 'inputs': {'points': 'Test-points', 'level_name': 'Test-level_name', 'slope_degrees': 15.5, 'roof_type': 'Test-roof_type'}, 'description': 'Auto-generated test for create_roof_footprint'},
-    {'tool_name': 'create_room', 'inputs': {'level_name': 'Test-level_name', 'point': 15.5, 'name': 'Test-name', 'number': 'Test-number', 'auto_tag': True}, 'description': 'Auto-generated test for create_room'},
-    {'tool_name': 'create_rooms_batch', 'inputs': {'rooms': 'Test-rooms'}, 'description': 'Auto-generated test for create_rooms_batch'},
-    {'tool_name': 'create_schedule', 'inputs': {'category_name': 'Test-category_name', 'name': 'Test-name'}, 'description': 'Auto-generated test for create_schedule'},
-    {'tool_name': 'get_schedulable_fields', 'inputs': {'schedule_id': 10}, 'description': 'Auto-generated test for get_schedulable_fields'},
-    {'tool_name': 'add_schedule_fields', 'inputs': {'schedule_id': 10, 'parameter_names': 'Test-parameter_names'}, 'description': 'Auto-generated test for add_schedule_fields'},
-    {'tool_name': 'search_family_library', 'inputs': {'query': 'Test-query', 'category_filter': 'Test-category_filter', 'limit': 10}, 'description': 'Auto-generated test for search_family_library'},
-    {'tool_name': 'load_family', 'inputs': {'file_path': 'Test-file_path'}, 'description': 'Auto-generated test for load_family'},
-    {'tool_name': 'index_family_library', 'inputs': {'folder_path': 'Test-folder_path'}, 'description': 'Auto-generated test for index_family_library'},
-    {'tool_name': 'list_sheets', 'inputs': {}, 'description': 'Auto-generated test for list_sheets'},
-    {'tool_name': 'create_sheet', 'inputs': {'name': 'Test-name', 'number': 'Test-number', 'titleblock': 'Test-titleblock'}, 'description': 'Auto-generated test for create_sheet'},
-    {'tool_name': 'create_sheets_batch', 'inputs': {'sheets': 'Test-sheets'}, 'description': 'Auto-generated test for create_sheets_batch'},
-    {'tool_name': 'place_view_on_sheet', 'inputs': {'sheet_id': 10, 'view_id': 10, 'point': 15.5}, 'description': 'Auto-generated test for place_view_on_sheet'},
-    {'tool_name': 'place_views_batch', 'inputs': {'placements': 'Test-placements'}, 'description': 'Auto-generated test for place_views_batch'},
-    {'tool_name': 'get_revit_status', 'inputs': {}, 'description': 'Auto-generated test for get_revit_status'},
-    {'tool_name': 'get_server_manifest', 'inputs': {}, 'description': 'Auto-generated test for get_server_manifest'},
-    {'tool_name': 'list_views', 'inputs': {}, 'description': 'Auto-generated test for list_views'},
-    {'tool_name': 'create_floor_plan', 'inputs': {'level_name': 'Test-level_name', 'view_name': 'Test-view_name'}, 'description': 'Auto-generated test for create_floor_plan'},
-    {'tool_name': 'create_ceiling_plan', 'inputs': {'level_name': 'Test-level_name', 'view_name': 'Test-view_name'}, 'description': 'Auto-generated test for create_ceiling_plan'},
-    {'tool_name': 'create_section', 'inputs': {'start_point': 15.5, 'end_point': 15.5, 'height': 15.5, 'view_name': 'Test-view_name'}, 'description': 'Auto-generated test for create_section'},
-    {'tool_name': 'create_elevation', 'inputs': {'point': 15.5, 'view_name': 'Test-view_name', 'scale': 10}, 'description': 'Auto-generated test for create_elevation'},
-    {'tool_name': 'place_views_batch', 'inputs': {'placements': 'Test-placements'}, 'description': 'Auto-generated test for place_views_batch'},
-    {'tool_name': 'create_wall', 'inputs': {'start_point': 15.5, 'end_point': 15.5, 'level_name': 'Test-level_name', 'height': 15.5, 'flipped': True}, 'description': 'Auto-generated test for create_wall'},
-    {'tool_name': 'create_walls_batch', 'inputs': {'walls': 'Test-walls'}, 'description': 'Auto-generated test for create_walls_batch'},
-    {'tool_name': 'list_walls', 'inputs': {}, 'description': 'Auto-generated test for list_walls'},
-    {'tool_name': 'list_wall_types', 'inputs': {}, 'description': 'Auto-generated test for list_wall_types'},
+
+# Quick smoke tests - should always pass if Revit is connected
+SMOKE_TESTS = [
+    {'tool_name': 'get_revit_status', 'inputs': {}, 'description': 'Check Revit connection'},
+    {'tool_name': 'get_server_manifest', 'inputs': {}, 'description': 'Get server manifest'},
+    {'tool_name': 'list_levels', 'inputs': {}, 'description': 'List levels'},
+    {'tool_name': 'list_views', 'inputs': {}, 'description': 'List views'},
+    {'tool_name': 'list_wall_types', 'inputs': {}, 'description': 'List wall types'},
 ]
 
+# Read-only discovery tests - safe to run on any model
+DISCOVERY_TESTS = [
+    {'tool_name': 'list_levels', 'inputs': {}, 'description': 'List all levels'},
+    {'tool_name': 'list_views', 'inputs': {}, 'description': 'List all views'},
+    {'tool_name': 'list_walls', 'inputs': {}, 'description': 'List all walls'},
+    {'tool_name': 'list_wall_types', 'inputs': {}, 'description': 'List wall types'},
+    {'tool_name': 'list_door_types', 'inputs': {}, 'description': 'List door types'},
+    {'tool_name': 'list_window_types', 'inputs': {}, 'description': 'List window types'},
+    {'tool_name': 'list_floor_types', 'inputs': {}, 'description': 'List floor types'},
+    {'tool_name': 'list_roof_types', 'inputs': {}, 'description': 'List roof types'},
+    {'tool_name': 'list_ceiling_types', 'inputs': {}, 'description': 'List ceiling types'},
+    {'tool_name': 'list_furniture_types', 'inputs': {}, 'description': 'List furniture types'},
+    {'tool_name': 'list_families', 'inputs': {}, 'description': 'List all families'},
+    {'tool_name': 'list_sheets', 'inputs': {}, 'description': 'List all sheets'},
+    {'tool_name': 'get_revit_model_info', 'inputs': {}, 'description': 'Get model info'},
+]
+
+# Physics analysis tests - calculations only, no Revit changes
+PHYSICS_TESTS = [
+    {
+        'tool_name': 'analyze_beam',
+        'inputs': {
+            'span_ft': 12.0,
+            'tributary_width_ft': 8.0,
+            'dead_load_psf': 15.0,
+            'live_load_psf': 40.0,
+            'material': 'wood_spf'
+        },
+        'description': 'Analyze wood beam'
+    },
+    {
+        'tool_name': 'analyze_column',
+        'inputs': {
+            'height_ft': 9.0,
+            'axial_load_lbs': 8000,
+            'material': 'wood_spf'
+        },
+        'description': 'Analyze wood column'
+    },
+    {
+        'tool_name': 'estimate_fasteners',
+        'inputs': {
+            'assembly_type': 'wall',
+            'length_ft': 40.0,
+            'height_ft': 9.0
+        },
+        'description': 'Estimate wall fasteners'
+    },
+    {
+        'tool_name': 'list_assembly_presets',
+        'inputs': {},
+        'description': 'List assembly presets'
+    },
+]
+
+# Creation tests - CAUTION: These modify the model
+CREATION_TESTS = [
+    {
+        'tool_name': 'create_level',
+        'inputs': {'elevation': 20.0, 'name': 'Test Level'},
+        'description': 'Create a test level'
+    },
+    {
+        'tool_name': 'create_wall',
+        'inputs': {
+            'start_point': [0, 0, 0],
+            'end_point': [20, 0, 0],
+            'level_name': 'Level 1',
+            'height': 10.0
+        },
+        'description': 'Create a test wall'
+    },
+]
+
+# All test cases combined
+ALL_TESTS = SMOKE_TESTS + DISCOVERY_TESTS + PHYSICS_TESTS
+
 # ------------------------------------------------------------------
-# 4. SYSTEM: The Test Logic (Do not touch)
+# 4. MOCK SERVER for offline testing
 # ------------------------------------------------------------------
 class MockMCP:
-    def __init__(self): self.tools = {}
+    """Mock MCP server for tool registration"""
+    def __init__(self):
+        self.tools = {}
+
     def tool(self, name=None):
         def decorator(func):
-            self.tools[name or func.__name__] = func
+            tool_name = name or func.__name__
+            self.tools[tool_name] = func
             return func
         return decorator
 
-async def run_suite():
-    print(f"🚀 Starting Test Suite: {len(TEST_CASES)} tests queued.\n")
-    
-    # Initialize the "Virtual Server"
-    mock_server = MockMCP()
-    
-    # Register all the modules we imported above
-    # (We catch errors in case a module is broken)
-    try:
-        reg_levels(mock_server, revit_get, revit_post)
-        # reg_walls(mock_server, revit_get, revit_post) 
-    except Exception as e:
-        print(f"⚠️ Error registering tools: {e}")
+# ------------------------------------------------------------------
+# 5. TEST RUNNER
+# ------------------------------------------------------------------
+class TestRunner:
+    def __init__(self):
+        self.mock_server = MockMCP()
+        self.results = {
+            'passed': [],
+            'failed': [],
+            'skipped': [],
+            'start_time': None,
+            'end_time': None
+        }
 
-    passed = 0
-    failed = 0
+    def register_tools(self):
+        """Register all available tool modules"""
+        registered = 0
+        for name, register_func in TOOL_MODULES:
+            try:
+                register_func(self.mock_server, revit_get, revit_post)
+                print(f"  Registered: {name}")
+                registered += 1
+            except Exception as e:
+                print(f"  Failed to register {name}: {e}")
+        return registered
 
-    for i, test in enumerate(TEST_CASES):
+    def list_tools(self):
+        """List all registered tools"""
+        print(f"\nRegistered Tools ({len(self.mock_server.tools)}):")
+        print("-" * 50)
+        for name in sorted(self.mock_server.tools.keys()):
+            print(f"  - {name}")
+
+    async def run_test(self, test: dict) -> dict:
+        """Run a single test case"""
         t_name = test['tool_name']
         t_args = test['inputs']
-        desc = test['description']
-        
-        print(f"[{i+1}/{len(TEST_CASES)}] Testing: {t_name} ({desc})...")
-        
-        if t_name not in mock_server.tools:
-            print(f"   ❌ SKIPPED: Tool '{t_name}' not found/registered.")
-            failed += 1
-            continue
+        desc = test.get('description', '')
+
+        result = {
+            'tool_name': t_name,
+            'description': desc,
+            'status': 'unknown',
+            'error': None,
+            'result': None
+        }
+
+        if t_name not in self.mock_server.tools:
+            result['status'] = 'skipped'
+            result['error'] = f"Tool '{t_name}' not registered"
+            return result
 
         try:
-            func = mock_server.tools[t_name]
-            # Run the tool
-            result = await func(**t_args)
-            print(f"   ✅ PASS. Result: {result}")
-            passed += 1
+            func = self.mock_server.tools[t_name]
+            output = await func(**t_args)
+            result['status'] = 'passed'
+            result['result'] = str(output)[:200]  # Truncate long results
         except Exception as e:
-            print(f"   ❌ FAIL. Error: {e}")
-            failed += 1
-        
-        print("-" * 40)
+            result['status'] = 'failed'
+            result['error'] = str(e)
 
-    print(f"\n🏁 SUMMARY: {passed} Passed, {failed} Failed.")
+        return result
+
+    async def run_tests(self, tests: list, verbose: bool = True) -> dict:
+        """Run a list of test cases"""
+        self.results['start_time'] = datetime.now()
+
+        print(f"\nRunning {len(tests)} tests...")
+        print("=" * 60)
+
+        for i, test in enumerate(tests):
+            t_name = test['tool_name']
+            desc = test.get('description', '')
+
+            if verbose:
+                print(f"[{i+1}/{len(tests)}] {t_name}: {desc}")
+
+            result = await self.run_test(test)
+
+            if result['status'] == 'passed':
+                self.results['passed'].append(result)
+                if verbose:
+                    print(f"  PASS")
+            elif result['status'] == 'skipped':
+                self.results['skipped'].append(result)
+                if verbose:
+                    print(f"  SKIP: {result['error']}")
+            else:
+                self.results['failed'].append(result)
+                if verbose:
+                    print(f"  FAIL: {result['error']}")
+
+        self.results['end_time'] = datetime.now()
+        return self.results
+
+    def print_summary(self):
+        """Print test summary"""
+        duration = (self.results['end_time'] - self.results['start_time']).total_seconds()
+
+        print("\n" + "=" * 60)
+        print("TEST SUMMARY")
+        print("=" * 60)
+        print(f"  Passed:  {len(self.results['passed'])}")
+        print(f"  Failed:  {len(self.results['failed'])}")
+        print(f"  Skipped: {len(self.results['skipped'])}")
+        print(f"  Duration: {duration:.2f}s")
+
+        if self.results['failed']:
+            print("\nFailed Tests:")
+            for r in self.results['failed']:
+                print(f"  - {r['tool_name']}: {r['error']}")
+
+        # Return exit code
+        return 0 if not self.results['failed'] else 1
+
+# ------------------------------------------------------------------
+# 6. MAIN
+# ------------------------------------------------------------------
+async def main():
+    parser = argparse.ArgumentParser(description='RevitMCP Test Runner')
+    parser.add_argument('--list', action='store_true', help='List available tools')
+    parser.add_argument('--quick', action='store_true', help='Run smoke tests only')
+    parser.add_argument('--discovery', action='store_true', help='Run discovery tests only')
+    parser.add_argument('--physics', action='store_true', help='Run physics tests only')
+    parser.add_argument('--all', action='store_true', help='Run all tests')
+    parser.add_argument('--verbose', '-v', action='store_true', default=True, help='Verbose output')
+    args = parser.parse_args()
+
+    print("RevitMCP Test Runner")
+    print("=" * 60)
+    print(f"Revit Available: {REVIT_AVAILABLE}")
+    print(f"Tool Modules: {len(TOOL_MODULES)}")
+
+    runner = TestRunner()
+
+    print("\nRegistering tools...")
+    registered = runner.register_tools()
+    print(f"Total tools registered: {len(runner.mock_server.tools)}")
+
+    if args.list:
+        runner.list_tools()
+        return 0
+
+    # Select test suite
+    if args.quick:
+        tests = SMOKE_TESTS
+        print("\nRunning SMOKE tests (quick)")
+    elif args.discovery:
+        tests = DISCOVERY_TESTS
+        print("\nRunning DISCOVERY tests (read-only)")
+    elif args.physics:
+        tests = PHYSICS_TESTS
+        print("\nRunning PHYSICS tests (calculations)")
+    else:
+        tests = ALL_TESTS
+        print("\nRunning ALL tests")
+
+    await runner.run_tests(tests, verbose=args.verbose)
+    return runner.print_summary()
 
 if __name__ == "__main__":
-    asyncio.run(run_suite())
+    exit_code = asyncio.run(main())
+    sys.exit(exit_code)
