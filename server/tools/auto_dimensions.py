@@ -252,12 +252,37 @@ async def auto_dimension_walls(
     doors_response = await revit_post("/list_elements", {"category_name": "Doors", "level_name": level_name})
     windows_response = await revit_post("/list_elements", {"category_name": "Windows", "level_name": level_name})
 
-    # Handle list or dict responses
-    doors = doors_response if isinstance(doors_response, list) else doors_response.get("elements", [])
-    windows = windows_response if isinstance(windows_response, list) else windows_response.get("elements", [])
+    print(f"   [DIM] Doors response type: {type(doors_response).__name__}")
+    print(f"   [DIM] Windows response type: {type(windows_response).__name__}")
 
-    door_ids = [d.get("id") for d in doors if d.get("id")]
-    window_ids = [w.get("id") for w in windows if w.get("id")]
+    # Handle list or dict responses
+    if isinstance(doors_response, list):
+        doors = doors_response
+    elif isinstance(doors_response, dict):
+        doors = doors_response.get("elements", doors_response.get("doors", []))
+        if doors_response.get("status") == "error":
+            print(f"   [DIM] Doors error: {doors_response.get('message')}")
+            doors = []
+    else:
+        doors = []
+
+    if isinstance(windows_response, list):
+        windows = windows_response
+    elif isinstance(windows_response, dict):
+        windows = windows_response.get("elements", windows_response.get("windows", []))
+        if windows_response.get("status") == "error":
+            print(f"   [DIM] Windows error: {windows_response.get('message')}")
+            windows = []
+    else:
+        windows = []
+
+    print(f"   [DIM] Found {len(doors)} doors, {len(windows)} windows")
+
+    door_ids = [d.get("id") or d.get("element_id") for d in doors if d.get("id") or d.get("element_id")]
+    window_ids = [w.get("id") or w.get("element_id") for w in windows if w.get("id") or w.get("element_id")]
+
+    print(f"   [DIM] Door IDs: {door_ids}")
+    print(f"   [DIM] Window IDs: {window_ids}")
 
     # Step 6: Create horizontal dimensions (below south wall)
     horiz_walls = grouped["horizontal"]
@@ -592,7 +617,14 @@ async def auto_dimension_openings(
             "category_name": "Doors",
             "level_name": level_name
         })
-        doors_list = doors_response if isinstance(doors_response, list) else doors_response.get("elements", [])
+        print(f"   [DIM-OPEN] Doors response: {type(doors_response).__name__}")
+        if isinstance(doors_response, list):
+            doors_list = doors_response
+        elif isinstance(doors_response, dict):
+            doors_list = doors_response.get("elements", doors_response.get("doors", []))
+        else:
+            doors_list = []
+        print(f"   [DIM-OPEN] Found {len(doors_list)} doors")
         for door in doors_list:
             door["opening_type"] = "door"
             openings.append(door)
@@ -602,21 +634,33 @@ async def auto_dimension_openings(
             "category_name": "Windows",
             "level_name": level_name
         })
-        windows_list = windows_response if isinstance(windows_response, list) else windows_response.get("elements", [])
+        print(f"   [DIM-OPEN] Windows response: {type(windows_response).__name__}")
+        if isinstance(windows_response, list):
+            windows_list = windows_response
+        elif isinstance(windows_response, dict):
+            windows_list = windows_response.get("elements", windows_response.get("windows", []))
+        else:
+            windows_list = []
+        print(f"   [DIM-OPEN] Found {len(windows_list)} windows")
         for window in windows_list:
             window["opening_type"] = "window"
             openings.append(window)
 
     results["openings_found"] = len(openings)
+    print(f"   [DIM-OPEN] Total openings: {len(openings)}")
 
     # Step 5: Group openings by host wall
     wall_openings = {}
     for opening in openings:
-        host_id = opening.get("host_id") or opening.get("wall_id")
+        host_id = opening.get("host_id") or opening.get("wall_id") or opening.get("host")
+        opening_id = opening.get("id") or opening.get("element_id")
+        print(f"   [DIM-OPEN] Opening {opening_id}: host_id={host_id}, keys={list(opening.keys())}")
         if host_id:
             if host_id not in wall_openings:
                 wall_openings[host_id] = []
             wall_openings[host_id].append(opening)
+
+    print(f"   [DIM-OPEN] Openings grouped by {len(wall_openings)} walls")
 
     # Step 6: Create chain dimensions for each wall with openings
     for wall in walls:
