@@ -146,15 +146,28 @@ async def get_or_create_floor_plan_view(level_name: str) -> Optional[int]:
     # Handle list response
     views = views_response if isinstance(views_response, list) else views_response.get("views", [])
 
-    # Look for a FloorPlan view matching the level name (flexible matching)
+    # Look for a FloorPlan view matching the level name (strict matching)
     level_lower = level_name.lower().strip()
+
+    # First pass: exact match
     for view in views:
         view_type = view.get("type", "").lower()
-        view_name = view.get("name", "").lower()
-        # Match if it's a floor plan AND contains the level name
+        view_name = view.get("name", "").lower().strip()
         if "floorplan" in view_type.replace(" ", "") or view_type == "floorplan":
-            if level_lower in view_name or view_name == level_lower:
-                print(f"   [DIM] Found existing view: {view.get('name')} (ID: {view.get('id')})")
+            # Exact match or view name equals level name
+            if view_name == level_lower:
+                print(f"   [DIM] Found exact view match: {view.get('name')} (ID: {view.get('id')})")
+                return view.get("id")
+
+    # Second pass: level name at word boundary (avoid "Level 1" matching "Level 10")
+    import re
+    level_pattern = re.compile(r'\b' + re.escape(level_lower) + r'\b', re.IGNORECASE)
+    for view in views:
+        view_type = view.get("type", "").lower()
+        view_name = view.get("name", "")
+        if "floorplan" in view_type.replace(" ", "") or view_type == "floorplan":
+            if level_pattern.search(view_name):
+                print(f"   [DIM] Found view: {view.get('name')} (ID: {view.get('id')})")
                 return view.get("id")
 
     # No existing view found, create one
@@ -222,16 +235,27 @@ async def auto_dimension_walls(
             level_name = sorted_levels[0].get("name", "Level 1")
             results["level"] = level_name
 
-    # Step 2: Get all walls on level
+    # Step 2: Get all walls and filter by level
     walls_response = await revit_get("/list_walls")
 
     # Handle both list and dict responses
     if isinstance(walls_response, list):
-        walls = walls_response
+        all_walls = walls_response
     elif walls_response.get("status") == "error":
         return format_response({"success": False, "error": f"Could not get walls: {walls_response.get('message')}"})
     else:
-        walls = walls_response.get("walls", [])
+        all_walls = walls_response.get("walls", [])
+
+    # Filter walls by level (case-insensitive match)
+    level_lower = level_name.lower().strip()
+    walls = []
+    for wall in all_walls:
+        wall_level = wall.get("level", wall.get("level_name", "")).lower().strip()
+        if wall_level == level_lower or level_lower in wall_level:
+            walls.append(wall)
+
+    print(f"   [DIM] Filtered {len(walls)} walls on '{level_name}' from {len(all_walls)} total walls")
+
     if not walls:
         return format_response({"success": False, "error": f"No walls found on {level_name}"})
 
@@ -593,12 +617,22 @@ async def auto_dimension_openings(
             level_name = sorted_levels[0].get("name", "Level 1")
             results["level"] = level_name
 
-    # Step 2: Get walls
+    # Step 2: Get walls and filter by level
     walls_response = await revit_get("/list_walls")
     if isinstance(walls_response, list):
-        walls = walls_response
+        all_walls = walls_response
     else:
-        walls = walls_response.get("walls", [])
+        all_walls = walls_response.get("walls", [])
+
+    # Filter by level
+    level_lower = level_name.lower().strip()
+    walls = []
+    for wall in all_walls:
+        wall_level = wall.get("level", wall.get("level_name", "")).lower().strip()
+        if wall_level == level_lower or level_lower in wall_level:
+            walls.append(wall)
+
+    print(f"   [DIM-OPEN] Filtered {len(walls)} walls on '{level_name}' from {len(all_walls)} total")
 
     if wall_ids:
         walls = [w for w in walls if w.get("id") in wall_ids]
