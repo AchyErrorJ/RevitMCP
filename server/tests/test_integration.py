@@ -625,6 +625,970 @@ class TestNewToolDiscovery:
 
 
 # =============================================================================
+# TEST 11: CORE GEOMETRY TOOLS (Creation - Modifies Model)
+# =============================================================================
+
+@pytest.mark.slow
+class TestCoreGeometry:
+    """
+    Test core geometry creation tools - CAUTION: These modify the model!
+    Only run on test models, not production files.
+    """
+
+    @pytest.mark.asyncio
+    async def test_create_floor(self, skip_if_no_revit):
+        """Create a floor from boundary points"""
+        payload = {
+            "points": [
+                [500, 500, 0],
+                [520, 500, 0],
+                [520, 515, 0],
+                [500, 515, 0]
+            ],
+            "level_name": "Level 1"
+        }
+        result = await revit_post("/create_floor/", payload)
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        # Should succeed or return a meaningful error
+        assert "status" in data or "id" in data or "error" in str(data).lower()
+
+    @pytest.mark.asyncio
+    async def test_create_floor_with_type(self, skip_if_no_revit):
+        """Create a floor with specified type"""
+        payload = {
+            "points": [
+                [550, 500, 0],
+                [570, 500, 0],
+                [570, 515, 0],
+                [550, 515, 0]
+            ],
+            "level_name": "Level 1",
+            "floor_type": "Generic - 12\""
+        }
+        result = await revit_post("/create_floor/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_roof(self, skip_if_no_revit):
+        """Create a roof from footprint boundary"""
+        payload = {
+            "points": [
+                [600, 500, 0],
+                [640, 500, 0],
+                [640, 530, 0],
+                [600, 530, 0]
+            ],
+            "level_name": "Level 1",
+            "slope_degrees": 0.0
+        }
+        result = await revit_post("/create_roof/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_roof_with_slope(self, skip_if_no_revit):
+        """Create a sloped roof"""
+        payload = {
+            "points": [
+                [650, 500, 0],
+                [690, 500, 0],
+                [690, 530, 0],
+                [650, 530, 0]
+            ],
+            "level_name": "Level 1",
+            "slope_degrees": 30.0
+        }
+        result = await revit_post("/create_roof/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_room(self, skip_if_no_revit):
+        """Create a room at a specific point"""
+        payload = {
+            "level_name": "Level 1",
+            "point": [510, 507, 0],
+            "name": "Test Room",
+            "number": "T101",
+            "auto_tag": True
+        }
+        result = await revit_post("/create_room/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_rooms_batch(self, skip_if_no_revit):
+        """Create multiple rooms in one transaction"""
+        payload = [
+            {"level_name": "Level 1", "point": [560, 507, 0], "name": "Living Room", "number": "T102"},
+            {"level_name": "Level 1", "point": [610, 507, 0], "name": "Bedroom", "number": "T103"}
+        ]
+        result = await revit_post("/create_rooms_batch/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_directshape_mass(self, skip_if_no_revit):
+        """Create a 3D mass by extrusion"""
+        payload = {
+            "points": [
+                [700, 500, 0],
+                [720, 500, 0],
+                [720, 520, 0],
+                [700, 520, 0]
+            ],
+            "height": 15.0,
+            "category_name": "Generic Models",
+            "base_offset": 0.0
+        }
+        result = await revit_post("/create_directshape_mass/", payload)
+        assert result is not None
+
+
+# =============================================================================
+# TEST 12: HOSTED ELEMENT PLACEMENT (Doors/Windows)
+# =============================================================================
+
+@pytest.mark.slow
+class TestHostedElements:
+    """
+    Test door and window placement - requires existing walls.
+    Run after TestCreation to ensure walls exist.
+    """
+
+    @pytest.mark.asyncio
+    async def test_list_doors_in_model(self, skip_if_no_revit):
+        """List existing doors in the model"""
+        result = await revit_get("/doors/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_windows_in_model(self, skip_if_no_revit):
+        """List existing windows in the model"""
+        result = await revit_get("/windows/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_place_door_requires_host(self, skip_if_no_revit):
+        """Verify place_door requires a valid host wall"""
+        payload = {
+            "host_id": 999999999,  # Invalid host
+            "point": [10, 0, 3],
+            "family_name": "Single-Flush",
+            "type_name": "36\" x 84\""
+        }
+        result = await revit_post("/place_door/", payload)
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        # Should return an error for invalid host
+        assert "error" in str(data).lower() or "not found" in str(data).lower()
+
+    @pytest.mark.asyncio
+    async def test_place_window_requires_host(self, skip_if_no_revit):
+        """Verify place_window requires a valid host wall"""
+        payload = {
+            "host_id": 999999999,  # Invalid host
+            "point": [15, 0, 4],
+            "family_name": "Fixed",
+            "type_name": "36\" x 48\""
+        }
+        result = await revit_post("/place_window/", payload)
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        # Should return an error for invalid host
+        assert "error" in str(data).lower() or "not found" in str(data).lower()
+
+    @pytest.mark.asyncio
+    async def test_place_family_freestanding(self, skip_if_no_revit):
+        """Place a freestanding family (furniture)"""
+        payload = {
+            "family_name": "Desk",
+            "type_name": "60\" x 30\"",
+            "point": [510, 510, 0],
+            "level_name": "Level 1"
+        }
+        result = await revit_post("/place_family/", payload)
+        # May fail if family not loaded, but should not crash
+        assert result is not None
+
+
+# =============================================================================
+# TEST 13: WALL TYPE & ASSEMBLY TOOLS
+# =============================================================================
+
+class TestWallAssembly:
+    """Test wall type creation and assembly tools"""
+
+    @pytest.mark.asyncio
+    async def test_list_wall_type_layers(self, skip_if_no_revit):
+        """Get layer structure of a wall type"""
+        payload = {"wall_type_name": "Generic - 8\""}
+        result = await revit_post("/get_wall_type_layers/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_duplicate_wall_type(self, skip_if_no_revit):
+        """Duplicate an existing wall type"""
+        payload = {
+            "source_name": "Generic - 8\"",
+            "new_name": "Test Wall Type - DELETE ME",
+            "layer_overrides": []
+        }
+        result = await revit_post("/duplicate_wall_type/", payload)
+        assert result is not None
+
+
+# =============================================================================
+# TEST 14: ANNOTATION TOOLS (Views, Sheets, Dimensions)
+# =============================================================================
+
+@pytest.mark.slow
+class TestAnnotationTools:
+    """Test annotation and documentation tools"""
+
+    @pytest.mark.asyncio
+    async def test_create_section(self, skip_if_no_revit):
+        """Create a section view"""
+        payload = {
+            "start_point": [0, 20, 0],
+            "end_point": [40, 20, 0],
+            "height": 15.0,
+            "view_name": "Test Section - DELETE ME"
+        }
+        result = await revit_post("/create_section/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_elevation(self, skip_if_no_revit):
+        """Create an elevation view"""
+        payload = {
+            "point": [20, 0, 0],
+            "view_name": "Test Elevation - DELETE ME",
+            "scale": 48
+        }
+        result = await revit_post("/create_elevation/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_ceiling_plan(self, skip_if_no_revit):
+        """Create a reflected ceiling plan"""
+        payload = {
+            "level_name": "Level 1",
+            "view_name": "Test RCP - DELETE ME"
+        }
+        result = await revit_post("/create_rcp/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_sheet(self, skip_if_no_revit):
+        """Create a new sheet"""
+        payload = {
+            "name": "Test Sheet - DELETE ME",
+            "number": "T999"
+        }
+        result = await revit_post("/create_sheet/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_grids_batch(self, skip_if_no_revit):
+        """Create multiple grids"""
+        payload = [
+            {"start_point": [0, 0, 0], "end_point": [0, 50, 0], "name": "T1"},
+            {"start_point": [20, 0, 0], "end_point": [20, 50, 0], "name": "T2"}
+        ]
+        result = await revit_post("/create_grids_batch/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_reference_plane(self, skip_if_no_revit):
+        """Create a reference plane"""
+        payload = {
+            "start_point": [0, 0, 0],
+            "end_point": [50, 0, 0],
+            "name": "Test Ref Plane"
+        }
+        result = await revit_post("/create_reference_plane/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_text_note(self, skip_if_no_revit):
+        """Create a text note"""
+        payload = [{"text": "Test Note", "point": [10, 10, 0]}]
+        result = await revit_post("/create_text_notes_batch/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_room_separation_lines(self, skip_if_no_revit):
+        """Create room separation lines"""
+        payload = {
+            "lines": [
+                {"start_point": [10, 10, 0], "end_point": [10, 20, 0]},
+                {"start_point": [10, 20, 0], "end_point": [20, 20, 0]}
+            ],
+            "level_name": "Level 1"
+        }
+        result = await revit_post("/create_separation_lines/", payload)
+        assert result is not None
+
+
+# =============================================================================
+# TEST 15: ANNOTATION TOOL MODULE IMPORTS (Offline)
+# =============================================================================
+
+class TestAnnotationModuleImports:
+    """Test annotation tool module imports - no Revit needed"""
+
+    def test_annotation_tools_import(self):
+        """Verify annotation_tools module imports"""
+        from tools import annotation_tools
+        assert hasattr(annotation_tools, 'create_section')
+        assert hasattr(annotation_tools, 'create_elevation')
+        assert hasattr(annotation_tools, 'create_dimension')
+        assert hasattr(annotation_tools, 'create_tag')
+        assert hasattr(annotation_tools, 'create_sheet')
+
+    def test_annotation_tools_registered(self):
+        """Verify annotation tools are in registry"""
+        from tools import TOOL_FUNCTIONS
+        expected = [
+            'create_section', 'create_elevation', 'create_dimension',
+            'create_tag', 'create_sheet', 'create_grids_batch',
+            'place_view_on_sheet', 'create_text_note'
+        ]
+        for tool in expected:
+            assert tool in TOOL_FUNCTIONS, f"{tool} not registered"
+
+
+# =============================================================================
+# TEST 16: AUTO DIMENSION TOOLS (Offline)
+# =============================================================================
+
+class TestAutoDimensionModuleImports:
+    """Test auto dimension module - no Revit needed"""
+
+    def test_auto_dimension_tools_import(self):
+        """Verify auto_dimensions module imports"""
+        from tools import auto_dimensions
+        assert hasattr(auto_dimensions, 'auto_dimension_walls')
+        assert hasattr(auto_dimensions, 'auto_dimension_rooms')
+        assert hasattr(auto_dimensions, 'auto_dimension_openings')
+        assert hasattr(auto_dimensions, 'auto_dimension_all')
+
+    def test_auto_dimension_helpers(self):
+        """Verify helper functions exist"""
+        from tools import auto_dimensions
+        assert hasattr(auto_dimensions, 'group_walls_by_orientation')
+        assert hasattr(auto_dimensions, 'calculate_dimension_extents')
+        assert hasattr(auto_dimensions, 'get_or_create_floor_plan_view')
+
+    def test_group_walls_by_orientation(self):
+        """Test wall grouping logic"""
+        from tools.auto_dimensions import group_walls_by_orientation
+        test_walls = [
+            {"id": 1, "start_point": [0, 0, 0], "end_point": [20, 0, 0]},   # Horizontal
+            {"id": 2, "start_point": [20, 0, 0], "end_point": [20, 15, 0]}, # Vertical
+        ]
+        result = group_walls_by_orientation(test_walls)
+        assert len(result["horizontal"]) == 1
+        assert len(result["vertical"]) == 1
+
+    def test_calculate_dimension_extents(self):
+        """Test bounding box calculation"""
+        from tools.auto_dimensions import calculate_dimension_extents
+        test_walls = [
+            {"start_point": [0, 0, 0], "end_point": [20, 0, 0]},
+            {"start_point": [0, 15, 0], "end_point": [20, 15, 0]},
+        ]
+        extents = calculate_dimension_extents(test_walls)
+        assert extents["min_x"] == 0
+        assert extents["max_x"] == 20
+        assert extents["min_y"] == 0
+        assert extents["max_y"] == 15
+
+    def test_tools_registered(self):
+        """Verify tools are in registry"""
+        from tools import TOOL_FUNCTIONS
+        expected = ['auto_dimension_walls', 'auto_dimension_rooms',
+                   'auto_dimension_openings', 'auto_dimension_all']
+        for tool in expected:
+            assert tool in TOOL_FUNCTIONS, f"{tool} not registered"
+
+
+# =============================================================================
+# TEST 17: AUTO DIMENSION TOOLS (Live - Requires Revit)
+# =============================================================================
+
+@pytest.mark.slow
+class TestAutoDimensionLive:
+    """Test auto dimension tools with Revit - modifies model"""
+
+    @pytest.mark.asyncio
+    async def test_auto_dimension_walls(self, skip_if_no_revit):
+        """Test wall auto-dimensioning"""
+        from tools.auto_dimensions import auto_dimension_walls
+        result = await auto_dimension_walls(level_name="Level 1")
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        # Should return a structured response
+        assert "success" in data or "error" in str(data).lower()
+
+    @pytest.mark.asyncio
+    async def test_auto_dimension_all(self, skip_if_no_revit):
+        """Test complete auto-dimensioning"""
+        from tools.auto_dimensions import auto_dimension_all
+        result = await auto_dimension_all(level_name="Level 1")
+        assert result is not None
+        data = json.loads(result) if isinstance(result, str) else result
+        # Should include all three dimension types
+        assert "wall_dimensions" in data or "error" in str(data).lower()
+
+
+# =============================================================================
+# TEST 18: STRUCTURAL TOOLS (Offline)
+# =============================================================================
+
+class TestStructuralModuleImports:
+    """Test structural tool module - no Revit needed"""
+
+    def test_structural_tools_import(self):
+        """Verify structural_tools module imports"""
+        from tools import structural_tools
+        # Beams
+        assert hasattr(structural_tools, 'create_beam')
+        assert hasattr(structural_tools, 'create_beams_batch')
+        assert hasattr(structural_tools, 'create_beam_system')
+        # Columns
+        assert hasattr(structural_tools, 'create_column')
+        assert hasattr(structural_tools, 'create_columns_batch')
+        # Braces
+        assert hasattr(structural_tools, 'create_brace')
+        assert hasattr(structural_tools, 'create_x_bracing')
+        # Foundations
+        assert hasattr(structural_tools, 'create_isolated_foundation')
+        assert hasattr(structural_tools, 'create_wall_foundation')
+        assert hasattr(structural_tools, 'create_slab_foundation')
+
+    def test_structural_discovery_tools(self):
+        """Verify discovery tools exist"""
+        from tools import structural_tools
+        assert hasattr(structural_tools, 'list_beam_types')
+        assert hasattr(structural_tools, 'list_column_types')
+        assert hasattr(structural_tools, 'list_brace_types')
+        assert hasattr(structural_tools, 'list_foundation_types')
+
+    def test_structural_connections(self):
+        """Verify connection tools exist"""
+        from tools import structural_tools
+        assert hasattr(structural_tools, 'create_beam_to_column_connection')
+        assert hasattr(structural_tools, 'create_beam_to_beam_connection')
+
+    def test_structural_tools_registered(self):
+        """Verify tools are in registry"""
+        from tools import TOOL_FUNCTIONS
+        expected = [
+            'create_beam', 'create_column', 'create_brace',
+            'create_isolated_foundation', 'list_beam_types',
+            'modify_beam', 'create_x_bracing'
+        ]
+        for tool in expected:
+            assert tool in TOOL_FUNCTIONS, f"{tool} not registered"
+
+
+# =============================================================================
+# TEST 19: STRUCTURAL TOOLS (Live - Requires Revit)
+# =============================================================================
+
+@pytest.mark.slow
+class TestStructuralLive:
+    """Test structural tools with Revit - modifies model"""
+
+    @pytest.mark.asyncio
+    async def test_list_beam_types(self, skip_if_no_revit):
+        """List beam types"""
+        result = await revit_get("/list_beam_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_column_types(self, skip_if_no_revit):
+        """List column types"""
+        result = await revit_get("/list_column_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_beam(self, skip_if_no_revit):
+        """Create a beam"""
+        payload = {
+            "start_point": [800, 0, 0],
+            "end_point": [820, 0, 0],
+            "level_name": "Level 1"
+        }
+        result = await revit_post("/create_beam/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_column(self, skip_if_no_revit):
+        """Create a column"""
+        payload = {
+            "location": [850, 0, 0],
+            "base_level_name": "Level 1",
+            "height": 10.0
+        }
+        result = await revit_post("/create_column/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_brace(self, skip_if_no_revit):
+        """Create a brace"""
+        payload = {
+            "start_point": [860, 0, 0],
+            "end_point": [870, 0, 10],
+            "level_name": "Level 1"
+        }
+        result = await revit_post("/create_brace/", payload)
+        assert result is not None
+
+
+# =============================================================================
+# TEST 20: STAIR TOOLS (Offline)
+# =============================================================================
+
+class TestStairModuleImports:
+    """Test stair tool module - no Revit needed"""
+
+    def test_stair_tools_import(self):
+        """Verify stair_tools module imports"""
+        from tools import stair_tools
+        # Stair creation
+        assert hasattr(stair_tools, 'create_stair_by_run')
+        assert hasattr(stair_tools, 'create_u_shaped_stair')
+        assert hasattr(stair_tools, 'create_l_shaped_stair')
+        assert hasattr(stair_tools, 'create_spiral_stair')
+        assert hasattr(stair_tools, 'create_stair_by_sketch')
+
+    def test_railing_tools(self):
+        """Verify railing tools exist"""
+        from tools import stair_tools
+        assert hasattr(stair_tools, 'create_railing')
+        assert hasattr(stair_tools, 'create_railing_on_floor_edge')
+        assert hasattr(stair_tools, 'modify_railing')
+
+    def test_discovery_tools(self):
+        """Verify discovery tools exist"""
+        from tools import stair_tools
+        assert hasattr(stair_tools, 'list_stair_types')
+        assert hasattr(stair_tools, 'list_railing_types')
+        assert hasattr(stair_tools, 'list_stairs')
+        assert hasattr(stair_tools, 'list_railings')
+
+    def test_code_compliance_tool(self):
+        """Verify code compliance tool exists"""
+        from tools import stair_tools
+        assert hasattr(stair_tools, 'check_stair_code_compliance')
+
+    def test_stair_tools_registered(self):
+        """Verify tools are in registry"""
+        from tools import TOOL_FUNCTIONS
+        expected = [
+            'create_stair_by_run', 'create_railing', 'list_stair_types',
+            'check_stair_code_compliance', 'create_spiral_stair'
+        ]
+        for tool in expected:
+            assert tool in TOOL_FUNCTIONS, f"{tool} not registered"
+
+
+# =============================================================================
+# TEST 21: STAIR TOOLS (Live - Requires Revit)
+# =============================================================================
+
+@pytest.mark.slow
+class TestStairLive:
+    """Test stair tools with Revit - modifies model"""
+
+    @pytest.mark.asyncio
+    async def test_list_stair_types(self, skip_if_no_revit):
+        """List stair types"""
+        result = await revit_get("/list_stair_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_railing_types(self, skip_if_no_revit):
+        """List railing types"""
+        result = await revit_get("/list_railing_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_stair_by_run(self, skip_if_no_revit):
+        """Create a straight stair"""
+        payload = {
+            "base_level_name": "Level 1",
+            "top_level_name": "Level 2",
+            "start_point": [100, 100, 0],
+            "end_point": [115, 100, 0],
+            "width": 3.0
+        }
+        result = await revit_post("/create_stair_by_run/", payload)
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_railing(self, skip_if_no_revit):
+        """Create a railing"""
+        payload = {
+            "path_points": [[200, 100, 0], [210, 100, 0], [210, 110, 0]],
+            "level_name": "Level 1"
+        }
+        result = await revit_post("/create_railing/", payload)
+        assert result is not None
+
+
+# =============================================================================
+# TEST 22: CURTAIN WALL TOOLS (Offline)
+# =============================================================================
+
+class TestCurtainWallModuleImports:
+    """Test curtain wall tool module - no Revit needed"""
+
+    def test_curtain_wall_creation_tools(self):
+        """Verify creation tools exist"""
+        from tools import curtain_wall_tools
+        assert hasattr(curtain_wall_tools, 'create_curtain_wall')
+        assert hasattr(curtain_wall_tools, 'create_curtain_wall_by_profile')
+        assert hasattr(curtain_wall_tools, 'create_curved_curtain_wall')
+
+    def test_curtain_system_tools(self):
+        """Verify curtain system tools exist"""
+        from tools import curtain_wall_tools
+        assert hasattr(curtain_wall_tools, 'create_curtain_system_by_face')
+        assert hasattr(curtain_wall_tools, 'create_curtain_system_by_extrusion')
+
+    def test_grid_operations(self):
+        """Verify grid operation tools exist"""
+        from tools import curtain_wall_tools
+        assert hasattr(curtain_wall_tools, 'add_curtain_grid_line')
+        assert hasattr(curtain_wall_tools, 'add_curtain_grid_lines_evenly')
+        assert hasattr(curtain_wall_tools, 'set_curtain_grid_pattern')
+
+    def test_mullion_operations(self):
+        """Verify mullion tools exist"""
+        from tools import curtain_wall_tools
+        assert hasattr(curtain_wall_tools, 'add_mullion')
+        assert hasattr(curtain_wall_tools, 'add_all_mullions')
+        assert hasattr(curtain_wall_tools, 'change_mullion_type')
+
+    def test_panel_operations(self):
+        """Verify panel tools exist"""
+        from tools import curtain_wall_tools
+        assert hasattr(curtain_wall_tools, 'list_curtain_panels')
+        assert hasattr(curtain_wall_tools, 'change_curtain_panel_type')
+        assert hasattr(curtain_wall_tools, 'replace_panel_with_door')
+
+    def test_curtain_wall_tools_registered(self):
+        """Verify tools are in registry"""
+        from tools import TOOL_FUNCTIONS
+        expected = [
+            'create_curtain_wall', 'add_mullion', 'add_curtain_grid_line',
+            'list_curtain_wall_types', 'list_mullion_types'
+        ]
+        for tool in expected:
+            assert tool in TOOL_FUNCTIONS, f"{tool} not registered"
+
+
+# =============================================================================
+# TEST 23: CURTAIN WALL TOOLS (Live - Requires Revit)
+# =============================================================================
+
+@pytest.mark.slow
+class TestCurtainWallLive:
+    """Test curtain wall tools with Revit - modifies model"""
+
+    @pytest.mark.asyncio
+    async def test_list_curtain_wall_types(self, skip_if_no_revit):
+        """List curtain wall types"""
+        result = await revit_get("/list_curtain_wall_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_list_mullion_types(self, skip_if_no_revit):
+        """List mullion types"""
+        result = await revit_get("/list_mullion_types/")
+        assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_create_curtain_wall(self, skip_if_no_revit):
+        """Create a curtain wall"""
+        payload = {
+            "start_point": [300, 0, 0],
+            "end_point": [330, 0, 0],
+            "level_name": "Level 1",
+            "height": 12.0
+        }
+        result = await revit_post("/create_curtain_wall/", payload)
+        assert result is not None
+
+
+# =============================================================================
+# TEST 24: EXPORT TOOLS (Offline)
+# =============================================================================
+
+class TestExportModuleImports:
+    """Test export tool module - no Revit needed"""
+
+    def test_dwg_export_tools(self):
+        """Verify DWG export tools exist"""
+        from tools import export_tools
+        assert hasattr(export_tools, 'export_dwg')
+        assert hasattr(export_tools, 'export_dwg_sheets')
+        assert hasattr(export_tools, 'list_dwg_export_setups')
+
+    def test_pdf_export_tools(self):
+        """Verify PDF export tools exist"""
+        from tools import export_tools
+        assert hasattr(export_tools, 'export_pdf')
+        assert hasattr(export_tools, 'export_sheets_to_pdf')
+        assert hasattr(export_tools, 'print_to_pdf')
+
+    def test_ifc_export_tools(self):
+        """Verify IFC export tools exist"""
+        from tools import export_tools
+        assert hasattr(export_tools, 'export_ifc')
+        assert hasattr(export_tools, 'export_ifc_with_mapping')
+
+    def test_image_export_tools(self):
+        """Verify image export tools exist"""
+        from tools import export_tools
+        assert hasattr(export_tools, 'export_image')
+        assert hasattr(export_tools, 'export_images_batch')
+
+    def test_3d_model_export_tools(self):
+        """Verify 3D model export tools exist"""
+        from tools import export_tools
+        assert hasattr(export_tools, 'export_fbx')
+        assert hasattr(export_tools, 'export_sat')
+
+    def test_schedule_export_tools(self):
+        """Verify schedule export tools exist"""
+        from tools import export_tools
+        assert hasattr(export_tools, 'export_schedule_to_csv')
+        assert hasattr(export_tools, 'export_schedule_to_excel')
+
+    def test_export_tools_registered(self):
+        """Verify tools are in registry"""
+        from tools import TOOL_FUNCTIONS
+        expected = [
+            'export_dwg', 'export_pdf', 'export_ifc',
+            'export_image', 'export_fbx', 'export_schedule_to_csv'
+        ]
+        for tool in expected:
+            assert tool in TOOL_FUNCTIONS, f"{tool} not registered"
+
+
+# =============================================================================
+# TEST 25: DETAIL TOOLS MODULE
+# =============================================================================
+
+class TestDetailModuleImports:
+    """Test detail tool module - no Revit needed"""
+
+    def test_detail_line_tools(self):
+        """Verify detail line tools exist"""
+        from tools import detail_tools
+        assert hasattr(detail_tools, 'create_detail_line')
+        assert hasattr(detail_tools, 'create_detail_lines_batch')
+        assert hasattr(detail_tools, 'create_detail_arc')
+        assert hasattr(detail_tools, 'create_detail_circle')
+        assert hasattr(detail_tools, 'create_detail_rectangle')
+        assert hasattr(detail_tools, 'create_detail_polyline')
+
+    def test_filled_region_tools(self):
+        """Verify filled region tools exist"""
+        from tools import detail_tools
+        assert hasattr(detail_tools, 'list_filled_region_types')
+        assert hasattr(detail_tools, 'create_filled_region')
+        assert hasattr(detail_tools, 'create_filled_region_with_openings')
+        assert hasattr(detail_tools, 'create_masking_region')
+
+    def test_drafting_view_tools(self):
+        """Verify drafting view tools exist"""
+        from tools import detail_tools
+        assert hasattr(detail_tools, 'list_drafting_views')
+        assert hasattr(detail_tools, 'create_drafting_view')
+        assert hasattr(detail_tools, 'import_drafting_view')
+
+    def test_detail_group_tools(self):
+        """Verify detail group tools exist"""
+        from tools import detail_tools
+        assert hasattr(detail_tools, 'list_detail_groups')
+        assert hasattr(detail_tools, 'create_detail_group')
+        assert hasattr(detail_tools, 'place_detail_group')
+
+    def test_line_modification_tools(self):
+        """Verify line modification tools exist"""
+        from tools import detail_tools
+        assert hasattr(detail_tools, 'change_line_style')
+        assert hasattr(detail_tools, 'offset_detail_line')
+        assert hasattr(detail_tools, 'trim_extend_detail_lines')
+
+    def test_break_line_tools(self):
+        """Verify break line tools exist"""
+        from tools import detail_tools
+        assert hasattr(detail_tools, 'place_break_line')
+        assert hasattr(detail_tools, 'place_insulation')
+
+    def test_pattern_tools(self):
+        """Verify pattern listing tools exist"""
+        from tools import detail_tools
+        assert hasattr(detail_tools, 'list_line_styles')
+        assert hasattr(detail_tools, 'list_line_patterns')
+        assert hasattr(detail_tools, 'list_fill_patterns')
+
+    def test_detail_component_tools(self):
+        """Verify detail component tools exist"""
+        from tools import detail_tools
+        assert hasattr(detail_tools, 'list_detail_component_families')
+        assert hasattr(detail_tools, 'place_detail_component')
+        assert hasattr(detail_tools, 'place_repeating_detail')
+
+    def test_detail_tools_registered(self):
+        """Verify tools are in registry"""
+        from tools import TOOL_FUNCTIONS
+        expected = [
+            'create_detail_line', 'create_filled_region', 'create_drafting_view',
+            'list_line_styles', 'place_detail_component', 'change_line_style'
+        ]
+        for tool in expected:
+            assert tool in TOOL_FUNCTIONS, f"{tool} not registered"
+
+
+# =============================================================================
+# TEST 26: VIEW FILTER TOOLS MODULE
+# =============================================================================
+
+class TestViewFilterModuleImports:
+    """Test view filter tool module - no Revit needed"""
+
+    def test_filter_discovery_tools(self):
+        """Verify filter discovery tools exist"""
+        from tools import view_filter_tools
+        assert hasattr(view_filter_tools, 'list_view_filters')
+        assert hasattr(view_filter_tools, 'get_filter_details')
+        assert hasattr(view_filter_tools, 'list_filters_in_view')
+
+    def test_filter_creation_tools(self):
+        """Verify filter creation tools exist"""
+        from tools import view_filter_tools
+        assert hasattr(view_filter_tools, 'create_selection_filter')
+        assert hasattr(view_filter_tools, 'create_rule_filter')
+        assert hasattr(view_filter_tools, 'create_parameter_filter')
+        assert hasattr(view_filter_tools, 'delete_filter')
+
+    def test_filter_application_tools(self):
+        """Verify filter application tools exist"""
+        from tools import view_filter_tools
+        assert hasattr(view_filter_tools, 'add_filter_to_view')
+        assert hasattr(view_filter_tools, 'remove_filter_from_view')
+        assert hasattr(view_filter_tools, 'set_filter_visibility')
+        assert hasattr(view_filter_tools, 'set_filter_overrides')
+
+    def test_category_visibility_tools(self):
+        """Verify category visibility tools exist"""
+        from tools import view_filter_tools
+        assert hasattr(view_filter_tools, 'get_category_visibility')
+        assert hasattr(view_filter_tools, 'set_category_visibility')
+        assert hasattr(view_filter_tools, 'set_category_overrides')
+        assert hasattr(view_filter_tools, 'reset_category_overrides')
+
+    def test_element_override_tools(self):
+        """Verify element override tools exist"""
+        from tools import view_filter_tools
+        assert hasattr(view_filter_tools, 'set_element_override')
+        assert hasattr(view_filter_tools, 'hide_elements_in_view')
+        assert hasattr(view_filter_tools, 'unhide_elements_in_view')
+        assert hasattr(view_filter_tools, 'isolate_elements_in_view')
+        assert hasattr(view_filter_tools, 'reset_temporary_hide_isolate')
+
+    def test_view_template_tools(self):
+        """Verify view template tools exist"""
+        from tools import view_filter_tools
+        assert hasattr(view_filter_tools, 'list_view_templates')
+        assert hasattr(view_filter_tools, 'create_view_template_from_view')
+        assert hasattr(view_filter_tools, 'apply_view_template')
+        assert hasattr(view_filter_tools, 'remove_view_template')
+
+    def test_workset_tools(self):
+        """Verify workset tools exist"""
+        from tools import view_filter_tools
+        assert hasattr(view_filter_tools, 'list_worksets')
+        assert hasattr(view_filter_tools, 'set_workset_visibility')
+
+    def test_view_filter_tools_registered(self):
+        """Verify tools are in registry"""
+        from tools import TOOL_FUNCTIONS
+        expected = [
+            'list_view_filters', 'create_rule_filter', 'set_filter_overrides',
+            'set_category_visibility', 'hide_elements_in_view', 'apply_view_template'
+        ]
+        for tool in expected:
+            assert tool in TOOL_FUNCTIONS, f"{tool} not registered"
+
+
+# =============================================================================
+# TEST 27: DEMO WORKFLOWS MODULE
+# =============================================================================
+
+class TestDemoWorkflowsModuleImports:
+    """Test demo workflow module - no Revit needed"""
+
+    def test_demo_tools_exist(self):
+        """Verify demo workflow tools exist"""
+        from tools import demo_workflows
+        assert hasattr(demo_workflows, 'create_floor_plan_from_description')
+        assert hasattr(demo_workflows, 'document_view')
+        assert hasattr(demo_workflows, 'create_room_sections')
+
+    def test_helper_functions(self):
+        """Verify helper functions exist"""
+        from tools import demo_workflows
+        assert hasattr(demo_workflows, 'parse_description')
+        assert hasattr(demo_workflows, 'generate_rooms')
+
+    def test_parse_description_bedrooms(self):
+        """Test parse_description extracts bedroom count"""
+        from tools import demo_workflows
+        parsed = demo_workflows.parse_description("3 bedroom house")
+        assert parsed.get("bedrooms") == 3
+
+    def test_parse_description_sqft(self):
+        """Test parse_description extracts square footage"""
+        from tools import demo_workflows
+        parsed = demo_workflows.parse_description("house with 2500 sqft")
+        assert parsed.get("target_sqft") == 2500
+
+    def test_generate_rooms_count(self):
+        """Test generate_rooms creates appropriate number of rooms"""
+        from tools import demo_workflows
+        parsed = {"bedrooms": 3, "bathrooms": 2, "width": 40, "depth": 30,
+                  "target_sqft": 1200, "has_garage": False, "has_office": False, "open_concept": False}
+        rooms = demo_workflows.generate_rooms(parsed)
+        assert len(rooms) >= 10
+
+    def test_generate_rooms_with_garage(self):
+        """Test generate_rooms includes garage when specified"""
+        from tools import demo_workflows
+        parsed = {"bedrooms": 2, "bathrooms": 1, "width": 40, "depth": 30,
+                  "target_sqft": 1200, "has_garage": True, "has_office": False, "open_concept": False}
+        rooms = demo_workflows.generate_rooms(parsed)
+        room_types = [r.get("type") for r in rooms]
+        assert "garage" in room_types
+
+    def test_demo_tools_registered(self):
+        """Verify tools are in registry"""
+        from tools import TOOL_FUNCTIONS
+        expected = [
+            'create_floor_plan_from_description',
+            'document_view',
+            'create_room_sections'
+        ]
+        for tool in expected:
+            assert tool in TOOL_FUNCTIONS, f"{tool} not registered"
+
+
+# =============================================================================
 # MAIN
 # =============================================================================
 
