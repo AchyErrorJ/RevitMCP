@@ -305,24 +305,29 @@ namespace RevitMCP.Routes
                         string viewType = vt.ToString().ToLower();
                         Autodesk.Revit.DB.View view = null;
 
-                        try
+                        switch (viewType)
                         {
-                            switch (viewType)
-                            {
-                                case "detail":
+                            case "detail":
+                                try
+                                {
                                     view = AssemblyViewUtils.CreateDetailSection(doc, assembly.Id, AssemblyDetailViewOrientation.DetailSectionA);
-                                    break;
-                                case "section":
+                                }
+                                catch { /* Silently continue if view creation fails */ }
+                                break;
+                            case "section":
+                                try
+                                {
                                     view = AssemblyViewUtils.CreateDetailSection(doc, assembly.Id, AssemblyDetailViewOrientation.HorizontalDetail);
-                                    break;
-                                case "3d":
+                                }
+                                catch { /* Silently continue if view creation fails */ }
+                                break;
+                            case "3d":
+                                try
+                                {
                                     view = AssemblyViewUtils.Create3DOrthographic(doc, assembly.Id);
-                                    break;
-                            }
-                        }
-                        catch
-                        {
-                            // View creation not supported for this assembly
+                                }
+                                catch { /* Silently continue if view creation fails */ }
+                                break;
                         }
 
                         if (view != null)

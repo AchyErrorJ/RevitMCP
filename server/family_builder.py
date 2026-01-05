@@ -57,7 +57,9 @@ class ParametricFamilyBuilder:
         async with httpx.AsyncClient() as client:
             try:
                 response = await client.post(url, json=payload, timeout=60.0)
-                return response.json()
+                response_json = response.json()
+                print(f"   🔍 API Response ({endpoint}): {response_json}")  # DEBUG LOG
+                return response_json
             except Exception as e:
                 return {"status": "error", "message": str(e)}
 

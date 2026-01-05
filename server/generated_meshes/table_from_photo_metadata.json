@@ -1,0 +1,33 @@
+{
+  "unreal_import_settings": {
+    "scale_factor": 1.0,
+    "import_as_static_mesh": true,
+    "generate_lightmap_uvs": true,
+    "auto_generate_collision": true,
+    "material_suggestions": [
+      "Wood/Oak",
+      "Wood/Birch",
+      "Wood/Pine"
+    ]
+  },
+  "object_info": {
+    "name": "table_from_photo",
+    "type": "table",
+    "style": "modern_minimalist",
+    "original_dimensions_feet": {
+      "Width": 4.5,
+      "Height": 2.4,
+      "Depth": 2.8
+    },
+    "materials": [
+      "wood"
+    ],
+    "confidence": 0.85
+  },
+  "usage_notes": [
+    "Ready for direct import into Unreal Engine",
+    "Collision mesh will be auto-generated",
+    "Consider applying wood materials for realism",
+    "Scale is already set to meters"
+  ]
+}

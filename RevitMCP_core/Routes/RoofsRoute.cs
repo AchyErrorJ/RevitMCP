@@ -153,10 +153,9 @@ namespace RevitMCP.Routes
                                 roof.set_DefinesSlope(mc, true);
                                 roof.set_SlopeAngle(mc, slopeRad);
                             }
-                            catch (Exception innerEx)
+                            catch (Exception)
                             {
                                 // Log but don't crash if one line fails
-                                // System.Diagnostics.Debug.WriteLine(innerEx.Message);
                             }
                         }
                     }
