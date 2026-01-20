@@ -33,6 +33,8 @@ __pycache__/
 # OS files
 .DS_Store
 Thumbs.db
+nul
+server/nul
 
 # Secrets/Config (keep in AppData)
 llm_config.json
@@ -40,6 +42,7 @@ settings.json
 
 # Large binaries
 *.exe
+server/models/
 
 # Inno Setup output
 *.iss
