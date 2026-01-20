@@ -820,6 +820,11 @@ def _parse_room_count(query: str, pattern: str) -> int:
     - Words: "one bedroom", "two bathrooms"
     - Common typos: "i bedroom" (i→1), "l bedroom" (l→1)
     """
+    # Skip furniture placement queries - "place a bed" is NOT "1 bedroom"
+    furniture_indicators = ['place', 'add', 'put', 'insert', 'drop']
+    if any(word in query for word in furniture_indicators):
+        return 0
+
     # Word to number mapping
     word_to_num = {
         'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
@@ -843,8 +848,12 @@ def _parse_room_count(query: str, pattern: str) -> int:
             return word_to_num[word]
 
     # Check if pattern exists without number (assume 1)
-    if re.search(pattern, query):
-        # "bedroom" alone means 1
+    # BUT skip this if the query is about placing/adding furniture (not room layout)
+    furniture_indicators = ['place', 'add', 'put', 'insert', 'drop']
+    is_furniture_query = any(word in query for word in furniture_indicators)
+    
+    if not is_furniture_query and re.search(pattern, query):
+        # "bedroom" alone means 1 bedroom for layout queries
         return 1
 
     return 0

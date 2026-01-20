@@ -271,6 +271,15 @@ async def chat_endpoint(request: ChatRequest):
 
         # Format response with summary + data
         if result.get("success"):
+            # Check if this is a conversational response (has reply but no execution_results)
+            if result.get("reply") and not result.get("execution_results"):
+                return {
+                    "reply": result["reply"],
+                    "data": [],
+                    "strategy": result.get("strategy", "conversational"),
+                    "success": True
+                }
+
             execution_results = result.get("execution_results", {})
             display_data = format_results_for_chat(execution_results)
 
@@ -303,6 +312,14 @@ async def chat_endpoint(request: ChatRequest):
                 "success": True
             }
         else:
+            # Check for error reply from LLM fallback
+            if result.get("reply"):
+                return {
+                    "reply": result["reply"],
+                    "data": [],
+                    "strategy": result.get("strategy", "error"),
+                    "success": False
+                }
             return {
                 "reply": f"**Error:** {result.get('error', 'Unknown failure')}",
                 "success": False

@@ -159,6 +159,10 @@ class State:
     # AI (lazy loaded)
     enhancer = None
     upscaler = None
+    material_txt2img = None
+    material_txt2img_model = None
+    material_inpaint = None
+    material_inpaint_model = None
 
     # Revit camera (direct)
     revit_camera = None
@@ -609,6 +613,105 @@ def get_postprocessor():
     if state.postprocessor is None:
         state.postprocessor = ArchitecturalPostProcessor()
     return state.postprocessor
+
+
+def _get_material_txt2img(model_id: str):
+    """Lazy load a text-to-image pipeline for material generation."""
+    if state.material_txt2img is not None and state.material_txt2img_model == model_id:
+        return state.material_txt2img
+
+    import torch
+    from diffusers import StableDiffusionPipeline
+
+    print(f"[MaterialGen] Loading txt2img model: {model_id}")
+    state.material_txt2img = None
+    clear_vram()
+
+    pipe = StableDiffusionPipeline.from_pretrained(
+        model_id,
+        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+        safety_checker=None
+    )
+    state.material_txt2img = optimize_pipeline(pipe)
+    state.material_txt2img_model = model_id
+    return state.material_txt2img
+
+
+def _get_material_inpainter(model_id: str):
+    """Lazy load an inpaint pipeline for seam fixing."""
+    if state.material_inpaint is not None and state.material_inpaint_model == model_id:
+        return state.material_inpaint
+
+    import torch
+    from diffusers import StableDiffusionInpaintPipeline
+
+    print(f"[MaterialGen] Loading inpaint model: {model_id}")
+    state.material_inpaint = None
+    clear_vram()
+
+    pipe = StableDiffusionInpaintPipeline.from_pretrained(
+        model_id,
+        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+    )
+    state.material_inpaint = optimize_pipeline(pipe)
+    state.material_inpaint_model = model_id
+    return state.material_inpaint
+
+
+def _make_seamless_tile(image: Image.Image,
+                        prompt: str,
+                        negative_prompt: str,
+                        steps: int,
+                        guidance: float,
+                        seam_width: int,
+                        seed: int = None) -> Image.Image:
+    """Fix seams by offsetting and inpainting the seam regions."""
+    from PIL import ImageChops, ImageDraw
+    import torch
+
+    w, h = image.size
+    seam_width = max(4, min(seam_width, min(w, h) // 2))
+
+    # Offset so seams are in the center
+    offset = ImageChops.offset(image, w // 2, h // 2)
+
+    # Build seam mask (cross at center)
+    mask = Image.new("L", (w, h), 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rectangle([w // 2 - seam_width, 0, w // 2 + seam_width, h], fill=255)
+    draw.rectangle([0, h // 2 - seam_width, w, h // 2 + seam_width], fill=255)
+
+    pipe = _get_material_inpainter("runwayml/stable-diffusion-inpainting")
+    generator = None
+    if seed is not None and torch.cuda.is_available():
+        generator = torch.Generator("cuda").manual_seed(seed + 1)
+
+    clear_vram()
+    result = pipe(
+        prompt=prompt,
+        negative_prompt=negative_prompt,
+        image=offset,
+        mask_image=mask,
+        num_inference_steps=steps,
+        guidance_scale=guidance,
+        generator=generator
+    ).images[0]
+
+    # Offset back to original layout
+    return ImageChops.offset(result, -(w // 2), -(h // 2))
+
+
+def _estimate_roughness_from_albedo(albedo: Image.Image) -> Image.Image:
+    """Simple heuristic roughness map from albedo luminance."""
+    import numpy as np
+    from PIL import ImageOps
+
+    gray = ImageOps.grayscale(albedo)
+    arr = np.array(gray).astype(np.float32) / 255.0
+    rough = 0.85 - arr * 0.5
+    rough = np.clip(rough, 0.15, 0.95)
+    rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L")
+    return rough_img
 
 
 @app.route('/api/sync_revit', methods=['POST'])
@@ -1092,6 +1195,145 @@ def api_extract_from_image():
         import traceback
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/materials/generate', methods=['POST'])
+def api_generate_material():
+    """
+    Generate a tileable material from a text prompt and extract PBR channels.
+
+    POST body (JSON):
+        prompt: required text prompt
+        negative_prompt: optional negative prompt
+        name: material name (folder)
+        size: output size (square, default 1024)
+        steps: diffusion steps (default 30)
+        guidance: guidance scale (default 7.5)
+        seed: optional seed
+        tileable: bool (default true)
+        seam_width: seam inpaint width (default size/32)
+        output_root: optional output root directory
+        roughness: optional constant roughness [0-1]
+        metallic: optional constant metallic [0-1]
+        emissive: optional constant emissive [0-1]
+        opacity: optional constant opacity [0-1]
+    """
+    import numpy as np
+    import torch
+    from PIL import Image
+    from image_channels import get_image_extractor
+
+    data = request.json or {}
+    prompt = data.get('prompt')
+    if not prompt:
+        return jsonify({"error": "Missing prompt"}), 400
+
+    negative_prompt = data.get('negative_prompt', 'blurry, low quality, distorted, watermark')
+    name = data.get('name', f"material_{int(time.time())}")
+    size = int(data.get('size', 1024))
+    size = max(256, (size // 8) * 8)
+    steps = int(data.get('steps', 30))
+    guidance = float(data.get('guidance', 7.5))
+    seed = data.get('seed', None)
+    tileable = bool(data.get('tileable', True))
+    seam_width = int(data.get('seam_width', max(8, size // 32)))
+
+    output_root = data.get('output_root', None)
+    if output_root:
+        material_root = Path(output_root)
+    else:
+        material_root = state.out_dir / "materials"
+
+    material_dir = material_root / name
+    material_dir.mkdir(parents=True, exist_ok=True)
+
+    # Generate base albedo via txt2img
+    pipe = _get_material_txt2img("runwayml/stable-diffusion-v1-5")
+    generator = None
+    if seed is not None and torch.cuda.is_available():
+        generator = torch.Generator("cuda").manual_seed(int(seed))
+
+    clear_vram()
+    albedo = pipe(
+        prompt=f"{prompt}, seamless, tileable texture",
+        negative_prompt=negative_prompt,
+        num_inference_steps=steps,
+        guidance_scale=guidance,
+        width=size,
+        height=size,
+        generator=generator
+    ).images[0]
+
+    if tileable:
+        albedo = _make_seamless_tile(
+            albedo,
+            prompt=f"{prompt}, seamless, tileable texture",
+            negative_prompt=negative_prompt,
+            steps=max(10, steps // 2),
+            guidance=guidance,
+            seam_width=seam_width,
+            seed=seed
+        )
+
+    albedo_path = material_dir / "albedo.png"
+    albedo.save(albedo_path)
+
+    # Extract AI channels from albedo
+    extractor = get_image_extractor()
+    results = extractor.extract_all(albedo, str(material_dir), ['depth', 'normals', 'ao'])
+
+    # Normalize file naming to engine expectations
+    depth_path = material_dir / "depth.png"
+    normals_path = material_dir / "normals.png"
+    ao_path = material_dir / "ao.png"
+    if normals_path.exists():
+        normals_path.replace(material_dir / "normal.png")
+    if depth_path.exists():
+        depth_path.replace(material_dir / "height.png")
+
+    # Roughness
+    roughness_value = data.get('roughness', None)
+    if roughness_value is None:
+        roughness_img = _estimate_roughness_from_albedo(albedo)
+    else:
+        rough = float(roughness_value)
+        rough = min(max(rough, 0.0), 1.0)
+        roughness_img = Image.fromarray((np.full((size, size), rough) * 255).astype(np.uint8), mode="L")
+    roughness_img.save(material_dir / "roughness.png")
+
+    # Metallic
+    metallic = float(data.get('metallic', 0.0))
+    metallic = min(max(metallic, 0.0), 1.0)
+    metallic_img = Image.fromarray((np.full((size, size), metallic) * 255).astype(np.uint8), mode="L")
+    metallic_img.save(material_dir / "metallic.png")
+
+    # Emissive (default black)
+    emissive = float(data.get('emissive', 0.0))
+    emissive = min(max(emissive, 0.0), 1.0)
+    emissive_img = Image.fromarray((np.full((size, size), emissive) * 255).astype(np.uint8), mode="L")
+    emissive_img.save(material_dir / "emissive.png")
+
+    # Opacity (default white)
+    opacity = float(data.get('opacity', 1.0))
+    opacity = min(max(opacity, 0.0), 1.0)
+    opacity_img = Image.fromarray((np.full((size, size), opacity) * 255).astype(np.uint8), mode="L")
+    opacity_img.save(material_dir / "opacity.png")
+
+    return jsonify({
+        "status": "ok",
+        "material": name,
+        "output_dir": str(material_dir),
+        "files": {
+            "albedo": str(albedo_path),
+            "normal": str(material_dir / "normal.png"),
+            "roughness": str(material_dir / "roughness.png"),
+            "metallic": str(material_dir / "metallic.png"),
+            "ao": str(material_dir / "ao.png"),
+            "emissive": str(material_dir / "emissive.png"),
+            "opacity": str(material_dir / "opacity.png"),
+            "height": str(material_dir / "height.png")
+        }
+    })
 
 
 @app.route('/api/upload_base', methods=['POST'])

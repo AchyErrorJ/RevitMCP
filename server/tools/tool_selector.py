@@ -143,10 +143,21 @@ TOOL_INDEX = {
     "heat loss": ["calculate_heat_loss"],
     "r-value": ["analyze_thermal_assembly", "get_assembly_details"],
 
-    # FAMILIES
-    "family": ["load_family", "list_families", "list_family_types"],
+    # FAMILIES & FURNITURE
+    "family": ["search_family_library", "load_family", "place_family", "list_families", "list_family_types"],
     "load": ["load_family"],
     "type": ["list_wall_types", "list_door_types", "list_window_types", "list_floor_types"],
+    "furniture": ["list_furniture_types", "search_family_library", "place_family"],
+    "bed": ["list_furniture_types", "search_family_library", "place_family"],
+    "chair": ["list_furniture_types", "search_family_library", "place_family"],
+    "desk": ["list_furniture_types", "search_family_library", "place_family"],
+    "table": ["list_furniture_types", "search_family_library", "place_family"],
+    "sofa": ["list_furniture_types", "search_family_library", "place_family"],
+    "couch": ["list_furniture_types", "search_family_library", "place_family"],
+    "cabinet": ["list_furniture_types", "search_family_library", "place_family"],
+    "appliance": ["list_furniture_types", "search_family_library", "place_family"],
+    "fixture": ["list_furniture_types", "search_family_library", "place_family"],
+    "place": ["place_family", "place_door", "place_window"],
 
     # META / SYSTEM INFO
     "how many": ["get_system_info"],
