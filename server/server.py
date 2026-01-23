@@ -233,13 +233,148 @@ app = FastAPI()
 # This holds messages waiting to be sent to the UI
 log_queue = asyncio.Queue()
 
+
+# =============================================================================
+# STRUCTURED LOGGING
+# =============================================================================
+
+from dataclasses import dataclass, asdict
+from datetime import datetime
+from enum import Enum
+
+
+class LogLevel(Enum):
+    """Log severity levels"""
+    DEBUG = "debug"
+    INFO = "info"
+    SUCCESS = "success"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+class LogCategory(Enum):
+    """Log event categories"""
+    SYSTEM = "system"
+    TEMPLATE = "template"
+    EXECUTION = "execution"
+    VALIDATION = "validation"
+    TOOL = "tool"
+
+
+@dataclass
+class LogEvent:
+    """
+    Structured log event for transparency and debugging.
+    """
+    level: LogLevel
+    category: LogCategory
+    message: str
+    execution_id: Optional[str] = None
+    step: Optional[int] = None
+    tool: Optional[str] = None
+    duration_ms: Optional[int] = None
+    template_name: Optional[str] = None
+    score: Optional[float] = None
+    details: Optional[Dict[str, Any]] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization"""
+        d = {
+            "timestamp": datetime.now().isoformat(),
+            "level": self.level.value,
+            "category": self.category.value,
+            "message": self.message
+        }
+        # Add optional fields if present
+        if self.execution_id:
+            d["execution_id"] = self.execution_id
+        if self.step is not None:
+            d["step"] = self.step
+        if self.tool:
+            d["tool"] = self.tool
+        if self.duration_ms is not None:
+            d["duration_ms"] = self.duration_ms
+        if self.template_name:
+            d["template_name"] = self.template_name
+        if self.score is not None:
+            d["score"] = round(self.score, 3)
+        if self.details:
+            d["details"] = self.details
+        return d
+
+
 async def broadcast_log(message: str, type: str = "info"):
-    """Push a log message to the UI"""
+    """Push a log message to the UI (legacy format)"""
     payload = json.dumps({"type": type, "message": message})
     await log_queue.put(f"data: {payload}\n\n")
 
     # Also print to terminal so you don't lose that visibility
     print(f"[{type.upper()}] {message}")
+
+
+async def broadcast_log_event(event: LogEvent):
+    """Push a structured log event to the UI"""
+    payload = json.dumps(event.to_dict())
+    await log_queue.put(f"data: {payload}\n\n")
+
+    # Also print to terminal
+    prefix = f"[{event.level.value.upper()}][{event.category.value}]"
+    if event.execution_id:
+        prefix += f"[{event.execution_id}]"
+    if event.step is not None:
+        prefix += f"[Step {event.step}]"
+    print(f"{prefix} {event.message}")
+
+
+def log_template_match(template_name: str, score: float, confidence: str,
+                       matched_triggers: List[str], alternatives: int = 0):
+    """Log template match event"""
+    import asyncio
+    event = LogEvent(
+        level=LogLevel.INFO,
+        category=LogCategory.TEMPLATE,
+        message=f"Matched template '{template_name}' with {confidence} confidence ({score:.0%})",
+        template_name=template_name,
+        score=score,
+        details={
+            "confidence": confidence,
+            "matched_triggers": matched_triggers,
+            "alternatives_count": alternatives
+        }
+    )
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            asyncio.create_task(broadcast_log_event(event))
+        else:
+            loop.run_until_complete(broadcast_log_event(event))
+    except RuntimeError:
+        # If no event loop, just print
+        print(f"[TEMPLATE] Matched '{template_name}' ({confidence}, {score:.0%})")
+
+
+def log_execution_step(execution_id: str, step: int, tool: str,
+                       status: str, duration_ms: int):
+    """Log execution step event"""
+    import asyncio
+    level = LogLevel.SUCCESS if status == "success" else LogLevel.WARNING
+    event = LogEvent(
+        level=level,
+        category=LogCategory.EXECUTION,
+        message=f"Step {step}: {tool} - {status}",
+        execution_id=execution_id,
+        step=step,
+        tool=tool,
+        duration_ms=duration_ms
+    )
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            asyncio.create_task(broadcast_log_event(event))
+        else:
+            loop.run_until_complete(broadcast_log_event(event))
+    except RuntimeError:
+        print(f"[EXECUTION][{execution_id}] Step {step}: {tool} - {status} ({duration_ms}ms)")
 
 # 1. CORS Setup
 app.add_middleware(
@@ -330,6 +465,135 @@ async def chat_endpoint(request: ChatRequest):
         import traceback
         traceback.print_exc()
         return {"reply": f"Critical Server Error: {str(e)}", "success": False}
+
+
+# =============================================================================
+# TEMPLATE PREVIEW ENDPOINT
+# =============================================================================
+
+class TemplatePreviewRequest(BaseModel):
+    """Request model for template preview"""
+    message: str
+
+
+@app.post("/template/preview")
+async def preview_template(request: TemplatePreviewRequest):
+    """
+    Preview template match WITHOUT executing.
+    Returns matched template, confidence score, plan steps, and alternatives.
+    """
+    from templates import match_all_templates, get_best_match, list_templates
+
+    try:
+        # Get all matches for the query
+        matches = match_all_templates(request.message)
+
+        if not matches:
+            return {
+                "matched": False,
+                "message": "No template matched this query",
+                "available_templates": list_templates()[:10],  # Show some available templates
+                "suggestion": "Try using keywords like 'house', 'room layout', 'dimension', 'schedule', etc."
+            }
+
+        # Get the best match
+        best = matches[0]
+
+        # Validate the plan before returning
+        validation = validate_plan_preview(best.plan)
+
+        # Add validation warnings to match
+        best.validation_warnings = validation.get("warnings", [])
+
+        return {
+            "matched": True,
+            "template_id": best.template_id,
+            "template_name": best.name,
+            "description": best.description,
+            "confidence": best.confidence.value,
+            "score": round(best.score, 3),
+            "matched_triggers": best.matched_triggers,
+            "inferred_params": best.inferred_params,
+            "steps": [
+                {
+                    "step": i + 1,
+                    "tool": step.get("tool", "unknown"),
+                    "description": step.get("description", f"Execute {step.get('tool', 'unknown')}"),
+                    "args_preview": {k: str(v)[:50] for k, v in step.get("args", {}).items()}
+                }
+                for i, step in enumerate(best.plan)
+            ],
+            "step_count": len(best.plan),
+            "validation": validation,
+            "alternatives": [
+                {
+                    "template_id": alt.template_id,
+                    "name": alt.name,
+                    "confidence": alt.confidence.value,
+                    "score": round(alt.score, 3),
+                    "matched_triggers": alt.matched_triggers
+                }
+                for alt in best.alternatives[:3]
+            ]
+        }
+
+    except Exception as e:
+        print(f"Template preview error: {e}")
+        import traceback
+        traceback.print_exc()
+        return {
+            "matched": False,
+            "error": str(e)
+        }
+
+
+def validate_plan_preview(plan: List[Dict]) -> Dict[str, Any]:
+    """
+    Validate a plan before execution.
+    Returns validation status and any warnings.
+    """
+    warnings = []
+    errors = []
+
+    # Get available tools
+    from tools import TOOL_FUNCTIONS
+
+    # Check each step
+    for i, step in enumerate(plan):
+        tool_name = step.get("tool", "")
+        args = step.get("args", {})
+
+        # Check if tool exists
+        if tool_name and tool_name not in TOOL_FUNCTIONS:
+            # Check for common tool name variations
+            if not any(tool_name in tf for tf in TOOL_FUNCTIONS.keys()):
+                warnings.append(f"Step {i+1}: Tool '{tool_name}' may not exist")
+
+        # Check for unresolved variables in args
+        for key, value in args.items():
+            if isinstance(value, str) and "${" in value:
+                var_name = value.replace("${", "").replace("}", "")
+                # Warn about variables that need runtime resolution
+                if "default_" not in var_name and "_batch_" not in var_name:
+                    warnings.append(f"Step {i+1}: Variable '${{{var_name}}}' will be resolved at runtime")
+
+    return {
+        "valid": len(errors) == 0,
+        "errors": errors,
+        "warnings": warnings,
+        "step_count": len(plan)
+    }
+
+
+@app.get("/templates")
+async def get_templates():
+    """List all available templates"""
+    from templates import list_templates, TEMPLATE_REGISTRY
+    return {
+        "templates": list_templates(),
+        "count": len(TEMPLATE_REGISTRY)
+    }
+
 
 # =============================================================================
 # TOOL DISCOVERY ENDPOINT

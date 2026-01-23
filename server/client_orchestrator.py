@@ -3,6 +3,11 @@ Adaptive Orchestrator for Revit MCP
 Automatically selects orchestration strategy based on active LLM provider
 With Vision support for image-to-layout generation
 QBD (Question Based Design) for guided design workflow
+
+Enhanced with:
+- ExecutionState tracking for step-by-step progress
+- Rollback support for failed executions
+- Structured logging with execution context
 """
 from pathlib import Path
 import json
@@ -12,10 +17,156 @@ import difflib
 import re
 import asyncio
 import sys
+import uuid
+import time
+from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional
 from abc import ABC, abstractmethod
+from enum import Enum
 import templates
 import traceback
+
+
+# =============================================================================
+# EXECUTION STATE TRACKING
+# =============================================================================
+
+class ExecutionStatus(Enum):
+    """Status of an execution"""
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCESS = "success"
+    PARTIAL_FAILURE = "partial_failure"
+    FAILED = "failed"
+    ROLLED_BACK = "rolled_back"
+
+
+@dataclass
+class StepResult:
+    """Result of a single execution step"""
+    step_number: int
+    tool: str
+    status: str  # success, failed, skipped
+    result: Any
+    duration_ms: int
+    created_element_ids: List[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "step": self.step_number,
+            "tool": self.tool,
+            "status": self.status,
+            "result": self.result,
+            "duration_ms": self.duration_ms,
+            "created_elements": self.created_element_ids,
+            "error": self.error
+        }
+
+
+@dataclass
+class ExecutionState:
+    """
+    Tracks the state of a template/plan execution.
+    Enables progress tracking, rollback, and debugging.
+    """
+    execution_id: str
+    template_name: str
+    status: ExecutionStatus
+    total_steps: int
+    current_step: int
+    steps: List[StepResult] = field(default_factory=list)
+    all_created_elements: List[str] = field(default_factory=list)  # For rollback
+    start_time: float = 0.0
+    end_time: float = 0.0
+    variables_snapshot: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def create(cls, template_name: str, plan: List[Dict]) -> 'ExecutionState':
+        """Create a new execution state for a plan"""
+        return cls(
+            execution_id=str(uuid.uuid4())[:8],
+            template_name=template_name,
+            status=ExecutionStatus.PENDING,
+            total_steps=len(plan),
+            current_step=0,
+            start_time=time.time()
+        )
+
+    def start(self) -> None:
+        """Mark execution as started"""
+        self.status = ExecutionStatus.RUNNING
+        self.start_time = time.time()
+
+    def complete_step(self, step_result: StepResult) -> None:
+        """Record a completed step"""
+        self.steps.append(step_result)
+        self.current_step = step_result.step_number
+        # Track created elements for potential rollback
+        self.all_created_elements.extend(step_result.created_element_ids)
+
+    def finish(self, success: bool) -> None:
+        """Mark execution as finished"""
+        self.end_time = time.time()
+        failed_steps = sum(1 for s in self.steps if s.status == "failed")
+        if success:
+            self.status = ExecutionStatus.SUCCESS
+        elif failed_steps > 0 and failed_steps < len(self.steps):
+            self.status = ExecutionStatus.PARTIAL_FAILURE
+        else:
+            self.status = ExecutionStatus.FAILED
+
+    def mark_rolled_back(self) -> None:
+        """Mark as rolled back"""
+        self.status = ExecutionStatus.ROLLED_BACK
+
+    @property
+    def duration_ms(self) -> int:
+        """Total execution duration in milliseconds"""
+        end = self.end_time if self.end_time else time.time()
+        return int((end - self.start_time) * 1000)
+
+    @property
+    def progress_percent(self) -> int:
+        """Progress as percentage"""
+        if self.total_steps == 0:
+            return 0
+        return int((self.current_step / self.total_steps) * 100)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for API responses"""
+        return {
+            "execution_id": self.execution_id,
+            "template_name": self.template_name,
+            "status": self.status.value,
+            "total_steps": self.total_steps,
+            "current_step": self.current_step,
+            "progress_percent": self.progress_percent,
+            "duration_ms": self.duration_ms,
+            "steps": [s.to_dict() for s in self.steps],
+            "created_element_count": len(self.all_created_elements)
+        }
+
+# LLM Memory System
+try:
+    from llm_memory import get_memory, remember, recall_context
+    MEMORY_AVAILABLE = True
+except ImportError:
+    MEMORY_AVAILABLE = False
+    print("⚠️ LLM memory module not available")
+    def get_memory(): return None
+    def remember(*args, **kwargs): pass
+    def recall_context(): return ""
+
+# Slot-Filling Parser (for smaller LLMs)
+try:
+    from slot_filler import parse_llm_output, get_slot_prompt, QuickCommandParser
+    SLOT_FILLER_AVAILABLE = True
+except ImportError:
+    SLOT_FILLER_AVAILABLE = False
+    print("⚠️ Slot filler module not available")
+    def parse_llm_output(x): return []
+    def get_slot_prompt(x=None): return ""
 
 # QBD Session Management
 try:
@@ -227,17 +378,36 @@ class PlanExecutor:
             print(f"   ⚠️ Could not load Vision Processor: {e}")
             self.vision = None
     
-    def execute_plan(self, plan: List[Dict], discovery_data: Dict = None) -> Dict:
-        """Execute a structured plan step by step"""
-        
+    def execute_plan(self, plan: List[Dict], discovery_data: Dict = None,
+                     template_name: str = "Plan", enable_rollback: bool = False) -> Dict:
+        """
+        Execute a structured plan step by step with full tracking.
+
+        Args:
+            plan: List of steps to execute
+            discovery_data: Pre-discovered Revit model data
+            template_name: Name of the template being executed
+            enable_rollback: If True, rollback created elements on failure
+
+        Returns:
+            Dict with execution results and state
+        """
         if discovery_data:
             self._populate_variables_from_discovery(discovery_data)
-        
-        print(f"📊 Starting with {len(self.variables)} variables: {list(self.variables.keys())}")
-        
+
+        # Create execution state for tracking
+        execution_state = ExecutionState.create(template_name, plan)
+        execution_state.start()
+        execution_state.variables_snapshot = dict(self.variables)
+
+        print(f"📊 Execution {execution_state.execution_id}: Starting with {len(self.variables)} variables")
+        self._broadcast_execution_event("execution_start", execution_state)
+
         results = []
-        
+
         for i, step in enumerate(plan):
+            step_start_time = time.time()
+
             # Normalize step format (handle 'action'/'function' -> 'tool', 'arguments' -> 'args')
             if isinstance(step, dict):
                 if 'action' in step and 'tool' not in step:
@@ -249,16 +419,36 @@ class PlanExecutor:
 
             if not isinstance(step, dict) or 'tool' not in step:
                 print(f"   ❌ MALFORMED STEP [{i}]: {step}")
+                step_result = StepResult(
+                    step_number=i + 1,
+                    tool="unknown",
+                    status="skipped",
+                    result={"error": "Malformed step"},
+                    duration_ms=0,
+                    error="Malformed step definition"
+                )
+                execution_state.complete_step(step_result)
                 continue
-                
+
             tool_name = step['tool']
             print(f"\n🔧 Step {i+1}/{len(plan)}: {tool_name}")
-            
+            self._broadcast_execution_event("step_start", execution_state, {
+                "step": i + 1,
+                "tool": tool_name,
+                "total_steps": len(plan)
+            })
+
             # Resolve variables in args
             resolved_args = self._resolve_variables(step.get('args', {}))
-            
+
             # Execute the tool
             result = self._execute_tool_direct(tool_name, resolved_args)
+
+            # Calculate step duration
+            step_duration_ms = int((time.time() - step_start_time) * 1000)
+
+            # Extract created element IDs for rollback support
+            created_ids = self._extract_created_element_ids(tool_name, result)
 
             # Handle explicit 'extract' field to store result in variables
             if 'extract' in step:
@@ -284,26 +474,152 @@ class PlanExecutor:
 
             # Extract any new variables from result
             self._extract_variables(tool_name, result)
-            
+
             # Check for errors
             result_str = str(result).lower()
             step_failed = "error" in result_str and "success" not in result_str
-            
+
+            # Create step result
+            step_result = StepResult(
+                step_number=i + 1,
+                tool=tool_name,
+                status="failed" if step_failed else "success",
+                result=result,
+                duration_ms=step_duration_ms,
+                created_element_ids=created_ids,
+                error=str(result.get("error", "")) if step_failed and isinstance(result, dict) else None
+            )
+            execution_state.complete_step(step_result)
+
             results.append({
                 "step": i + 1,
                 "tool": tool_name,
                 "result": result,
-                "success": not step_failed
+                "success": not step_failed,
+                "duration_ms": step_duration_ms,
+                "created_elements": created_ids
             })
-            
-            print(f"   {'✅ Complete' if not step_failed else '⚠️ May have issues'}")
-        
+
+            status_icon = '✅' if not step_failed else '⚠️'
+            print(f"   {status_icon} Step {i+1} complete ({step_duration_ms}ms)")
+
+            self._broadcast_execution_event("step_complete", execution_state, {
+                "step": i + 1,
+                "tool": tool_name,
+                "status": step_result.status,
+                "duration_ms": step_duration_ms
+            })
+
+            # Store result in memory for context
+            if MEMORY_AVAILABLE and not step_failed:
+                try:
+                    summary = self._summarize_result(tool_name, result)
+                    if summary:
+                        remember("result", f"last_{tool_name}", summary, expires_in_hours=2)
+                except:
+                    pass
+
         success_count = sum(1 for r in results if r["success"])
+        overall_success = success_count > 0
+
+        # Handle rollback on failure if enabled
+        if enable_rollback and not overall_success and execution_state.all_created_elements:
+            print(f"\n🔄 Rolling back {len(execution_state.all_created_elements)} created elements...")
+            self._rollback_elements(execution_state.all_created_elements)
+            execution_state.mark_rolled_back()
+
+        # Mark execution as finished
+        execution_state.finish(overall_success)
+
+        # Store overall execution summary in memory
+        if MEMORY_AVAILABLE and success_count > 0:
+            tools_used = [r["tool"] for r in results if r["success"]]
+            remember("result", "last_action", f"Executed: {', '.join(tools_used[:3])}", expires_in_hours=1)
+
+        self._broadcast_execution_event("execution_complete", execution_state)
+
         return {
-            "success": success_count > 0,
+            "success": overall_success,
             "results": results,
-            "variables": self.variables
+            "variables": self.variables,
+            "execution_state": execution_state.to_dict()
         }
+
+    def _extract_created_element_ids(self, tool_name: str, result: Any) -> List[str]:
+        """Extract IDs of elements created by a tool for rollback support"""
+        ids = []
+
+        if not isinstance(result, dict):
+            return ids
+
+        # Single element creation
+        if result.get("status") == "success" and "id" in result:
+            ids.append(str(result["id"]))
+
+        # Batch creation
+        if result.get("status") == "batch_complete" and "results" in result:
+            for item in result["results"]:
+                if isinstance(item, dict):
+                    item_result = item.get("result", item)
+                    if isinstance(item_result, dict) and item_result.get("status") == "success":
+                        if "id" in item_result:
+                            ids.append(str(item_result["id"]))
+
+        return ids
+
+    def _rollback_elements(self, element_ids: List[str]) -> Dict:
+        """Delete elements created during a failed execution"""
+        if not element_ids:
+            return {"status": "skipped", "message": "No elements to rollback"}
+
+        try:
+            result = self._execute_tool_direct("delete_elements", {
+                "element_ids": element_ids,
+                "force": True
+            })
+            print(f"   🗑️ Rollback result: {result}")
+            return result
+        except Exception as e:
+            print(f"   ❌ Rollback failed: {e}")
+            return {"status": "error", "message": str(e)}
+
+    def _broadcast_execution_event(self, event_type: str, state: ExecutionState,
+                                    extra_data: Dict = None) -> None:
+        """Broadcast execution event for real-time UI updates"""
+        # This will be connected to the SSE log stream
+        event_data = {
+            "event": event_type,
+            "execution_id": state.execution_id,
+            "template_name": state.template_name,
+            "status": state.status.value,
+            "progress": state.progress_percent,
+            "current_step": state.current_step,
+            "total_steps": state.total_steps,
+            "duration_ms": state.duration_ms
+        }
+        if extra_data:
+            event_data.update(extra_data)
+
+        # Print for console logging
+        if event_type == "execution_start":
+            print(f"📍 Execution {state.execution_id} started: {state.template_name}")
+        elif event_type == "execution_complete":
+            print(f"🏁 Execution {state.execution_id} {state.status.value}: {state.duration_ms}ms")
+
+    def _summarize_result(self, tool_name: str, result: Any) -> str:
+        """Create a brief summary of a tool result for memory."""
+        if isinstance(result, dict):
+            if "count" in result:
+                return f"{tool_name}: {result['count']} items"
+            if "id" in result:
+                return f"{tool_name}: created ID {result['id']}"
+            if "status" in result:
+                return f"{tool_name}: {result['status']}"
+            if "walls" in result:
+                return f"{tool_name}: {len(result.get('walls', []))} walls"
+        elif isinstance(result, list):
+            return f"{tool_name}: {len(result)} items"
+        return None
 
     def _get_endpoint_map(self, filter_by_mode: bool = False) -> Dict[str, str]:
         """Returns the mapping of tool names to API endpoints
@@ -1725,26 +2041,62 @@ class LocalOrchestrator(BaseOrchestrator):
     # Active QBD session (if any)
     active_qbd_session: Optional['QBDSession'] = None
 
-    PLANNER_SYSTEM_PROMPT = """You are an expert Revit planning agent.
-Create a JSON execution plan. Respond ONLY with valid JSON array.
+    # Slot-filling prompt for simpler LLM output
+    PLANNER_SYSTEM_PROMPT = """You are a Revit assistant. Fill in the blanks to create elements.
 
-CRITICAL RULES:
-1. IF the user provides an image or asks to "sketch/draw/layout from image", YOU MUST USE 'generate_layout_from_image'.
-   - Pass "${uploaded_image}" as the 'image_base64' argument.
-2. IF the user asks to "create family from photo" or "build family from image", USE 'create_family_from_photo'.
-   - Pass "${uploaded_image}" as 'image_base64', provide family_name, category, and optional dimensions.
-3. Use ${variable_name} for discovered IDs (e.g., ${level_0_id}, ${default_wall_type}).
-4. FOR WALLS: Include "wall_type": "${default_wall_type}".
-5. Output ONLY the JSON array, no explanation.
+AVAILABLE COMMANDS (fill in the blanks):
 
-Example for floor plan from image:
-[{"tool": "generate_layout_from_image", "args": {"image_base64": "${uploaded_image}", "target_area": 500}}]
+  WALL: start=___ end=___ level=___ height=10 type=${default_wall_type}
+    (Create a single wall from start to end point)
 
-Example for family from photo:
-[{"tool": "create_family_from_photo", "args": {"image_base64": "${uploaded_image}", "family_name": "MyTable", "category": "Furniture", "object_hint": "table"}}]
+  WALLS: points=___ level=___ height=10 closed=yes
+    (Create multiple walls from point list, e.g. points=0,0;30,0;30,20;0,20)
 
-Example for walls:
-[{"tool": "create_walls_batch", "args": {"walls": [{"level_name": "Level 0", "start_point": [0,0,0], "end_point": [20,0,0], "height": 10, "wall_type": "${default_wall_type}"}]}}]
+  FLOOR: points=___ level=___
+    (Create a floor from boundary points)
+
+  DOOR: point=___ wall=auto type=${default_door_type}
+    (Place a door - wall=auto finds nearest wall)
+
+  WINDOW: point=___ wall=auto type=${default_window_type}
+    (Place a window - wall=auto finds nearest wall)
+
+  FURNITURE: family=___ point=___ level=___ rotation=0
+    (Place furniture like bed, desk, chair)
+
+  ROOM: point=___ level=___ name=___
+    (Create a room at a point inside walls)
+
+  HOUSE: width=___ depth=___ bedrooms=2 bathrooms=1
+    (Generate a full house layout)
+
+  LIST: what=___
+    (List elements: walls/doors/windows/rooms/levels/types)
+
+RULES:
+- Replace ___ with values
+- Coordinates use commas: start=0,0 end=20,0
+- Point lists use semicolons: points=0,0;30,0;30,20;0,20
+- Use ${variable_name} for dynamic values
+- One command per line
+- Output ONLY commands, no explanations
+
+SPECIAL CASES:
+- Image sketch: IMAGE_LAYOUT: image=${uploaded_image} area=___
+- Family from photo: IMAGE_FAMILY: image=${uploaded_image} name=___ category=___
+
+EXAMPLES:
+User: "Create a 20 foot wall"
+WALL: start=0,0 end=20,0 level=Level 0 height=10
+
+User: "Make a 30x20 room"
+WALLS: points=0,0;30,0;30,20;0,20 level=Level 0 closed=yes
+
+User: "Place a door at 15,0"
+DOOR: point=15,0 wall=auto
+
+User: "Build a 2 bedroom house"
+HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
 """
     
     def __init__(self, provider: str):
@@ -1901,10 +2253,24 @@ Example for walls:
 
             print(f"\n⚡ FAST PATH: Using template '{template['name']}'")
             self.executor._populate_variables_from_discovery(discovery_data)
-            result = self.executor.execute_plan(template["plan"], discovery_data)
+
+            # Pass template name for execution tracking
+            template_name = template.get('name', 'Template')
+            result = self.executor.execute_plan(
+                template["plan"],
+                discovery_data,
+                template_name=template_name
+            )
             result = await self._process_async_results(result)
+
+            # Include template match info if available
+            template_match_info = None
+            if 'template_match' in template:
+                template_match_info = template['template_match'].to_dict()
+
             return {
                 "success": True,
+                "template_match": template_match_info,
                 "strategy": "template",
                 "template_name": template["name"],
                 "execution_results": result
@@ -1957,31 +2323,37 @@ Example for walls:
         planning_prompt = f"""
 User Request: {user_query}
 
-Available Tools:
-{tools_str}
-
-Available Variables (USE THESE EXACTLY):
+Available Variables (USE THESE in commands):
 {variables_str}
 
-Create a JSON plan using only the tools listed above. Use variables like ${{level_0_id}} for IDs.
-Your JSON plan (ONLY the JSON array):
+Fill in the command(s) to accomplish this request:
 """
 
         reply = await self.lm_client.generate_plan(self.PLANNER_SYSTEM_PROMPT, planning_prompt)
-        
-        # Extract JSON
+
+        # Try slot-filling parser first (new simpler format)
+        if SLOT_FILLER_AVAILABLE:
+            try:
+                plan = parse_llm_output(reply)
+                if plan and len(plan) > 0:
+                    print(f"   ✅ Got structured plan with {len(plan)} steps (slot format)")
+                    return plan
+            except Exception as e:
+                print(f"   ⚠️ Slot parse error: {e}")
+
+        # Fallback: try JSON extraction (for backward compatibility)
         try:
             json_match = re.search(r'\[[\s\S]*\]', reply)
             if json_match:
                 plan = json.loads(json_match.group())
                 if isinstance(plan, list) and len(plan) > 0:
                     if all(isinstance(s, dict) and "tool" in s for s in plan):
-                        print(f"   ✅ Got structured plan with {len(plan)} steps")
+                        print(f"   ✅ Got structured plan with {len(plan)} steps (JSON format)")
                         return plan
         except json.JSONDecodeError as e:
             print(f"   ⚠️ JSON parse error: {e}")
-        
-        print("   ⚠️ Could not parse structured plan")
+
+        print(f"   ⚠️ Could not parse plan from: {reply[:100]}...")
         return None
 
     async def _llm_guided_execution(self, user_query: str, discovery_data: Dict) -> Dict:
@@ -2015,33 +2387,34 @@ Your JSON plan (ONLY the JSON array):
             variables_str = "\n".join(var_items[:15])  # Limit to 15 variables
 
         # Build tools context
-        tools_str = "\n".join(relevant_tools) if relevant_tools else "No specific tools selected."
+        tools_str = "\n".join(relevant_tools[:8]) if relevant_tools else "General Revit tools available."
 
-        # Conversational system prompt (not planning prompt)
-        conv_system_prompt = f"""You are AriA, a friendly and knowledgeable Revit AI assistant.
+        # Get memory context (keeps prompt clean while maintaining context)
+        memory_context = recall_context() if MEMORY_AVAILABLE else ""
 
-Your personality:
-- Warm and professional - greet users naturally when they say hello
-- Proactive - suggest what you can help with when the conversation starts
-- Focused - keep conversations on-track toward Revit tasks without being rigid
+        # Simplified conversational prompt for smaller LLMs
+        conv_system_prompt = f"""You are AriA, a Revit assistant. Be helpful and concise.
 
-When users greet you or ask what's up:
-- Respond warmly and ask what they'd like to work on today
-- Mention 2-3 things you can help with (creating walls, placing doors, generating floor plans, etc.)
+GREETING: If user says hi/hello, greet them and ask what Revit task they need help with.
 
-Available tools for this query:
-{tools_str}
+TASKS YOU CAN DO:
+- Create buildings, walls, floors, roofs
+- Place doors, windows, furniture
+- Generate floor plans from descriptions
+- List and query model elements
 
-Current Revit model data:
-{variables_str}
+{f"MEMORY (what we discussed):{chr(10)}{memory_context}" if memory_context else ""}
 
-Guidelines:
-- For task requests, describe what you'll do and use appropriate tools
-- For unclear requests, ask friendly clarifying questions
-- Keep responses concise but helpful
-- If you can't help with something, suggest alternatives"""
+TOOLS: {tools_str}
 
-        user_prompt = f"User: {user_query}"
+MODEL: {variables_str[:300] if variables_str else "No model data yet"}
+
+RULES:
+1. Keep responses SHORT (2-3 sentences max)
+2. Ask ONE clarifying question if needed
+3. For tasks, say what you'll do briefly"""
+
+        user_prompt = f"{user_query}"
 
         try:
             # Call LLM directly (not through /chat to avoid loop)

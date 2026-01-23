@@ -2,10 +2,242 @@
 Revit MCP Templates
 ===================
 Pre-built execution templates for common Revit operations.
+Includes template matching with confidence scoring and validation.
 """
 
 import re
-from typing import Dict, List, Any, Optional
+import uuid
+from dataclasses import dataclass, field
+from typing import Dict, List, Any, Optional, Callable
+from enum import Enum
+
+
+# =============================================================================
+# TEMPLATE METADATA STRUCTURES
+# =============================================================================
+
+class ConfidenceLevel(Enum):
+    """Template match confidence levels"""
+    HIGH = "high"      # >= 0.8 - Execute without confirmation
+    MEDIUM = "medium"  # 0.5 - 0.8 - May want to confirm
+    LOW = "low"        # < 0.5 - Should confirm or show alternatives
+
+
+@dataclass
+class TemplateMatch:
+    """
+    Result of matching user query against templates.
+    Provides transparency into why a template was selected.
+    """
+    template_id: str              # Unique identifier (e.g., "house_create")
+    name: str                     # Display name (e.g., "Create 30x40 House")
+    description: str              # Human-readable description
+    plan: List[Dict]              # Execution steps
+    confidence: ConfidenceLevel   # HIGH, MEDIUM, or LOW
+    score: float                  # 0.0 - 1.0 match score
+    matched_triggers: List[str]  # Which trigger words matched
+    inferred_params: Dict[str, Any]  # Extracted parameter values
+    alternatives: List['TemplateMatch'] = field(default_factory=list)  # Other possible matches
+    validation_warnings: List[str] = field(default_factory=list)  # Pre-execution warnings
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for API responses"""
+        return {
+            "template_id": self.template_id,
+            "name": self.name,
+            "description": self.description,
+            "plan": self.plan,
+            "confidence": self.confidence.value,
+            "score": round(self.score, 3),
+            "matched_triggers": self.matched_triggers,
+            "inferred_params": self.inferred_params,
+            "alternatives": [alt.to_dict() for alt in self.alternatives[:3]],  # Limit to top 3
+            "validation_warnings": self.validation_warnings,
+            "step_count": len(self.plan)
+        }
+
+
+@dataclass
+class TemplateDefinition:
+    """
+    Definition of a template with matching criteria.
+    Used to build the template registry.
+    """
+    id: str                       # Unique identifier
+    name_pattern: str             # Pattern for display name (e.g., "{width}x{depth} house")
+    description: str              # What this template does
+    triggers: List[str]           # Keywords that trigger this template
+    anti_triggers: List[str]      # Keywords that should NOT trigger this template
+    param_extractors: Dict[str, str]  # Regex patterns for extracting parameters
+    plan_builder: Callable        # Function that builds the plan from params
+    category: str = "general"     # Template category
+    priority: int = 0             # Higher priority templates checked first
+
+    def extract_params(self, query: str) -> Dict[str, Any]:
+        """Extract parameters from user query using defined patterns"""
+        params = {}
+        query_lower = query.lower()
+
+        for param_name, pattern in self.param_extractors.items():
+            match = re.search(pattern, query_lower)
+            if match:
+                # Try to convert to appropriate type
+                value = match.group(1)
+                try:
+                    if '.' in value:
+                        params[param_name] = float(value)
+                    else:
+                        params[param_name] = int(value)
+                except ValueError:
+                    params[param_name] = value
+
+        return params
+
+    def calculate_score(self, query: str, params: Dict[str, Any]) -> float:
+        """
+        Calculate match score for this template against query.
+
+        Scoring weights:
+        - Trigger coverage: 40% (how many triggers match)
+        - Anti-trigger absence: 20% (penalty for matching anti-triggers)
+        - Param completeness: 25% (how many params were extracted)
+        - Query specificity: 15% (bonus for specific queries)
+        """
+        query_lower = query.lower()
+
+        # Trigger coverage (40%)
+        matched_triggers = [t for t in self.triggers if t in query_lower]
+        trigger_score = len(matched_triggers) / max(len(self.triggers), 1) * 0.4
+
+        # Anti-trigger penalty (20%)
+        matched_anti = [t for t in self.anti_triggers if t in query_lower]
+        anti_penalty = len(matched_anti) * 0.1  # 10% penalty per anti-trigger
+        anti_score = max(0, 0.2 - anti_penalty)
+
+        # Param completeness (25%)
+        if self.param_extractors:
+            param_score = len(params) / len(self.param_extractors) * 0.25
+        else:
+            param_score = 0.25  # Full score if no params needed
+
+        # Query specificity (15%)
+        # Bonus for queries that are more specific (longer with more detail)
+        word_count = len(query.split())
+        specificity_score = min(word_count / 10, 1.0) * 0.15
+
+        total_score = trigger_score + anti_score + param_score + specificity_score
+        return min(max(total_score, 0.0), 1.0)  # Clamp to [0, 1]
+
+    def get_confidence(self, score: float) -> ConfidenceLevel:
+        """Determine confidence level from score"""
+        if score >= 0.8:
+            return ConfidenceLevel.HIGH
+        elif score >= 0.5:
+            return ConfidenceLevel.MEDIUM
+        else:
+            return ConfidenceLevel.LOW
+
+
+# =============================================================================
+# TEMPLATE REGISTRY
+# =============================================================================
+
+# Global registry of all template definitions
+TEMPLATE_REGISTRY: Dict[str, TemplateDefinition] = {}
+
+
+def register_template(template_def: TemplateDefinition) -> None:
+    """Register a template definition in the global registry"""
+    TEMPLATE_REGISTRY[template_def.id] = template_def
+
+
+def get_template(template_id: str) -> Optional[TemplateDefinition]:
+    """Get a template by ID"""
+    return TEMPLATE_REGISTRY.get(template_id)
+
+
+def list_templates() -> List[Dict[str, Any]]:
+    """List all registered templates with basic info"""
+    return [
+        {
+            "id": t.id,
+            "name_pattern": t.name_pattern,
+            "description": t.description,
+            "category": t.category,
+            "triggers": t.triggers
+        }
+        for t in TEMPLATE_REGISTRY.values()
+    ]
+
+
+def match_all_templates(query: str, variables: Dict = None) -> List[TemplateMatch]:
+    """
+    Match query against all templates and return scored matches.
+    Returns list sorted by score (highest first).
+    """
+    variables = variables or {}
+    matches = []
+
+    for template_id, template_def in TEMPLATE_REGISTRY.items():
+        # Extract parameters
+        params = template_def.extract_params(query)
+
+        # Calculate score
+        score = template_def.calculate_score(query, params)
+
+        # Skip if score is too low
+        if score < 0.1:
+            continue
+
+        # Get matched triggers for transparency
+        query_lower = query.lower()
+        matched_triggers = [t for t in template_def.triggers if t in query_lower]
+
+        # Build plan with extracted params
+        try:
+            plan = template_def.plan_builder(params, variables)
+            if not plan:
+                continue
+        except Exception as e:
+            print(f"   [Template] Error building plan for {template_id}: {e}")
+            continue
+
+        # Create name from pattern
+        name = template_def.name_pattern
+        for param_name, param_value in params.items():
+            name = name.replace(f"{{{param_name}}}", str(param_value))
+
+        match = TemplateMatch(
+            template_id=template_id,
+            name=name,
+            description=template_def.description,
+            plan=plan,
+            confidence=template_def.get_confidence(score),
+            score=score,
+            matched_triggers=matched_triggers,
+            inferred_params=params
+        )
+        matches.append(match)
+
+    # Sort by score (highest first)
+    matches.sort(key=lambda m: m.score, reverse=True)
+
+    # Add alternatives to top match
+    if len(matches) > 1:
+        matches[0].alternatives = matches[1:4]  # Top 3 alternatives
+
+    return matches
+
+
+def get_best_match(query: str, variables: Dict = None) -> Optional[TemplateMatch]:
+    """
+    Get the best matching template for a query.
+    Returns None if no good match found.
+    """
+    matches = match_all_templates(query, variables)
+    if matches and matches[0].score >= 0.3:
+        return matches[0]
+    return None
 
 
 # =============================================================================
@@ -17,9 +249,26 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     Detect which template matches the user query.
     Returns template dict with 'name' and 'plan', or None if no match.
 
+    Now checks both:
+    1. New registry system (TemplateDefinition) with scoring
+    2. Legacy detection functions
+
     Template order is critical - most specific triggers first to avoid false matches.
     """
     query_lower = user_query.lower()
+
+    # === CHECK NEW REGISTRY FIRST ===
+    # This provides scoring and alternatives
+    best_match = get_best_match(user_query, variables)
+    if best_match and best_match.score >= 0.5:
+        print(f"   📋 New Registry Match: {best_match.name} (score: {best_match.score:.2f}, confidence: {best_match.confidence.value})")
+        return {
+            "name": best_match.name,
+            "plan": best_match.plan,
+            "template_match": best_match  # Include full match info
+        }
+
+    # === LEGACY DETECTION ===
 
     # === META QUERIES (check first) ===
     template = detect_help_template(query_lower, variables)
@@ -3635,3 +3884,109 @@ def get_template_names() -> List[str]:
         # === UTILITIES ===
         "Help/Tools (e.g., 'what can you do', 'list tools', 'help')",
     ]
+
+
+# =============================================================================
+# TEMPLATE REGISTRATIONS (New System)
+# =============================================================================
+# Register templates using the new TemplateDefinition system
+# These will be matched with scoring and confidence levels
+
+def _build_house_plan_from_params(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for house template"""
+    width = params.get('width', 30)
+    depth = params.get('depth', 20)
+    height = params.get('height', 10)
+    stories = params.get('stories', 1)
+    return build_house_plan(width, depth, height, stories)
+
+
+def _build_room_layout_plan_from_params(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for room layout template"""
+    width = params.get('width', 40)
+    depth = params.get('depth', 30)
+    bedrooms = params.get('bedrooms', 2)
+    bathrooms = params.get('bathrooms', 1)
+    return build_room_layout_plan(width, depth, bedrooms, bathrooms)
+
+
+def _build_dimension_plan_from_params(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for dimension template"""
+    return build_dimension_plan(variables)
+
+
+def _build_tagging_plan_from_params(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for tagging template"""
+    return build_tagging_plan(variables)
+
+
+# Register the templates
+def _register_templates():
+    """Register all templates with the new system"""
+
+    # House/Building Template
+    register_template(TemplateDefinition(
+        id="house_create",
+        name_pattern="{width}x{depth} House",
+        description="Create a house or building with exterior walls, floor, and optional roof",
+        triggers=["house", "building", "structure", "create house", "build"],
+        anti_triggers=["foundation only", "just walls", "partition", "interior", "room layout"],
+        param_extractors={
+            "width": r"(\d+)\s*(?:x|by|×)",
+            "depth": r"(?:x|by|×)\s*(\d+)",
+            "height": r"(\d+)\s*(?:foot|feet|ft)\s*(?:wall|height|tall)",
+            "stories": r"(\d+)\s*(?:stor|floor|level)"
+        },
+        plan_builder=_build_house_plan_from_params,
+        category="geometry",
+        priority=10
+    ))
+
+    # Room Layout Template
+    register_template(TemplateDefinition(
+        id="room_layout",
+        name_pattern="{width}x{depth} {bedrooms}BR {bathrooms}BA Layout",
+        description="Generate interior room layout with partitions, doors, and rooms",
+        triggers=["room", "layout", "bedroom", "bathroom", "bed", "bath", "floor plan"],
+        anti_triggers=["foundation", "exterior only", "just walls"],
+        param_extractors={
+            "width": r"(\d+)\s*(?:x|by|×)",
+            "depth": r"(?:x|by|×)\s*(\d+)",
+            "bedrooms": r"(\d+)\s*(?:bed|br)",
+            "bathrooms": r"(\d+)\s*(?:bath|ba)"
+        },
+        plan_builder=_build_room_layout_plan_from_params,
+        category="layout",
+        priority=15
+    ))
+
+    # Dimension Template
+    register_template(TemplateDefinition(
+        id="dimension_all",
+        name_pattern="Dimension All Elements",
+        description="Add architectural dimensions to all walls, doors, and windows",
+        triggers=["dimension", "dimensions", "annotate", "measure", "dim"],
+        anti_triggers=["delete", "remove", "clear"],
+        param_extractors={},
+        plan_builder=_build_dimension_plan_from_params,
+        category="annotation",
+        priority=5
+    ))
+
+    # Tagging Template
+    register_template(TemplateDefinition(
+        id="tag_all",
+        name_pattern="Tag All Elements",
+        description="Add tags to doors, windows, and rooms",
+        triggers=["tag", "tags", "label", "labels", "annotate"],
+        anti_triggers=["dimension", "delete", "remove"],
+        param_extractors={},
+        plan_builder=_build_tagging_plan_from_params,
+        category="annotation",
+        priority=5
+    ))
+
+
+# Initialize templates on module load
+_register_templates()
+print(f"   📋 Template System: {len(TEMPLATE_REGISTRY)} templates registered")
