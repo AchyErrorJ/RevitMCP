@@ -357,8 +357,10 @@ class ToolModeManager:
 
 
 # =============================================================================
-# COMPLETE ENDPOINT MAP (ALL 113 TOOLS)
+# COMPLETE ENDPOINT MAP (EXPANDED)
 # =============================================================================
+# Maps tool names to their C# API endpoints
+# Python-side tools (physics, QBD, etc.) are handled by the orchestrator directly
 
 COMPLETE_ENDPOINT_MAP = {
     # === GEOMETRY TOOLS ===
@@ -377,6 +379,110 @@ COMPLETE_ENDPOINT_MAP = {
     "place_window": "/revit_mcp/place_window",
     "place_hosted_batch": "/revit_mcp/place_hosted_batch",
     "load_family": "/revit_mcp/load_family",
+
+    # === STRUCTURAL TOOLS ===
+    "create_beam": "/revit_mcp/structural/create_beam",
+    "create_beams_batch": "/revit_mcp/structural/create_beams_batch",
+    "create_beam_system": "/revit_mcp/structural/create_beam_system",
+    "create_column": "/revit_mcp/structural/create_column",
+    "create_columns_batch": "/revit_mcp/structural/create_columns_batch",
+    "create_columns_at_grids": "/revit_mcp/structural/create_columns_at_grids",
+    "create_brace": "/revit_mcp/structural/create_brace",
+    "create_x_bracing": "/revit_mcp/structural/create_x_bracing",
+    "list_beam_types": "/revit_mcp/structural/list_beam_types",
+    "list_column_types": "/revit_mcp/structural/list_column_types",
+    "list_brace_types": "/revit_mcp/structural/list_brace_types",
+    "list_structural_elements": "/revit_mcp/structural/list_elements",
+    "modify_beam": "/revit_mcp/structural/modify_beam",
+    "create_isolated_foundation": "/revit_mcp/structural/create_foundation",
+    "create_wall_foundation": "/revit_mcp/structural/create_wall_foundation",
+    "create_slab_foundation": "/revit_mcp/structural/create_slab_foundation",
+    "list_foundation_types": "/revit_mcp/structural/list_foundation_types",
+
+    # === STAIR TOOLS ===
+    "create_stair_by_run": "/revit_mcp/stairs/create_by_run",
+    "create_u_shaped_stair": "/revit_mcp/stairs/create_u_shaped",
+    "create_l_shaped_stair": "/revit_mcp/stairs/create_l_shaped",
+    "create_spiral_stair": "/revit_mcp/stairs/create_spiral",
+    "list_stair_types": "/revit_mcp/stairs/list_types",
+    "list_stairs": "/revit_mcp/stairs/list",
+    "create_railing": "/revit_mcp/stairs/create_railing",
+    "create_railing_on_floor_edge": "/revit_mcp/stairs/create_railing_on_edge",
+    "list_railing_types": "/revit_mcp/stairs/list_railing_types",
+    "list_railings": "/revit_mcp/stairs/list_railings",
+    "add_stair_landing": "/revit_mcp/stairs/add_landing",
+
+    # === CURTAIN WALL TOOLS ===
+    "create_curtain_wall": "/revit_mcp/curtain/create_wall",
+    "create_curved_curtain_wall": "/revit_mcp/curtain/create_curved",
+    "list_curtain_wall_types": "/revit_mcp/curtain/list_types",
+    "list_curtain_walls": "/revit_mcp/curtain/list",
+    "add_curtain_grid_line": "/revit_mcp/curtain/add_grid_line",
+    "add_curtain_grid_lines_evenly": "/revit_mcp/curtain/add_grid_lines_evenly",
+    "add_mullion": "/revit_mcp/curtain/add_mullion",
+    "add_all_mullions": "/revit_mcp/curtain/add_all_mullions",
+    "list_mullion_types": "/revit_mcp/curtain/list_mullion_types",
+    "change_mullion_type": "/revit_mcp/curtain/change_mullion_type",
+    "change_curtain_panel_type": "/revit_mcp/curtain/change_panel_type",
+    "replace_panel_with_door": "/revit_mcp/curtain/replace_panel_with_door",
+    "list_curtain_panel_types": "/revit_mcp/curtain/list_panel_types",
+    "create_curtain_system_by_face": "/revit_mcp/curtain/create_by_face",
+
+    # === EXPORT TOOLS ===
+    "export_dwg": "/revit_mcp/export/dwg",
+    "export_dwg_sheets": "/revit_mcp/export/dwg_sheets",
+    "list_dwg_export_setups": "/revit_mcp/export/list_dwg_setups",
+    "export_pdf": "/revit_mcp/export/pdf",
+    "export_sheets_to_pdf": "/revit_mcp/export/sheets_to_pdf",
+    "print_to_pdf": "/revit_mcp/export/print_pdf",
+    "export_ifc": "/revit_mcp/export/ifc",
+    "export_ifc_with_mapping": "/revit_mcp/export/ifc_mapped",
+    "export_image": "/revit_mcp/export/image",
+    "export_images_batch": "/revit_mcp/export/images_batch",
+    "export_fbx": "/revit_mcp/export/fbx",
+
+    # === IMPORT TOOLS ===
+    "import_cad": "/revit_mcp/import/cad",
+    "link_cad": "/revit_mcp/import/link_cad",
+    "list_linked_cad": "/revit_mcp/import/list_linked_cad",
+    "reload_cad_link": "/revit_mcp/import/reload_cad",
+    "get_cad_layers": "/revit_mcp/import/cad_layers",
+    "link_revit": "/revit_mcp/import/link_revit",
+    "list_revit_links": "/revit_mcp/import/list_revit_links",
+    "link_point_cloud": "/revit_mcp/import/link_point_cloud",
+    "list_point_clouds": "/revit_mcp/import/list_point_clouds",
+    "set_point_cloud_visibility": "/revit_mcp/import/point_cloud_visibility",
+    "import_image": "/revit_mcp/import/image",
+    "import_ifc": "/revit_mcp/import/ifc",
+
+    # === VIEW FILTER TOOLS ===
+    "create_rule_filter": "/revit_mcp/filters/create_rule",
+    "create_parameter_filter": "/revit_mcp/filters/create_parameter",
+    "add_filter_to_view": "/revit_mcp/filters/add_to_view",
+    "list_view_filters": "/revit_mcp/filters/list",
+    "set_filter_overrides": "/revit_mcp/filters/set_overrides",
+    "set_category_visibility": "/revit_mcp/filters/category_visibility",
+    "set_category_overrides": "/revit_mcp/filters/category_overrides",
+    "set_element_override": "/revit_mcp/filters/element_override",
+    "hide_elements_in_view": "/revit_mcp/filters/hide_elements",
+    "isolate_elements_in_view": "/revit_mcp/filters/isolate_elements",
+    "list_view_templates": "/revit_mcp/filters/list_templates",
+    "apply_view_template": "/revit_mcp/filters/apply_template",
+    "create_view_template_from_view": "/revit_mcp/filters/create_template",
+
+    # === DETAIL TOOLS ===
+    "create_detail_line": "/revit_mcp/detail/create_line",
+    "create_detail_lines_batch": "/revit_mcp/detail/create_lines_batch",
+    "create_detail_polyline": "/revit_mcp/detail/create_polyline",
+    "create_detail_arc": "/revit_mcp/detail/create_arc",
+    "create_filled_region": "/revit_mcp/detail/create_filled_region",
+    "create_filled_region_with_openings": "/revit_mcp/detail/create_filled_region_openings",
+    "list_filled_region_types": "/revit_mcp/detail/list_filled_region_types",
+    "list_line_styles": "/revit_mcp/detail/list_line_styles",
+    "change_line_style": "/revit_mcp/detail/change_line_style",
+    "place_detail_component": "/revit_mcp/detail/place_component",
+    "create_drafting_view": "/revit_mcp/detail/create_drafting_view",
+    "list_drafting_views": "/revit_mcp/detail/list_drafting_views",
 
     # === DATA/LISTING TOOLS ===
     "list_levels": "/revit_mcp/list_levels",

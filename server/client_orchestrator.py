@@ -431,18 +431,54 @@ class PlanExecutor:
                 continue
 
             tool_name = step['tool']
-            print(f"\n🔧 Step {i+1}/{len(plan)}: {tool_name}")
+            logger.info(f"Step {i+1}/{len(plan)}: {tool_name}")
             self._broadcast_execution_event("step_start", execution_state, {
                 "step": i + 1,
                 "tool": tool_name,
                 "total_steps": len(plan)
             })
 
+            # SPECIAL HANDLING: use_template directive
+            if tool_name == "use_template":
+                template_key = step.get('args', {}).get('template_key') or step.get('template_key')
+                if template_key:
+                    logger.debug(f"Executing template: {template_key}")
+                    available_templates = self._get_available_templates(str(step.get('context', user_query)))
+                    for tmpl in available_templates:
+                        if tmpl["key"] == template_key or tmpl["name"] == template_key:
+                            template_plan = tmpl["template"].get("plan", [])
+                            logger.info(f"Executing {len(template_plan)} steps from template: {tmpl['name']}")
+                            for tmpl_step in template_plan:
+                                tmpl_tool = tmpl_step.get('tool')
+                                tmpl_args = self._resolve_variables(tmpl_step.get('args', {}))
+                                logger.debug(f"  -> {tmpl_tool}")
+                                tmpl_result = self._execute_tool_direct(tmpl_tool, tmpl_args)
+                                results.append({
+                                    "step": i + 1,
+                                    "tool": tmpl_tool,
+                                    "result": tmpl_result,
+                                    "success": "error" not in str(tmpl_result).lower()
+                                })
+                            continue
+                    logger.warning(f"Template '{template_key}' not found")
+                    continue
+
             # Resolve variables in args
             resolved_args = self._resolve_variables(step.get('args', {}))
 
             # Execute the tool
             result = self._execute_tool_direct(tool_name, resolved_args)
+
+            # Parse JSON string results to dict for proper formatting
+            if isinstance(result, str):
+                try:
+                    import json
+                    parsed = json.loads(result)
+                    if isinstance(parsed, dict):
+                        result = parsed
+                        logger.debug("Parsed JSON string to dict")
+                except (json.JSONDecodeError, ValueError):
+                    pass  # Keep original string if not valid JSON
 
             # Calculate step duration
             step_duration_ms = int((time.time() - step_start_time) * 1000)
@@ -694,10 +730,16 @@ class PlanExecutor:
 
     def _execute_tool_direct(self, tool_name: str, args: Dict) -> Any:
         """Execute a tool by calling the appropriate API endpoint"""
-        
+
         # Store current step args for placement tracking
         self._current_step_args = args
-        
+
+        # Import TOOL_FUNCTIONS for server-side tools (QBD, etc.)
+        try:
+            from tools.registry import TOOL_FUNCTIONS
+        except ImportError:
+            TOOL_FUNCTIONS = {}
+
         # --- VISION: Generate layout from image ---
         if tool_name == "generate_layout_from_image":
             if not self.vision:
@@ -1112,11 +1154,17 @@ class PlanExecutor:
                 return {"status": "error", "message": "Model config tool not available"}
 
         # --- AUTO-DIMENSION TOOLS (Python-side orchestration) ---
-        if tool_name in ["auto_dimension_walls", "auto_dimension_rooms", "auto_dimension_openings", "auto_dimension_all"]:
+        if tool_name in ["auto_dimension_walls", "auto_dimension_rooms", "auto_dimension_openings", "auto_dimension_all",
+                         "auto_dimension_walls_refplane", "auto_dimension_rooms_refplane", "auto_dimension_openings_refplane", "auto_dimension_all_refplane"]:
             try:
+                # Import both old and new refplane-based tools
                 from tools.auto_dimensions import (
                     auto_dimension_walls, auto_dimension_rooms,
                     auto_dimension_openings, auto_dimension_all
+                )
+                from tools.auto_dimensions_refplane import (
+                    auto_dimension_walls_refplane, auto_dimension_rooms_refplane,
+                    auto_dimension_openings_refplane, auto_dimension_all_refplane
                 )
                 import asyncio
 
@@ -1165,7 +1213,40 @@ class PlanExecutor:
                             offset=args.get("offset", 2.0)
                         )
                     )
-                else:  # auto_dimension_all
+                elif tool_name == "auto_dimension_walls_refplane":
+                    result = run_async_tool(
+                        auto_dimension_walls_refplane(
+                            level_name=level_name,
+                            include_interior=args.get("include_interior", True),
+                            use_reference_planes=args.get("use_reference_planes", True),
+                            tier_1_offset=args.get("tier_1_offset", 3.0),
+                            tier_2_offset=args.get("tier_2_offset", 6.0),
+                            tier_3_offset=args.get("tier_3_offset", 9.0)
+                        )
+                    )
+                elif tool_name == "auto_dimension_rooms_refplane":
+                    result = run_async_tool(
+                        auto_dimension_rooms_refplane(
+                            level_name=level_name,
+                            room_ids=args.get("room_ids"),
+                            offset=args.get("offset", 1.0)
+                        )
+                    )
+                elif tool_name == "auto_dimension_openings_refplane":
+                    result = run_async_tool(
+                        auto_dimension_openings_refplane(
+                            level_name=level_name,
+                            wall_ids=args.get("wall_ids"),
+                            include_doors=args.get("include_doors", True),
+                            include_windows=args.get("include_windows", True),
+                            offset=args.get("offset", 2.0)
+                        )
+                    )
+                elif tool_name == "auto_dimension_all_refplane":
+                    result = run_async_tool(
+                        auto_dimension_all_refplane(level_name=level_name)
+                    )
+                else:  # auto_dimension_all (original)
                     result = run_async_tool(
                         auto_dimension_all(level_name=level_name)
                     )
@@ -1257,6 +1338,30 @@ class PlanExecutor:
                 return "\n".join(formatted) if formatted else "No families found."
             except Exception as e:
                 return {"status": "error", "message": f"Search failed: {e}"}
+
+        # --- QBD LAYOUT TOOLS (Server-side tools in TOOL_FUNCTIONS) ---
+        if tool_name.startswith("qbd_") and tool_name in TOOL_FUNCTIONS:
+            print(f"   🧠 Running QBD tool: {tool_name}")
+            try:
+                tool_func = TOOL_FUNCTIONS.get(tool_name)
+                if tool_func:
+                    # QBD tools are async - need to run them properly
+                    import asyncio
+                    import inspect
+                    if inspect.iscoroutinefunction(tool_func):
+                        try:
+                            loop = asyncio.get_running_loop()
+                            # We're in an async context but need to run from sync code
+                            import concurrent.futures
+                            with concurrent.futures.ThreadPoolExecutor() as pool:
+                                result = pool.submit(asyncio.run, tool_func(**args)).result(timeout=120)
+                        except RuntimeError:
+                            result = asyncio.run(tool_func(**args))
+                    else:
+                        result = tool_func(**args)
+                    return result
+            except Exception as e:
+                return {"status": "error", "message": f"QBD tool failed: {str(e)}"}
 
         # --- ENDPOINT MAP ---
         endpoint_map = self._get_endpoint_map()
@@ -1697,7 +1802,13 @@ class PlanExecutor:
         if "default_exterior_wall_type" not in self.variables:
             wall_types = discovery_data.get("list_wall_types", [])
             for wt in wall_types:
-                name = wt.get("name", "")
+                # Handle both dict and string formats
+                if isinstance(wt, dict):
+                    name = wt.get("name", "")
+                elif isinstance(wt, str):
+                    name = wt
+                else:
+                    continue
                 if "curtain" in name.lower():
                     continue
                 if "exterior" in name.lower() or "-ext" in name.lower() or "ext_" in name.lower():
@@ -1706,7 +1817,13 @@ class PlanExecutor:
         if "default_interior_wall_type" not in self.variables:
             wall_types = discovery_data.get("list_wall_types", [])
             for wt in wall_types:
-                name = wt.get("name", "")
+                # Handle both dict and string formats
+                if isinstance(wt, dict):
+                    name = wt.get("name", "")
+                elif isinstance(wt, str):
+                    name = wt
+                else:
+                    continue
                 if "interior" in name.lower() or "partition" in name.lower() or "partn" in name.lower():
                     self.variables["default_interior_wall_type"] = name
                     break
@@ -1718,13 +1835,28 @@ class PlanExecutor:
             self.variables["default_wet_wall_type"] = self.variables.get("default_interior_wall_type", "")
         # Levels
         if "list_levels" in discovery_data:
-            levels = discovery_data["list_levels"]
-            if levels:
-                self.variables["base_level_name"] = levels[0].get('name', 'Level 1')
-                self.variables["level_0_id"] = str(levels[0].get('id'))
+            levels_response = discovery_data["list_levels"]
+            # Handle both list and dict response formats
+            if isinstance(levels_response, dict):
+                levels = levels_response.get("results", levels_response.get("levels", []))
+            else:
+                levels = levels_response
+
+            if levels and len(levels) > 0:
+                first_level = levels[0]
+                if isinstance(first_level, dict):
+                    self.variables["base_level_name"] = first_level.get('name', 'Level 1')
+                    self.variables["level_0_id"] = str(first_level.get('id'))
+                else:
+                    self.variables["base_level_name"] = str(first_level) if isinstance(first_level, str) else 'Level 1'
+
                 for i, level in enumerate(levels):
-                    self.variables[f"level_{i}_name"] = level.get('name')
-                    self.variables[f"level_{i}_id"] = str(level.get('id'))
+                    if isinstance(level, dict):
+                        self.variables[f"level_{i}_name"] = level.get('name', f'Level {i}')
+                        self.variables[f"level_{i}_id"] = str(level.get('id', ''))
+                    else:
+                        self.variables[f"level_{i}_name"] = str(level) if isinstance(level, str) else f'Level {i}'
+                        self.variables[f"level_{i}_id"] = ''
         
         # Wall types - pick a good default (avoid curtain walls)
         if "list_wall_types" in discovery_data:
@@ -1733,10 +1865,16 @@ class PlanExecutor:
                 # Prefer exterior walls, then interior partition walls, avoid curtain walls
                 preferred_order = ["Ext_", "Wall-Ext", "Int_", "Partn", "Wall-"]
                 selected = None
-                
+
                 for prefix in preferred_order:
                     for t in types:
-                        name = t.get('name', '')
+                        # Handle both dict and string formats
+                        if isinstance(t, dict):
+                            name = t.get('name', '')
+                        elif isinstance(t, str):
+                            name = t
+                        else:
+                            continue
                         # Skip curtain walls
                         if 'curtain' in name.lower():
                             continue
@@ -1745,34 +1883,50 @@ class PlanExecutor:
                             break
                     if selected:
                         break
-                
+
                 # If no preferred match, pick first non-curtain wall
                 if not selected:
                     for t in types:
-                        name = t.get('name', '')
+                        # Handle both dict and string formats
+                        if isinstance(t, dict):
+                            name = t.get('name', '')
+                        elif isinstance(t, str):
+                            name = t
+                        else:
+                            continue
                         if 'curtain' not in name.lower():
                             selected = name
                             break
-                
+
                 if selected:
                     self.variables["default_wall_type"] = selected
                     print(f"    📋 Selected wall type: {selected}")
                 else:
                     # Last resort - just use first one
-                    self.variables["default_wall_type"] = types[0].get('name')
+                    first = types[0]
+                    self.variables["default_wall_type"] = first.get('name') if isinstance(first, dict) else str(first)
         
         # Door types
         if "list_door_types" in discovery_data:
             types = discovery_data["list_door_types"]
             if types:
                 first_type = types[0]
-                self.variables["default_door_type"] = first_type.get('name')
+                # Handle both dict and string formats
+                if isinstance(first_type, dict):
+                    type_name = first_type.get('name', '')
+                    family_name = first_type.get('family_name', 'Single-Flush')
+                elif isinstance(first_type, str):
+                    type_name = first_type
+                    family_name = type_name.split(':')[0].strip() if ':' in type_name else 'Single-Flush'
+                else:
+                    type_name = str(first_type)
+                    family_name = 'Single-Flush'
+
+                self.variables["default_door_type"] = type_name
                 # Extract family name from the type name (e.g., "Doors_ExtDbl_Flush : 1510x2110mm" -> "Doors_ExtDbl_Flush")
-                type_name = first_type.get('name', '')
                 if ':' in type_name:
                     family_name = type_name.split(':')[0].strip()
-                else:
-                    family_name = first_type.get('family_name', 'Single-Flush')
+
                 self.variables["default_door_family"] = family_name
                 print(f"    📋 Selected door: family='{family_name}', type='{type_name}'")
         
@@ -2106,52 +2260,113 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
         self.lm_client = LMStudioClient()
 
     def _detect_direct_command(self, user_query: str) -> Optional[List[Dict]]:
-        """Detect simple single-tool commands that don't need LLM planning"""
+        """Detect simple single-tool commands that don't need LLM planning.
+
+        Uses flexible keyword matching to handle variations like:
+        - "list walls" / "show walls" / "get walls" / "display walls"
+        - "list all views" / "show me the views" / "what views"
+        """
         query_lower = user_query.lower().strip()
-        
-        direct_commands = {
-            "status": {"tool": "get_revit_status", "args": {}},
-            "revit status": {"tool": "get_revit_status", "args": {}},
-            "model info": {"tool": "get_revit_model_info", "args": {}},
-            "manifest": {"tool": "get_server_manifest", "args": {}},
-            "list walls": {"tool": "list_walls", "args": {}},
-            "list levels": {"tool": "list_levels", "args": {}},
-            "list views": {"tool": "list_views", "args": {}},
-            "list sheets": {"tool": "list_sheets", "args": {}},
-            "list wall types": {"tool": "list_wall_types", "args": {}},
-            "list door types": {"tool": "list_door_types", "args": {}},
-            "list window types": {"tool": "list_window_types", "args": {}},
-            "list floor types": {"tool": "list_floor_types", "args": {}},
-            "list roof types": {"tool": "list_roof_types", "args": {}},
-            "list families": {"tool": "list_families", "args": {}},
-            "list schedules": {"tool": "list_schedules", "args": {}},
-            "get selection": {"tool": "get_selected_elements", "args": {}},
-            "what is selected": {"tool": "get_selected_elements", "args": {}},
-            "list tools": {"tool": "list_available_tools", "args": {}},
-            "list all tools": {"tool": "list_available_tools", "args": {}},
-            "available tools": {"tool": "list_available_tools", "args": {}},
-            "what tools": {"tool": "list_available_tools", "args": {}},
-            "show tools": {"tool": "list_available_tools", "args": {}},
-            # System info (fast response for meta queries)
-            "how many tools": {"tool": "get_system_info", "args": {}},
-            "tool count": {"tool": "get_system_info", "args": {}},
-            "system info": {"tool": "get_system_info", "args": {}},
-            "capabilities": {"tool": "get_system_info", "args": {}},
-            "what can you do": {"tool": "list_tool_categories", "args": {}},
-            "list categories": {"tool": "list_tool_categories", "args": {}},
-            "help": {"tool": "list_tool_categories", "args": {}},
-            # Mode commands
-            "list modes": {"tool": "list_modes", "args": {}},
-            "show modes": {"tool": "list_modes", "args": {}},
-            "what modes": {"tool": "list_modes", "args": {}},
-            "current mode": {"tool": "get_current_mode", "args": {}},
+
+        # =================================================================
+        # LISTING COMMANDS - Flexible patterns for querying model data
+        # Matches: list/show/get/display/what [all/the] <entity> [types]
+        # =================================================================
+        list_verbs = r"(?:list|show|get|display|what(?:'s)?|find|see)"
+        optional_words = r"(?:\s+(?:all|the|my|current|available|me))?"
+
+        # Entity -> Tool mapping for listing
+        list_patterns = {
+            r"walls?\b(?!\s*type)": "list_walls",
+            r"wall\s*types?": "list_wall_types",
+            r"levels?": "list_levels",
+            r"views?": "list_views",
+            r"sheets?": "list_sheets",
+            r"doors?\b(?!\s*type)": "list_door_ids",
+            r"door\s*types?": "list_door_types",
+            r"windows?\b(?!\s*type)": "list_window_ids",
+            r"window\s*types?": "list_window_types",
+            r"floors?\b(?!\s*type|.*plan)": "list_elements_by_category",
+            r"floor\s*types?": "list_floor_types",
+            r"roofs?\b(?!\s*type)": "list_elements_by_category",
+            r"roof\s*types?": "list_roof_types",
+            r"famil(?:y|ies)": "list_families",
+            r"schedules?": "list_schedules",
+            r"rooms?": "list_elements_by_category",
+            r"grids?": "list_elements_by_category",
+            r"beams?": "list_elements_by_category",
+            r"columns?": "list_elements_by_category",
+            r"curtain\s*walls?": "list_curtain_walls",
+            r"stairs?": "list_stairs",
+            r"railings?": "list_railings",
+            r"dimensions?": "list_dimensions",
+            r"furniture": "list_furniture_types",
+            r"ceiling\s*types?": "list_ceiling_types",
         }
 
-        # Check for mode switching commands
+        # Check list patterns
+        for entity_pattern, tool_name in list_patterns.items():
+            pattern = f"{list_verbs}{optional_words}\\s+{entity_pattern}"
+            if re.search(pattern, query_lower):
+                # Special handling for category-based listing
+                if tool_name == "list_elements_by_category":
+                    if "floor" in query_lower and "type" not in query_lower:
+                        return [{"tool": tool_name, "args": {"category": "Floors"}}]
+                    elif "roof" in query_lower and "type" not in query_lower:
+                        return [{"tool": tool_name, "args": {"category": "Roofs"}}]
+                    elif "room" in query_lower:
+                        return [{"tool": tool_name, "args": {"category": "Rooms"}}]
+                    elif "grid" in query_lower:
+                        return [{"tool": tool_name, "args": {"category": "Grids"}}]
+                    elif "beam" in query_lower:
+                        return [{"tool": tool_name, "args": {"category": "Structural Framing"}}]
+                    elif "column" in query_lower:
+                        return [{"tool": tool_name, "args": {"category": "Structural Columns"}}]
+                return [{"tool": tool_name, "args": {}}]
+
+        # =================================================================
+        # STATUS/INFO COMMANDS - System and model information
+        # =================================================================
+        status_patterns = [
+            (r"(?:revit\s+)?status", "get_revit_status"),
+            (r"model\s+info", "get_revit_model_info"),
+            (r"manifest", "get_server_manifest"),
+            (r"(?:what(?:'s|\s+is)\s+)?select(?:ed|ion)", "get_selected_elements"),
+            (r"system\s+info", "get_system_info"),
+            (r"how\s+many\s+tools", "get_system_info"),
+            (r"tool\s+count", "get_system_info"),
+            (r"capabilities", "get_system_info"),
+            (r"what\s+can\s+you\s+do", "list_tool_categories"),
+            (r"^help$", "list_tool_categories"),
+        ]
+
+        for pattern, tool_name in status_patterns:
+            if re.search(pattern, query_lower):
+                return [{"tool": tool_name, "args": {}}]
+
+        # =================================================================
+        # TOOL DISCOVERY COMMANDS
+        # =================================================================
+        tool_patterns = [
+            (r"(?:list|show|get|what)\s+(?:all\s+)?tools", "list_available_tools"),
+            (r"available\s+tools", "list_available_tools"),
+            (r"(?:list|show|get|what)\s+(?:tool\s+)?categories", "list_tool_categories"),
+        ]
+
+        for pattern, tool_name in tool_patterns:
+            if re.search(pattern, query_lower):
+                return [{"tool": tool_name, "args": {}}]
+
+        # =================================================================
+        # MODE COMMANDS - Switch tool modes
+        # =================================================================
         mode_patterns = [
-            (r"(?:switch|set|change|use)\s+(?:to\s+)?(\w+)\s+mode", "set_mode"),
-            (r"(\w+)\s+mode\s+(?:please|now)?", "set_mode"),
-            (r"enable\s+all\s+tools", "set_mode_all"),
+            (r"(?:switch|set|change|use|go)\s+(?:to\s+)?(\w+)\s+mode", "set_mode"),
+            (r"(\w+)\s+mode\s*(?:please|now)?$", "set_mode"),
+            (r"enable\s+all\s+tools?", "set_mode_all"),
+            (r"all\s+tools?\s+mode", "set_mode_all"),
+            (r"(?:list|show|get|what)\s+(?:available\s+)?modes?", "list_modes"),
+            (r"current\s+mode", "get_current_mode"),
         ]
 
         for pattern, action in mode_patterns:
@@ -2161,10 +2376,23 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
                     return [{"tool": "set_mode", "args": {"mode": "all"}}]
                 elif action == "set_mode":
                     mode_name = match.group(1)
-                    return [{"tool": "set_mode", "args": {"mode": mode_name}}]
+                    # Don't match common words that aren't modes
+                    if mode_name not in ["the", "a", "to", "my", "in", "what", "which"]:
+                        return [{"tool": "set_mode", "args": {"mode": mode_name}}]
+                elif action in ["list_modes", "get_current_mode"]:
+                    return [{"tool": action, "args": {}}]
 
-        for trigger, tool_call in direct_commands.items():
-            if trigger in query_lower:
+        # =================================================================
+        # EXACT MATCH FALLBACKS - For specific phrases
+        # =================================================================
+        exact_commands = {
+            "status": {"tool": "get_revit_status", "args": {}},
+            "manifest": {"tool": "get_server_manifest", "args": {}},
+            "help": {"tool": "list_tool_categories", "args": {}},
+        }
+
+        for trigger, tool_call in exact_commands.items():
+            if query_lower == trigger:
                 return [tool_call]
 
         return None
@@ -2232,26 +2460,25 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
         print("\n📊 PHASE 1: Discovery")
         discovery_data = await self._quick_discovery()
 
-        # STEP 3: Check for template match
-        template = self._detect_template(user_query)
-
-        if template:
-            # Check if template needs user input first
-            if template.get("needs_input"):
-                print(f"\n❓ Template needs user input: '{template['name']}'")
-                question = template.get("question", "Please specify:")
-                options = template.get("options", [])
-                options_text = "\n".join([f"- {opt}" for opt in options])
+        # STEP 3: Check for strong template match (AUTO-EXECUTE if found)
+        available_templates = self._get_available_templates(user_query)
+        if available_templates:
+            best_match = available_templates[0]
+            template_plan = best_match.get("template", {}).get("plan")
+            if template_plan and len(template_plan) > 0:
+                print(f"\n⚡ FAST PATH: Using template '{best_match['name']}'")
+                print(f"   📋 Description: {best_match.get('description', '')}")
+                self.executor._populate_variables_from_discovery(discovery_data)
+                result = self.executor.execute_plan(template_plan, discovery_data)
+                result = await self._process_async_results(result)
                 return {
                     "success": True,
-                    "strategy": "needs_input",
-                    "template_name": template["name"],
-                    "question": question,
-                    "options": options,
-                    "reply": f"**{template['name']}**\n\n{question}\n\n{options_text}"
+                    "strategy": "template",
+                    "template_name": best_match['name'],
+                    "execution_results": result
                 }
 
-            print(f"\n⚡ FAST PATH: Using template '{template['name']}'")
+            logger.info(f"FAST PATH: Using template '{template['name']}'")
             self.executor._populate_variables_from_discovery(discovery_data)
 
             # Pass template name for execution tracking
@@ -2277,7 +2504,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
             }
 
         # STEP 4: LLM planning
-        print("\n🧠 PHASE 2: LLM Plan Creation")
+        logger.info("PHASE 2: LLM Plan Creation")
         plan = await self._try_get_structured_plan(user_query, discovery_data)
 
         if plan:
@@ -2306,10 +2533,23 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
             if "id" in k or "type" in k or "name" in k
         ])
 
+        # Detect available templates and show them to LLM
+        available_templates = self._get_available_templates(user_query)
+        templates_str = ""
+        if available_templates:
+            templates_str = "\n".join([
+                f"- {t['key']}: {t.get('description', t['name'])}"
+                for t in available_templates
+            ])
+            # Show the best matching template first
+            best_match = available_templates[0] if available_templates else None
+            if best_match:
+                templates_str = f"\n\n🎯 BEST MATCHING TEMPLATE: {best_match['name']}\nUse this template by responding with: {{{{\"use_template\": \"{best_match['key']}\"}}}}\n\nAll Available Templates:\n{templates_str}"
+
         # Use tool selector to find relevant tools (reduces context significantly)
         tools_list = []
         if TOOL_SELECTOR_AVAILABLE and select_tools_for_query:
-            tool_names = select_tools_for_query(user_query, max_tools=15)
+            tool_names = select_tools_for_query(user_query, max_tools=20)
             for tool_name in tool_names:
                 if tool_name in TOOL_FUNCTIONS:
                     func = TOOL_FUNCTIONS[tool_name]
@@ -2326,7 +2566,36 @@ User Request: {user_query}
 Available Variables (USE THESE in commands):
 {variables_str}
 
+<<<<<<< HEAD
 Fill in the command(s) to accomplish this request:
+=======
+YOUR TASK - Create a JSON execution plan:
+
+RULES:
+1. Use ONLY tools from the list above
+2. Always use variables (e.g., ${{base_level_name}}, ${{default_wall_type}})
+3. NO hardcoded values - use variables from discovery
+4. Keep it simple - 3-8 steps maximum
+5. Each step must be: {{"tool": "tool_name", "args": {{...}}}}
+
+STEPS (follow this order):
+1. Create/modify levels (create_level, if needed)
+2. Create walls (create_walls_batch with walls array)
+3. Create floors/roofs (create_floor, create_roof)
+4. Add openings (place_door, place_window)
+5. Add dimensions (auto_dimension_walls, if needed)
+
+RESPONSE FORMAT:
+[STEP 1, STEP 2, ...]
+
+Example:
+[
+  {{"tool": "create_walls_batch", "args": {{"walls": [{{"level_name": "${{base_level_name}}", "start_point": [0,0,0], "end_point": [10,0,0], "wall_type": "${{default_exterior_wall_type}}"}}]}}}},
+  {{"tool": "create_floor", "args": {{"level_name": "${{base_level_name}}"}}}}
+]
+
+Your JSON plan:
+>>>>>>> e88e6d0 (Improve orchestrator command detection and add QBD escape handling)
 """
 
         reply = await self.lm_client.generate_plan(self.PLANNER_SYSTEM_PROMPT, planning_prompt)
@@ -2345,6 +2614,7 @@ Fill in the command(s) to accomplish this request:
         try:
             json_match = re.search(r'\[[\s\S]*\]', reply)
             if json_match:
+<<<<<<< HEAD
                 plan = json.loads(json_match.group())
                 if isinstance(plan, list) and len(plan) > 0:
                     if all(isinstance(s, dict) and "tool" in s for s in plan):
@@ -2354,7 +2624,87 @@ Fill in the command(s) to accomplish this request:
             print(f"   ⚠️ JSON parse error: {e}")
 
         print(f"   ⚠️ Could not parse plan from: {reply[:100]}...")
+=======
+                parsed = json.loads(json_match.group())
+
+                # Handle template usage
+                if isinstance(parsed, dict) and "use_template" in parsed:
+                    template_name = parsed["use_template"]
+                    print(f"   📋 LLM chose to use template: {template_name}")
+
+                    # Find and execute the template
+                    available_templates = self._get_available_templates(user_query)
+                    for tmpl in available_templates:
+                        if tmpl["key"] == template_name or tmpl["name"] == template_name:
+                            print(f"   ✅ Executing template: {tmpl['name']}")
+                            return tmpl["template"].get("plan", [])
+
+                    print(f"   ⚠️ Template '{template_name}' not found")
+                    return None
+
+                # Handle direct plan
+                if isinstance(parsed, list) and len(parsed) > 0:
+                    if all(isinstance(s, dict) and "tool" in s for s in parsed):
+                        print(f"   ✅ Got structured plan with {len(parsed)} steps")
+                        return parsed
+        except json.JSONDecodeError as e:
+            print(f"   ⚠️ JSON parse error: {e}")
+
+        print("   ⚠️ Could not parse structured plan")
+>>>>>>> e88e6d0 (Improve orchestrator command detection and add QBD escape handling)
         return None
+
+    def _get_available_templates(self, user_query: str) -> List[Dict]:
+        """Get list of available templates that might match the query"""
+        import templates
+
+        query_lower = user_query.lower()
+        available = []
+
+        # Define template metadata
+        template_info = {
+            "house": {"name": "House Structure", "description": "Complete house with exterior walls, floors, rooms"},
+            "qbd_layout": {"name": "QBD Layout Maker", "description": "Interactive AI-designed layout with reasoning (RECOMMENDED for interiors)"},
+            "foundation": {"name": "Foundation", "description": "Building foundation with walls and footings"},
+            "room_layout": {"name": "Room Layout", "description": "Layout rooms from description (e.g., '2 bed, 1 bath')"},
+            "interior_layout": {"name": "Interior Layout (Ref Planes)", "description": "Create room layout with reference planes, then build walls"},
+            "floor_plan": {"name": "Floor Plan", "description": "Complete floor plan with walls, doors, windows"},
+            "dimension": {"name": "Auto-Dimension", "description": "Dimension walls, rooms, openings (supports 'with reference planes' for multi-pass)"},
+            "tagging": {"name": "Tag Elements", "description": "Tag all elements in current view"},
+            "annotation": {"name": "Annotate View", "description": "Add dimensions and tags to view"},
+            "export_cd": {"name": "Export CD Set", "description": "Export all sheets to PDF/DWG for construction documents"},
+            "material_schedule": {"name": "Material Schedule", "description": "Create material takeoff schedule"},
+            "window_schedule": {"name": "Window Schedule", "description": "Create window schedule"},
+            "door_schedule": {"name": "Door Schedule", "description": "Create door schedule"},
+            "structural_analysis": {"name": "Structural Analysis", "description": "Analyze structural loads"},
+            "render_pipeline": {"name": "Render Scene", "description": "Render current 3D view"},
+            "family_from_photo": {"name": "Family from Photo", "description": "Create Revit family from photo"},
+            "sketch_to_walls": {"name": "Sketch to Walls", "description": "Convert sketch/image to walls"},
+        }
+
+        # Try to detect each template
+        for key, info in template_info.items():
+            detect_func = getattr(templates, f"detect_{key}_template", None)
+            if detect_func:
+                try:
+                    template = detect_func(query_lower)
+                    if template:
+                        available.append({
+                            **info,
+                            "key": key,
+                            "template": template
+                        })
+                except Exception as e:
+                    pass  # Skip templates that error during detection
+
+        return available
+
+    def _detect_template(self, user_query: str) -> Optional[Dict]:
+        """Legacy template detection - kept for compatibility but LLM should decide"""
+        # This is now only used internally, not for auto-execution
+        import templates
+        query_lower = user_query.lower()
+        return templates.detect_template(query_lower)
 
     async def _llm_guided_execution(self, user_query: str, discovery_data: Dict) -> Dict:
         """
@@ -2502,6 +2852,32 @@ RULES:
         """Handle QBD (Question Based Design) interactions"""
         query_lower = user_query.lower().strip()
 
+        # ===== CHECK: Execute design trigger =====
+        # If user says "create now", "generate", "build it", etc.
+        execute_triggers = ["create now", "generate", "build it", "make it", "do it", "execute", "design now"]
+        if any(t in query_lower for t in execute_triggers) and self.active_qbd_session:
+            print(f"\n🏗️ QBD: Executing design from answers...")
+            return await self._execute_qbd_design()
+
+        # ===== CHECK: Escape/Cancel triggers =====
+        # Allow users to exit QBD session and return to normal command processing
+        escape_triggers = [
+            "cancel", "stop", "exit", "quit", "nevermind", "never mind",
+            "start over", "reset", "abort", "back", "go back",
+            "enable all tools", "all tools", "switch mode", "change mode"
+        ]
+        if self.active_qbd_session and any(t in query_lower for t in escape_triggers):
+            print(f"\n🚪 QBD: Session cancelled by user")
+            session_id = self.active_qbd_session.session_id
+            self.active_qbd_session = None
+            return {
+                "success": True,
+                "strategy": "qbd_cancelled",
+                "reply": "Design session cancelled. You can start a new design anytime by saying 'I want to design a house' or use any other commands.",
+                "session_id": session_id,
+                "data": []
+            }
+
         # Check if this is a QBD trigger
         if not detect_qbd_trigger(query_lower):
             # Check if there's an active session and the answer looks like a selection
@@ -2520,13 +2896,22 @@ RULES:
                 self.active_qbd_session = session
                 print(f"   📂 Resuming session: {session.session_id}")
                 question = session.get_current_question()
+
+                # Format the reply with error handling
+                try:
+                    formatted_reply = format_question_for_chat(question)
+                except Exception as e:
+                    print(f"   ⚠️ Error formatting question: {e}")
+                    formatted_reply = f"**{question.get('question', 'Continue...')}**\n\n(There was an error displaying options)"
+
                 return {
                     "success": True,
                     "strategy": "qbd",
                     "qbd_state": "question",
                     "question": question,
-                    "reply": format_question_for_chat(question),
-                    "session_id": session.session_id
+                    "reply": formatted_reply,
+                    "session_id": session.session_id,
+                    "data": []  # Ensure data field is present
                 }
             else:
                 # No session to continue, start new
@@ -2538,14 +2923,89 @@ RULES:
         print(f"   🆕 New session: {self.active_qbd_session.session_id}")
 
         question = self.active_qbd_session.get_current_question()
+
+        # Format the reply with error handling
+        try:
+            formatted_reply = format_question_for_chat(question)
+        except Exception as e:
+            print(f"   ⚠️ Error formatting question: {e}")
+            formatted_reply = f"**{question.get('question', 'Continue...')}**\n\n(There was an error displaying options)"
+
         return {
             "success": True,
             "strategy": "qbd",
             "qbd_state": "question",
             "question": question,
-            "reply": format_question_for_chat(question),
-            "session_id": self.active_qbd_session.session_id
+            "reply": formatted_reply,
+            "session_id": self.active_qbd_session.session_id,
+            "data": []  # Ensure data field is present
         }
+
+    async def _execute_qbd_design(self) -> Optional[Dict[str, Any]]:
+        """Execute QBD design from collected answers"""
+        if not self.active_qbd_session:
+            return {
+                "success": False,
+                "error": "No active QBD session. Please answer questions first."
+            }
+
+        session_id = self.active_qbd_session.session_id
+        print(f"   📐 Session ID: {session_id}")
+        print(f"   📊 Answers collected: {len(self.active_qbd_session.answers)}")
+
+        # Get discovery data for variables
+        discovery_data = await self._quick_discovery()
+        self.executor._populate_variables_from_discovery(discovery_data)
+
+        # Import the QBD execute tool
+        try:
+            from tools.qbd_layout_maker import qbd_execute_design
+        except ImportError:
+            return {
+                "success": False,
+                "error": "QBD layout maker not available"
+            }
+
+        # Execute the design
+        print(f"   🔨 Calling QBDAlgebra...")
+        try:
+            import asyncio
+            # Run the async tool
+            result_json = await qbd_execute_design(
+                session_id=session_id,
+                level_name="${base_level_name}",
+                create_walls=True,
+                ctx=None
+            )
+
+            import json
+            result = json.loads(result_json)
+
+            # Clear active session
+            self.active_qbd_session = None
+
+            if result.get("status") == "success":
+                return {
+                    "success": True,
+                    "strategy": "qbd_complete",
+                    "summary": result.get("summary", "QBD Design complete"),
+                    "execution_results": result,
+                    "reply": f"**QBD Design Generated!**\n\n{result.get('summary', '')}\n\nCheck Revit for your new floor plan."
+                }
+            else:
+                return {
+                    "success": False,
+                    "error": result.get("error", "Unknown error"),
+                    "reply": f"**QBD Design Failed**\n\n{result.get('error', 'Unknown error')}"
+                }
+
+        except Exception as e:
+            self.active_qbd_session = None
+            return {
+                "success": False,
+                "error": str(e),
+                "reply": f"**QBD Design Error**\n\n{str(e)}"
+            }
 
     async def _process_qbd_answer(self, answer: str) -> Optional[Dict[str, Any]]:
         """Process an answer to a QBD question"""
