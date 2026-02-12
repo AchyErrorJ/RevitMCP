@@ -1,11 +1,13 @@
 ﻿using System;
 using System.IO;
 using System.Windows;
+using System.Windows.Media;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 using System.Diagnostics;
+using System.Timers;
 using MessageBox = System.Windows.MessageBox;
 
 namespace RevitMCP
@@ -13,6 +15,10 @@ namespace RevitMCP
     public partial class SettingsWindow : Window
     {
         private string configFilePath;
+        private string installDir = @"C:\RevitMCP";
+        private Process brainProcess;
+        private Process enhancerProcess;
+        private System.Timers.Timer statusTimer;
 
         public SettingsWindow()
         {
@@ -33,6 +39,12 @@ namespace RevitMCP
 
             LoadSettings();
             LoadLLMConfig();
+
+            // Start status monitoring timer
+            statusTimer = new System.Timers.Timer(2000);
+            statusTimer.Elapsed += (s, e) => CheckServerStatus();
+            statusTimer.Start();
+            CheckServerStatus();
         }
 
         private void LoadSettings()
@@ -476,7 +488,238 @@ namespace RevitMCP
 
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
+            statusTimer?.Stop();
+            statusTimer?.Dispose();
             this.Close();
         }
+
+        #region Server Control
+
+        private void CheckServerStatus()
+        {
+            bool brainRunning = IsProcessRunning("python", "server.py") || IsProcessRunning("RevitAI_Brain");
+            bool enhancerRunning = IsProcessRunning("python", "enhancer_server.py") || IsProcessRunning("enhancer");
+
+            Dispatcher.Invoke(() =>
+            {
+                // Brain status
+                if (brainRunning)
+                {
+                    brainStatusDot.Fill = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#27AE60"));
+                    brainStatusText.Text = "Running";
+                    btnStartBrain.IsEnabled = false;
+                    btnStopBrain.IsEnabled = true;
+                }
+                else
+                {
+                    brainStatusDot.Fill = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#E74C3C"));
+                    brainStatusText.Text = "Stopped";
+                    btnStartBrain.IsEnabled = true;
+                    btnStopBrain.IsEnabled = false;
+                }
+
+                // Enhancer status
+                if (enhancerRunning)
+                {
+                    enhancerStatusDot.Fill = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#27AE60"));
+                    enhancerStatusText.Text = "Running";
+                    btnStartEnhancer.IsEnabled = false;
+                    btnStopEnhancer.IsEnabled = true;
+                }
+                else
+                {
+                    enhancerStatusDot.Fill = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#E74C3C"));
+                    enhancerStatusText.Text = "Stopped";
+                    btnStartEnhancer.IsEnabled = true;
+                    btnStopEnhancer.IsEnabled = false;
+                }
+            });
+        }
+
+        private bool IsProcessRunning(string processName, string argument = null)
+        {
+            try
+            {
+                var processes = Process.GetProcessesByName(processName);
+                if (argument == null)
+                    return processes.Length > 0;
+
+                foreach (var proc in processes)
+                {
+                    try
+                    {
+                        string cmdLine = GetCommandLine(proc);
+                        if (cmdLine != null && cmdLine.Contains(argument))
+                            return true;
+                    }
+                    catch { }
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private string GetCommandLine(Process process)
+        {
+            try
+            {
+                using (var searcher = new System.Management.ManagementObjectSearcher(
+                    $"SELECT CommandLine FROM Win32_Process WHERE ProcessId = {process.Id}"))
+                {
+                    foreach (var obj in searcher.Get())
+                    {
+                        return obj["CommandLine"]?.ToString();
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private void StartBrain_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string batPath = Path.Combine(installDir, "start_brain.bat");
+                if (!File.Exists(batPath))
+                {
+                    MessageBox.Show($"Brain startup script not found at:\n{batPath}\n\nPlease run the installer.", "Error");
+                    return;
+                }
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = batPath,
+                    WorkingDirectory = installDir,
+                    UseShellExecute = true,
+                    WindowStyle = ProcessWindowStyle.Minimized
+                };
+
+                brainProcess = Process.Start(psi);
+                Debug.WriteLine("Brain server started");
+
+                // Update status after a short delay
+                Task.Delay(1500).ContinueWith(_ => CheckServerStatus());
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to start Brain server:\n{ex.Message}", "Error");
+            }
+        }
+
+        private void StopBrain_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                // Kill all python processes running server.py
+                foreach (var proc in Process.GetProcessesByName("python"))
+                {
+                    try
+                    {
+                        string cmdLine = GetCommandLine(proc);
+                        if (cmdLine != null && cmdLine.Contains("server.py"))
+                        {
+                            proc.Kill();
+                            Debug.WriteLine($"Killed brain process: {proc.Id}");
+                        }
+                    }
+                    catch { }
+                }
+
+                // Also try RevitAI_Brain.exe
+                foreach (var proc in Process.GetProcessesByName("RevitAI_Brain"))
+                {
+                    try
+                    {
+                        proc.Kill();
+                    }
+                    catch { }
+                }
+
+                Task.Delay(500).ContinueWith(_ => CheckServerStatus());
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to stop Brain server:\n{ex.Message}", "Error");
+            }
+        }
+
+        private void StartEnhancer_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string batPath = Path.Combine(installDir, "start_enhancer.bat");
+                if (!File.Exists(batPath))
+                {
+                    MessageBox.Show($"Enhancer startup script not found at:\n{batPath}\n\nPlease run the installer.", "Error");
+                    return;
+                }
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = batPath,
+                    WorkingDirectory = installDir,
+                    UseShellExecute = true,
+                    WindowStyle = ProcessWindowStyle.Normal  // Show window for model loading progress
+                };
+
+                enhancerProcess = Process.Start(psi);
+                Debug.WriteLine("Enhancer server started");
+
+                MessageBox.Show(
+                    "AI Enhancer is starting...\n\nFirst launch may take several minutes to download AI models (~4GB).\nThe window will show loading progress.",
+                    "Starting Enhancer",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+
+                Task.Delay(2000).ContinueWith(_ => CheckServerStatus());
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to start Enhancer:\n{ex.Message}", "Error");
+            }
+        }
+
+        private void StopEnhancer_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                // Kill all python processes running enhancer_server.py
+                foreach (var proc in Process.GetProcessesByName("python"))
+                {
+                    try
+                    {
+                        string cmdLine = GetCommandLine(proc);
+                        if (cmdLine != null && cmdLine.Contains("enhancer_server.py"))
+                        {
+                            proc.Kill();
+                            Debug.WriteLine($"Killed enhancer process: {proc.Id}");
+                        }
+                    }
+                    catch { }
+                }
+
+                // Also try enhancer.exe
+                foreach (var proc in Process.GetProcessesByName("enhancer"))
+                {
+                    try
+                    {
+                        proc.Kill();
+                    }
+                    catch { }
+                }
+
+                Task.Delay(500).ContinueWith(_ => CheckServerStatus());
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to stop Enhancer:\n{ex.Message}", "Error");
+            }
+        }
+
+        #endregion
     }
 }

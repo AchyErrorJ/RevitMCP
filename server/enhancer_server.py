@@ -84,30 +84,93 @@ print("Modules loaded")
 # ============================================================
 import gc
 
-# Check for xformers (20-40% speedup, less VRAM)
+# Detect GPU type and set appropriate device
+DEVICE = "cpu"
+GPU_TYPE = "none"
+
+if torch.cuda.is_available():
+    DEVICE = "cuda"
+    GPU_TYPE = "nvidia"
+    gpu_name = torch.cuda.get_device_name(0)
+    gpu_mem = torch.cuda.get_device_properties(0).total_memory / 1024**3
+    print(f"[OK] NVIDIA GPU detected: {gpu_name} ({gpu_mem:.1f}GB)")
+else:
+    # Try DirectML for AMD/Intel GPUs on Windows
+    try:
+        import torch_directml
+        DEVICE = torch_directml.device()
+        GPU_TYPE = "directml"
+        print(f"[OK] DirectML device available (AMD/Intel GPU)")
+    except ImportError:
+        print("[WARN] No GPU acceleration available - using CPU (slow)")
+        print("       For AMD GPUs, install: pip install torch-directml")
+
+# Check for xformers (20-40% speedup, less VRAM) - NVIDIA only
 XFORMERS_AVAILABLE = False
-try:
-    import xformers
-    XFORMERS_AVAILABLE = True
-    print("[OK] xformers available - memory efficient attention enabled")
-except ImportError:
-    print("[WARN] xformers not installed - using standard attention")
+if GPU_TYPE == "nvidia":
+    try:
+        import xformers
+        XFORMERS_AVAILABLE = True
+        print("[OK] xformers available - memory efficient attention enabled")
+    except ImportError:
+        print("[WARN] xformers not installed - using standard attention")
+
+# ============================================================
+# AMD MODE - ONNX + DirectML for AMD GPU acceleration
+# ============================================================
+AMD_MODE = False
+AMD_PIPELINE_MANAGER = None
+
+# Auto-enable AMD mode if DirectML is available but not CUDA
+if GPU_TYPE == "directml" or (GPU_TYPE == "none" and not torch.cuda.is_available()):
+    try:
+        from amd_onnx_pipelines import is_amd_mode_available, get_amd_pipeline_manager
+        if is_amd_mode_available():
+            AMD_MODE = True
+            AMD_PIPELINE_MANAGER = get_amd_pipeline_manager()
+            print("[OK] AMD Mode ENABLED - using ONNX + DirectML for GPU acceleration")
+        else:
+            print("[INFO] AMD Mode not available - missing onnxruntime-directml or optimum")
+    except ImportError as e:
+        print(f"[INFO] AMD Mode not available: {e}")
+
+# Environment variable override
+if os.environ.get("REVITMCP_AMD_MODE", "").lower() in ("1", "true", "yes"):
+    try:
+        from amd_onnx_pipelines import get_amd_pipeline_manager
+        AMD_MODE = True
+        AMD_PIPELINE_MANAGER = get_amd_pipeline_manager()
+        print("[OK] AMD Mode FORCE ENABLED via environment variable")
+    except ImportError:
+        print("[WARN] AMD Mode requested but dependencies not available")
 
 
-def optimize_pipeline(pipe, device="cuda"):
+def optimize_pipeline(pipe, device=None):
     """Apply all memory optimizations for 8GB VRAM."""
-    if not torch.cuda.is_available():
-        return pipe
+    if device is None:
+        device = DEVICE
 
-    pipe = pipe.to(device)
+    # Move pipeline to device
+    if GPU_TYPE == "directml":
+        # DirectML requires special handling
+        pipe = pipe.to(device)
+        print(f"    [OK] Pipeline moved to DirectML device")
+    elif GPU_TYPE == "nvidia":
+        pipe = pipe.to(device)
 
-    # Enable xformers if available (significant speedup and memory savings)
-    if XFORMERS_AVAILABLE:
-        try:
-            pipe.enable_xformers_memory_efficient_attention()
-            print("    [OK] xformers memory efficient attention enabled")
-        except Exception as e:
-            print(f"    [WARN] xformers failed: {e}")
+        # Enable xformers if available (significant speedup and memory savings)
+        if XFORMERS_AVAILABLE:
+            try:
+                pipe.enable_xformers_memory_efficient_attention()
+                print("    [OK] xformers memory efficient attention enabled")
+            except Exception as e:
+                print(f"    [WARN] xformers failed: {e}")
+
+        # Clear CUDA cache after optimization
+        torch.cuda.empty_cache()
+    else:
+        # CPU mode
+        pipe = pipe.to("cpu")
 
     # Attention slicing (reduces VRAM by processing in chunks)
     try:
@@ -123,16 +186,13 @@ def optimize_pipeline(pipe, device="cuda"):
         except Exception:
             pass
 
-    # Clear CUDA cache after optimization
-    torch.cuda.empty_cache()
     gc.collect()
-
     return pipe
 
 
 def clear_vram():
     """Aggressively clear VRAM between operations."""
-    if torch.cuda.is_available():
+    if GPU_TYPE == "nvidia":
         torch.cuda.empty_cache()
         torch.cuda.synchronize()
     gc.collect()
@@ -4512,7 +4572,227 @@ def gpu_cleanup():
         except:
             pass
         return jsonify({"status": "ok", "message": "Basic cleanup done"})
+
+
+@app.route('/api/amd/status', methods=['GET'])
+def amd_status():
+    """Get AMD mode status and GPU info."""
+    try:
+        import torch
+
+        status = {
+            "amd_mode_enabled": AMD_MODE,
+            "gpu_type": GPU_TYPE,
+            "device": str(DEVICE),
+            "cuda_available": torch.cuda.is_available(),
+            "directml_available": False,
+            "onnx_directml_available": False,
+            "recommendations": []
+        }
+
+        # Check DirectML
+        try:
+            import torch_directml
+            status["directml_available"] = True
+        except ImportError:
+            pass
+
+        # Check ONNX DirectML
+        try:
+            import onnxruntime as ort
+            if 'DmlExecutionProvider' in ort.get_available_providers():
+                status["onnx_directml_available"] = True
+                status["onnx_providers"] = ort.get_available_providers()
+        except ImportError:
+            pass
+
+        # Recommendations
+        if not status["cuda_available"]:
+            if not status["onnx_directml_available"]:
+                status["recommendations"].append(
+                    "Install onnxruntime-directml for AMD GPU acceleration: pip install onnxruntime-directml"
+                )
+            if not status["amd_mode_enabled"] and status["onnx_directml_available"]:
+                status["recommendations"].append(
+                    "AMD mode available but not enabled. Set REVITMCP_AMD_MODE=1 or restart server."
+                )
+
+        return jsonify(status)
     except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/amd/enable', methods=['POST'])
+def amd_enable():
+    """Enable AMD mode (requires server restart to take full effect)."""
+    global AMD_MODE, AMD_PIPELINE_MANAGER
+
+    try:
+        from amd_onnx_pipelines import is_amd_mode_available, get_amd_pipeline_manager
+
+        if is_amd_mode_available():
+            AMD_MODE = True
+            AMD_PIPELINE_MANAGER = get_amd_pipeline_manager()
+
+            # Also update environment for future imports
+            os.environ["REVITMCP_AMD_MODE"] = "1"
+
+            return jsonify({
+                "status": "ok",
+                "message": "AMD mode enabled. For full effect, restart the enhancer server.",
+                "amd_mode": True,
+                "provider": AMD_PIPELINE_MANAGER.provider if AMD_PIPELINE_MANAGER else "unknown"
+            })
+        else:
+            return jsonify({
+                "status": "error",
+                "message": "AMD mode not available. Install: pip install onnxruntime-directml optimum[onnxruntime]"
+            }), 400
+
+    except ImportError as e:
+        return jsonify({
+            "status": "error",
+            "message": f"AMD mode dependencies not available: {e}"
+        }), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ============================================================
+# KREA AI INTEGRATION
+# ============================================================
+
+@app.route('/api/krea/status', methods=['GET'])
+def krea_status():
+    """Check Krea AI status and configuration."""
+    try:
+        api_key = os.environ.get("KREA_API_KEY")
+        return jsonify({
+            "configured": bool(api_key),
+            "api_key_set": bool(api_key),
+            "api_key_prefix": api_key[:8] + "..." if api_key else None,
+            "docs": "https://docs.krea.ai",
+            "get_api_key": "https://krea.ai/settings/api-tokens"
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/krea/enhance', methods=['POST'])
+def krea_enhance():
+    """Enhance architectural render using Krea AI."""
+    try:
+        # Get image from request
+        if 'file' in request.files:
+            file = request.files['file']
+            img = Image.open(file.stream)
+        elif 'image_data' in request.json:
+            import base64
+            from io import BytesIO
+            image_data = base64.b64decode(request.json['image_data'])
+            img = Image.open(BytesIO(image_data))
+        else:
+            return jsonify({"error": "No image provided"}), 400
+
+        # Get parameters
+        prompt = request.json.get('prompt', 'architectural photography, professional rendering, high quality')
+        model = request.json.get('model', 'bfl/flux-1-dev')
+
+        # Save temporary file
+        import uuid
+        temp_path = state.out_dir / f"krea_input_{uuid.uuid4().hex[:8]}.png"
+        img.save(temp_path)
+
+        # Enhance with Krea
+        from krea_enhancer import get_krea_enhancer
+        krea = get_krea_enhancer()
+
+        enhanced = krea.enhance_image(
+            str(temp_path),
+            prompt=prompt,
+            model=model
+        )
+
+        # Save result
+        result_path = state.out_dir / "enhanced.png"
+        enhanced.save(result_path)
+
+        # Convert to base64 for response
+        from io import BytesIO
+        buffer = BytesIO()
+        enhanced.save(buffer, format='PNG')
+        img_base64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
+
+        return jsonify({
+            "success": True,
+            "image": f"data:image/png;base64,{img_base64}",
+            "url": "/channel/enhanced",
+            "model": model,
+            "prompt": prompt,
+            "size": enhanced.size
+        })
+
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        import traceback
+        print(f"Krea enhance error: {e}\n{traceback.format_exc()}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/krea/upscale', methods=['POST'])
+def krea_upscale():
+    """Upscale architectural render using Krea AI."""
+    try:
+        # Get image
+        if 'file' in request.files:
+            file = request.files['file']
+            img = Image.open(file.stream)
+        elif 'image_data' in request.json:
+            import base64
+            from io import BytesIO
+            image_data = base64.b64decode(request.json['image_data'])
+            img = Image.open(BytesIO(image_data))
+        else:
+            return jsonify({"error": "No image provided"}), 400
+
+        upscale_factor = request.json.get('scale', 4)
+
+        # Save temporary file
+        import uuid
+        temp_path = state.out_dir / f"krea_input_{uuid.uuid4().hex[:8]}.png"
+        img.save(temp_path)
+
+        # Upscale with Krea
+        from krea_enhancer import get_krea_enhancer
+        krea = get_krea_enhancer()
+
+        upscaled = krea.upscale_image(str(temp_path), upscale_factor)
+
+        # Save result
+        result_path = state.out_dir / "upscaled.png"
+        upscaled.save(result_path)
+
+        # Convert to base64
+        from io import BytesIO
+        buffer = BytesIO()
+        upscaled.save(buffer, format='PNG')
+        img_base64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
+
+        return jsonify({
+            "success": True,
+            "image": f"data:image/png;base64,{img_base64}",
+            "url": "/channel/upscaled",
+            "scale_factor": upscale_factor,
+            "original_size": img.size,
+            "upscaled_size": upscaled.size
+        })
+
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        import traceback
+        print(f"Krea upscale error: {e}\n{traceback.format_exc()}")
         return jsonify({"error": str(e)}), 500
 
 

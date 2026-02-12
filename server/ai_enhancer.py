@@ -1,17 +1,40 @@
 # ai_enhancer.py
+import os
 import torch
 import gc
-from diffusers import (
-    StableDiffusionControlNetImg2ImgPipeline,
-    ControlNetModel,
-    UniPCMultistepScheduler,
-    AutoencoderKL
-)
 from PIL import Image
 import numpy as np
 from pathlib import Path
 
 print("=== AI_ENHANCER MODULE LOADED ===")
+
+# Check for AMD mode (ONNX + DirectML)
+AMD_MODE = os.environ.get("REVITMCP_AMD_MODE", "").lower() in ("1", "true", "yes")
+AMD_DIRECTML_PIPELINE = None
+
+# Auto-detect AMD mode if no CUDA
+if not torch.cuda.is_available() and not AMD_MODE:
+    try:
+        # Try our custom DirectML pipeline first (more reliable)
+        from amd_directml_pipeline import get_directml_pipeline
+        import onnxruntime as ort
+        if 'DmlExecutionProvider' in ort.get_available_providers():
+            AMD_MODE = True
+            print("[OK] AMD Mode auto-enabled - using custom DirectML pipeline")
+    except ImportError as e:
+        print(f"[WARN] DirectML pipeline not available: {e}")
+        pass
+
+if AMD_MODE:
+    print("[INFO] Running in AMD Mode (ONNX + DirectML)")
+else:
+    # Only import diffusers if not in AMD mode
+    from diffusers import (
+        StableDiffusionControlNetImg2ImgPipeline,
+        ControlNetModel,
+        UniPCMultistepScheduler,
+        AutoencoderKL
+    )
 
 # Check for xformers
 XFORMERS_AVAILABLE = False
@@ -60,33 +83,63 @@ def clear_vram():
 
 class ChannelEnhancer:
     """AI enhancement that preserves structure, only enhances materials and lighting."""
-    
+
     def __init__(self, model_id: str = "SG161222/Realistic_Vision_V5.1_noVAE"):
-        print("Loading AI Enhancer (structure-preserving mode)...")
-        
-        # Load ControlNet for depth
-        print("  Loading ControlNet-Depth...")
-        self.controlnet = ControlNetModel.from_pretrained(
-            "lllyasviel/control_v11f1p_sd15_depth",
-            torch_dtype=torch.float16
-        )
-        
-        # Use ControlNet + Img2Img pipeline for maximum control
-        print("  Loading Stable Diffusion pipeline...")
-        self.pipe = StableDiffusionControlNetImg2ImgPipeline.from_pretrained(
-            model_id,
-            controlnet=self.controlnet,
-            torch_dtype=torch.float16,
-            safety_checker=None
-        )
-        
-        # Better scheduler for quality
-        self.pipe.scheduler = UniPCMultistepScheduler.from_config(self.pipe.scheduler.config)
+        global AMD_DIRECTML_PIPELINE
 
-        # Apply all memory optimizations for 8GB VRAM
-        self.pipe = optimize_pipeline(self.pipe, device="cuda")
+        self.amd_mode = AMD_MODE
+        self.pipe = None
+        self.controlnet = None
+        self.directml_pipe = None
 
-        print("Enhancer ready!")
+        if self.amd_mode:
+            print("Loading AI Enhancer (AMD DirectML Mode)...")
+            try:
+                from amd_directml_pipeline import get_directml_pipeline
+                self.directml_pipe = get_directml_pipeline()
+                print("  [OK] Custom DirectML pipeline ready")
+                print("  [INFO] Using img2img mode (ControlNet not available in ONNX)")
+                print("Enhancer ready! (AMD DirectML Mode)")
+            except Exception as e:
+                print(f"  [ERROR] Failed to load DirectML pipeline: {e}")
+                print("  [INFO] Falling back to CPU mode...")
+                self.amd_mode = False
+
+        if not self.amd_mode:
+            print("Loading AI Enhancer (structure-preserving mode)...")
+
+            # Determine device
+            if torch.cuda.is_available():
+                device = "cuda"
+                dtype = torch.float16
+            else:
+                device = "cpu"
+                dtype = torch.float32
+                print("  [WARN] No CUDA - running on CPU (slow)")
+
+            # Load ControlNet for depth
+            print("  Loading ControlNet-Depth...")
+            self.controlnet = ControlNetModel.from_pretrained(
+                "lllyasviel/control_v11f1p_sd15_depth",
+                torch_dtype=dtype
+            )
+
+            # Use ControlNet + Img2Img pipeline for maximum control
+            print("  Loading Stable Diffusion pipeline...")
+            self.pipe = StableDiffusionControlNetImg2ImgPipeline.from_pretrained(
+                model_id,
+                controlnet=self.controlnet,
+                torch_dtype=dtype,
+                safety_checker=None
+            )
+
+            # Better scheduler for quality
+            self.pipe.scheduler = UniPCMultistepScheduler.from_config(self.pipe.scheduler.config)
+
+            # Apply all memory optimizations
+            self.pipe = optimize_pipeline(self.pipe, device=device)
+
+            print("Enhancer ready!")
     
     def enhance(
         self,
@@ -136,12 +189,27 @@ class ChannelEnhancer:
             control_array = control_array * (1 - edges_array[:,:,None] * edge_boost)
             control_img = Image.fromarray((control_array * 255).astype(np.uint8))
         
-        # Set seed
+        clear_vram()
+
+        # AMD Mode - use custom DirectML pipeline (no ControlNet support)
+        if self.amd_mode and self.directml_pipe:
+            print("  [AMD] Running img2img with DirectML GPU acceleration...")
+            result = self.directml_pipe.img2img(
+                prompt=prompt,
+                image=base_img,
+                negative_prompt=negative_prompt,
+                strength=strength,
+                num_inference_steps=num_inference_steps,
+                guidance_scale=guidance_scale,
+                seed=seed
+            )
+            return result
+
+        # Standard mode - PyTorch with ControlNet
         generator = None
         if seed is not None:
-            generator = torch.Generator("cuda").manual_seed(seed)
-        
-        clear_vram()
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            generator = torch.Generator(device).manual_seed(seed)
 
         # Create step callback for progress reporting
         step_callback = None

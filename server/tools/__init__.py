@@ -39,6 +39,20 @@ try:
 except Exception as e:
     print(f"  - auto_dimensions FAILED: {e}")
 
+# 6b. Import Multi-Pass Auto-Dimension tools (reference planes)
+try:
+    from . import auto_dimensions_refplane
+    print(f"  - auto_dimensions_refplane loaded: 4 tools (multi-pass)")
+except Exception as e:
+    print(f"  - auto_dimensions_refplane FAILED: {e}")
+
+# 6c. Import QBD Layout Maker (replaces old interior layout tools)
+try:
+    from . import qbd_layout_maker
+    print(f"  - qbd_layout_maker loaded: 3 tools (QBD-based)")
+except Exception as e:
+    print(f"  - qbd_layout_maker FAILED: {e}")
+
 # 7. Import Demo Workflow tools
 try:
     from . import demo_workflows

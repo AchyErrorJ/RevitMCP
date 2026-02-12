@@ -388,6 +388,11 @@ def detect_template(user_query: str, variables: Dict = None) -> Optional[Dict]:
     if template:
         return template
 
+    # === INTERIOR LAYOUT (reference planes first, then walls) ===
+    template = detect_interior_layout_template(query_lower, variables)
+    if template:
+        return template
+
     # === ANNOTATION (catch-all, check last) ===
     template = detect_dimension_template(query_lower, variables)
     if template:
@@ -468,20 +473,78 @@ def build_house_plan(width: int, depth: int, wall_height: int, stories: int) -> 
         }
     })
     
-    # Step 2: Create walls
+    # Step 2: Create exterior walls
+    exterior_walls = [
+        {"start_point": [0, 0, 0], "end_point": [width, 0, 0],
+         "height": wall_height, "level_name": "Ground Floor", "wall_type": "${default_exterior_wall_type}"},
+        {"start_point": [width, 0, 0], "end_point": [width, depth, 0],
+         "height": wall_height, "level_name": "Ground Floor", "wall_type": "${default_exterior_wall_type}"},
+        {"start_point": [width, depth, 0], "end_point": [0, depth, 0],
+         "height": wall_height, "level_name": "Ground Floor", "wall_type": "${default_exterior_wall_type}"},
+        {"start_point": [0, depth, 0], "end_point": [0, 0, 0],
+         "height": wall_height, "level_name": "Ground Floor", "wall_type": "${default_exterior_wall_type}"}
+    ]
+
+    # Step 2b: Add structural interior walls based on house size
+    # For larger houses, add load-bearing walls perpendicular to the long span
+    structural_walls = []
+    max_dimension = max(width, depth)
+    min_dimension = min(width, depth)
+
+    if max_dimension > 40:
+        # Large house: Add structural walls
+        if width > depth:
+            # House is wider - add walls running N-S (along depth)
+            num_bays = max(1, int(width / 25))  # One bay every 25ft
+            for i in range(1, num_bays):
+                x_pos = (width / (num_bays + 1)) * i
+                structural_walls.append({
+                    "start_point": [x_pos, 0, 0],
+                    "end_point": [x_pos, depth, 0],
+                    "height": wall_height,
+                    "level_name": "Ground Floor",
+                    "wall_type": "${default_interior_wall_type}"
+                })
+        else:
+            # House is deeper - add walls running E-W (along width)
+            num_bays = max(1, int(depth / 25))
+            for i in range(1, num_bays):
+                y_pos = (depth / (num_bays + 1)) * i
+                structural_walls.append({
+                    "start_point": [0, y_pos, 0],
+                    "end_point": [width, y_pos, 0],
+                    "height": wall_height,
+                    "level_name": "Ground Floor",
+                    "wall_type": "${default_interior_wall_type}"
+                })
+    elif max_dimension > 25:
+        # Medium house: Add one central structural wall
+        if width > depth:
+            # Add wall down the middle along depth
+            structural_walls.append({
+                "start_point": [width / 2, 0, 0],
+                "end_point": [width / 2, depth, 0],
+                "height": wall_height,
+                "level_name": "Ground Floor",
+                "wall_type": "${default_interior_wall_type}"
+            })
+        else:
+            # Add wall across the middle along width
+            structural_walls.append({
+                "start_point": [0, depth / 2, 0],
+                "end_point": [width, depth / 2, 0],
+                "height": wall_height,
+                "level_name": "Ground Floor",
+                "wall_type": "${default_interior_wall_type}"
+            })
+
+    # Combine exterior and structural walls
+    all_walls = exterior_walls + structural_walls
+
     plan.append({
         "tool": "create_walls_batch",
         "args": {
-            "walls": [
-                {"start_point": [0, 0, 0], "end_point": [width, 0, 0],
-                 "height": wall_height, "level_name": "Ground Floor", "wall_type": "${default_wall_type}"},
-                {"start_point": [width, 0, 0], "end_point": [width, depth, 0],
-                 "height": wall_height, "level_name": "Ground Floor", "wall_type": "${default_wall_type}"},
-                {"start_point": [width, depth, 0], "end_point": [0, depth, 0],
-                 "height": wall_height, "level_name": "Ground Floor", "wall_type": "${default_wall_type}"},
-                {"start_point": [0, depth, 0], "end_point": [0, 0, 0],
-                 "height": wall_height, "level_name": "Ground Floor", "wall_type": "${default_wall_type}"}
-            ]
+            "walls": all_walls
         }
     })
     
@@ -508,80 +571,108 @@ def build_house_plan(width: int, depth: int, wall_height: int, stories: int) -> 
     door_height = 0.0
     window_height = 3.0
     window_spacing = width / 4
-    
+
+    placements = [
+        # Main entrance door on south wall
+        {
+            "host_id": "${wall_batch_0_wall_0}",
+            "point": [width / 2, 0, door_height],
+            "family_name": "${default_door_family}",
+            "type_name": "${default_door_type}"
+        },
+        # Windows on south wall
+        {
+            "host_id": "${wall_batch_0_wall_0}",
+            "point": [window_spacing, 0, window_height],
+            "family_name": "${default_window_family}",
+            "type_name": "${default_window_type}"
+        },
+        {
+            "host_id": "${wall_batch_0_wall_0}",
+            "point": [width - window_spacing, 0, window_height],
+            "family_name": "${default_window_family}",
+            "type_name": "${default_window_type}"
+        },
+        # Windows on east wall
+        {
+            "host_id": "${wall_batch_0_wall_1}",
+            "point": [width, depth / 4, window_height],
+            "family_name": "${default_window_family}",
+            "type_name": "${default_window_type}"
+        },
+        {
+            "host_id": "${wall_batch_0_wall_1}",
+            "point": [width, depth * 3 / 4, window_height],
+            "family_name": "${default_window_family}",
+            "type_name": "${default_window_type}"
+        },
+        # Windows on north wall
+        {
+            "host_id": "${wall_batch_0_wall_2}",
+            "point": [window_spacing, depth, window_height],
+            "family_name": "${default_window_family}",
+            "type_name": "${default_window_type}"
+        },
+        {
+            "host_id": "${wall_batch_0_wall_2}",
+            "point": [width / 2, depth, window_height],
+            "family_name": "${default_window_family}",
+            "type_name": "${default_window_type}"
+        },
+        {
+            "host_id": "${wall_batch_0_wall_2}",
+            "point": [width - window_spacing, depth, window_height],
+            "family_name": "${default_window_family}",
+            "type_name": "${default_window_type}"
+        },
+        # Windows on west wall
+        {
+            "host_id": "${wall_batch_0_wall_3}",
+            "point": [0, depth / 4, window_height],
+            "family_name": "${default_window_family}",
+            "type_name": "${default_window_type}"
+        },
+        {
+            "host_id": "${wall_batch_0_wall_3}",
+            "point": [0, depth * 3 / 4, window_height],
+            "family_name": "${default_window_family}",
+            "type_name": "${default_window_type}"
+        }
+    ]
+
+    # Add doors to structural walls for interior access
+    # Add doors in the middle of structural walls
+    if structural_walls:
+        num_structural = len(structural_walls)
+        for i in range(num_structural):
+            # Reference walls from batch: first 4 are exterior (0-3), then structural (4+)
+            wall_idx = 4 + i
+            # Place door in center of structural wall
+            if i < num_structural:
+                struct_wall = structural_walls[i]
+                start = struct_wall["start_point"]
+                end = struct_wall["end_point"]
+                # Calculate midpoint
+                mid_x = (start[0] + end[0]) / 2
+                mid_y = (start[1] + end[1]) / 2
+
+                # Determine which wall index to reference
+                wall_ref = f"${{wall_batch_0_wall_{wall_idx}}}"
+
+                placements.append({
+                    "host_id": wall_ref,
+                    "point": [mid_x, mid_y, door_height],
+                    "family_name": "${default_door_family}",
+                    "type_name": "${default_door_type}"
+                })
+
     plan.append({
         "tool": "place_hosted_batch",
         "args": {
-            "placements": [
-                # Door on south wall
-                {
-                    "host_id": "${wall_batch_0_wall_0}",
-                    "point": [width / 2, 0, door_height],
-                    "family_name": "${default_door_family}",
-                    "type_name": "${default_door_type}"
-                },
-                # Windows on south wall
-                {
-                    "host_id": "${wall_batch_0_wall_0}",
-                    "point": [window_spacing, 0, window_height],
-                    "family_name": "${default_window_family}",
-                    "type_name": "${default_window_type}"
-                },
-                {
-                    "host_id": "${wall_batch_0_wall_0}",
-                    "point": [width - window_spacing, 0, window_height],
-                    "family_name": "${default_window_family}",
-                    "type_name": "${default_window_type}"
-                },
-                # Windows on east wall
-                {
-                    "host_id": "${wall_batch_0_wall_1}",
-                    "point": [width, depth / 4, window_height],
-                    "family_name": "${default_window_family}",
-                    "type_name": "${default_window_type}"
-                },
-                {
-                    "host_id": "${wall_batch_0_wall_1}",
-                    "point": [width, depth * 3 / 4, window_height],
-                    "family_name": "${default_window_family}",
-                    "type_name": "${default_window_type}"
-                },
-                # Windows on north wall
-                {
-                    "host_id": "${wall_batch_0_wall_2}",
-                    "point": [window_spacing, depth, window_height],
-                    "family_name": "${default_window_family}",
-                    "type_name": "${default_window_type}"
-                },
-                {
-                    "host_id": "${wall_batch_0_wall_2}",
-                    "point": [width / 2, depth, window_height],
-                    "family_name": "${default_window_family}",
-                    "type_name": "${default_window_type}"
-                },
-                {
-                    "host_id": "${wall_batch_0_wall_2}",
-                    "point": [width - window_spacing, depth, window_height],
-                    "family_name": "${default_window_family}",
-                    "type_name": "${default_window_type}"
-                },
-                # Windows on west wall
-                {
-                    "host_id": "${wall_batch_0_wall_3}",
-                    "point": [0, depth / 4, window_height],
-                    "family_name": "${default_window_family}",
-                    "type_name": "${default_window_type}"
-                },
-                {
-                    "host_id": "${wall_batch_0_wall_3}",
-                    "point": [0, depth * 3 / 4, window_height],
-                    "family_name": "${default_window_family}",
-                    "type_name": "${default_window_type}"
-                }
-            ]
+            "placements": placements
         }
     })
-    
+
     return plan
 
 
@@ -1743,6 +1834,9 @@ def detect_dimension_template(query_lower: str, variables: Dict = None) -> Optio
     if not any(t in query_lower for t in dim_triggers):
         return None
 
+    # Check if user wants reference plane based dimensioning (new multi-pass approach)
+    use_refplane = any(kw in query_lower for kw in ["refplane", "reference plane", "ref plane", "multi-pass", "multipass", "clean"])
+
     # Extract level name or default to lowest
     level_name = None  # Will use ${base_level_name} from discovery
     level_match = re.search(r'(?:level|on)\s+(\d+)', query_lower, re.IGNORECASE)
@@ -1754,15 +1848,18 @@ def detect_dimension_template(query_lower: str, variables: Dict = None) -> Optio
     dim_rooms = "room" in query_lower or "all" in query_lower
     dim_openings = any(x in query_lower for x in ["opening", "door", "window"]) or "all" in query_lower
 
-    print(f"   🎯 Dimension Template: level={level_name or 'base'}, walls={dim_walls}, rooms={dim_rooms}, openings={dim_openings}")
+    print(f"   🎯 Dimension Template: level={level_name or 'base'}, walls={dim_walls}, rooms={dim_rooms}, openings={dim_openings}, refplane={use_refplane}")
 
     # Build plan based on what user wants to dimension
     plan = []
 
+    # Choose tool suffix based on refplane preference
+    suffix = "_refplane" if use_refplane else ""
+
     if dim_walls and dim_rooms and dim_openings:
-        # Full dimensioning - use auto_dimension_all
+        # Full dimensioning - use auto_dimension_all (or refplane version)
         plan.append({
-            "tool": "auto_dimension_all",
+            "tool": f"auto_dimension_all{suffix}",
             "args": {
                 "level_name": level_name or "${base_level_name}"
             }
@@ -1771,7 +1868,7 @@ def detect_dimension_template(query_lower: str, variables: Dict = None) -> Optio
         # Selective dimensioning
         if dim_walls:
             plan.append({
-                "tool": "auto_dimension_walls",
+                "tool": f"auto_dimension_walls{suffix}",
                 "args": {
                     "level_name": level_name or "${base_level_name}",
                     "include_interior": True
@@ -1779,21 +1876,198 @@ def detect_dimension_template(query_lower: str, variables: Dict = None) -> Optio
             })
         if dim_rooms:
             plan.append({
-                "tool": "auto_dimension_rooms",
+                "tool": f"auto_dimension_rooms{suffix}",
                 "args": {
                     "level_name": level_name or "${base_level_name}"
                 }
             })
         if dim_openings:
             plan.append({
-                "tool": "auto_dimension_openings",
+                "tool": f"auto_dimension_openings{suffix}",
                 "args": {
                     "level_name": level_name or "${base_level_name}"
                 }
             })
 
     return {
-        "name": f"Architectural dimensions for {level_name or 'base level'}",
+        "name": f"Architectural dimensions for {level_name or 'base level'}{' (multi-pass)' if use_refplane else ''}",
+        "plan": plan
+    }
+
+
+# =============================================================================
+# TEMPLATE: QBD LAYOUT MAKER
+# =============================================================================
+
+def detect_qbd_layout_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """
+    Detect QBD (Question-Based Design) layout requests.
+
+    This is the RECOMMENDED way to create interior layouts.
+    The computer demonstrates reasoning capabilities by showing how it
+    approaches the layout problem.
+    """
+    qbd_triggers = [
+        "qbd", "question based design", "interactive layout",
+        "design my", "design my space", "help me design", "layout my",
+        "layout my home", "create rooms", "room layout",
+        "apartment", "design apartment", "create apartment"
+    ]
+
+    if not any(t in query_lower for t in qbd_triggers):
+        return None
+
+    # Parse parameters
+    bedrooms = 2
+    bed_match = re.search(r'(\d+)\s*bedroom?', query_lower, re.IGNORECASE)
+    if bed_match:
+        bedrooms = int(bed_match.group(1))
+
+    bathrooms = 1.0
+    bath_match = re.search(r'(\d+(?:\.5)?)\s*bath', query_lower, re.IGNORECASE)
+    if bath_match:
+        bathrooms = float(bath_match.group(1))
+
+    sqft = 1200
+    sqft_match = re.search(r'(\d+)\s*(?:sqft|sq\s*ft|sf|feet\s*2)', query_lower, re.IGNORECASE)
+    if sqft_match:
+        sqft = int(sqft_match.group(1))
+
+    style = "modern"
+    if "traditional" in query_lower:
+        style = "traditional"
+    elif "contemporary" in query_lower:
+        style = "contemporary"
+    elif "minimal" in query_lower:
+        style = "minimal"
+
+    open_concept = "traditional" not in query_lower
+
+    # Calculate dimensions from sqft
+    if sqft < 800:
+        width, depth = 30.0, 25.0
+    elif sqft > 2000:
+        width, depth = 60.0, 40.0
+    else:
+        width, depth = 40.0 + (sqft - 1200) / 100, 30.0 + (sqft - 1200) / 150
+
+    print(f"   🎯 QBD Layout Template: {bedrooms}BR/{bathrooms}BA {sqft}sqft {style}")
+
+    plan = [
+        {
+            "tool": "qbd_layout_maker",
+            "args": {
+                "level_name": "${base_level_name}",
+                "width": width,
+                "depth": depth,
+                "bedrooms": bedrooms,
+                "bathrooms": bathrooms,
+                "sqft": sqft,
+                "style": style,
+                "open_concept": open_concept,
+                "create_walls": True,
+                "exterior_wall_type": "${default_exterior_wall_type}",
+                "interior_wall_type": "${default_interior_wall_type}"
+            }
+        }
+    ]
+
+    return {
+        "name": f"QBD {bedrooms}BR/{bathrooms}BA Layout ({sqft}sqft)",
+        "plan": plan
+    }
+
+
+def detect_interior_layout_template(query_lower: str, variables: Dict = None) -> Optional[Dict]:
+    """Detect interior layout workflow using reference planes"""
+
+    # Check for interior layout keywords
+    layout_triggers = [
+        "interior layout", "layout room", "room layout", "partition layout",
+        "sketch layout", "design layout", "space planning",
+        "create rooms with ref", "layout with reference planes"
+    ]
+
+    if not any(t in query_lower for t in layout_triggers):
+        return None
+
+    # Extract parameters
+    level_name = None
+    level_match = re.search(r'(?:level|on)\s+(\d+)', query_lower, re.IGNORECASE)
+    if level_match:
+        level_name = f"Level {level_match.group(1)}"
+
+    # Parse room grid (e.g., "2x3 rooms", "2 by 3 layout")
+    num_rooms_x = 1
+    num_rooms_y = 1
+    grid_match = re.search(r'(\d+)\s*[xX×]\s*(\d+)', query_lower)
+    if grid_match:
+        num_rooms_x = int(grid_match.group(1))
+        num_rooms_y = int(grid_match.group(2))
+    else:
+        # Check for "N rooms" pattern
+        rooms_match = re.search(r'(\d+)\s+rooms?', query_lower)
+        if rooms_match:
+            total_rooms = int(rooms_match.group(1))
+            # Try to make a reasonable grid
+            import math
+            num_rooms_x = math.ceil(math.sqrt(total_rooms))
+            num_rooms_y = math.ceil(total_rooms / num_rooms_x)
+
+    # Parse dimensions (e.g., "24x30 layout", "24 ft by 30 ft")
+    width = 20.0
+    depth = 20.0
+    size_match = re.search(r'(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(?:ft\s*)?(?:layout|room)', query_lower)
+    if size_match:
+        width = float(size_match.group(1))
+        depth = float(size_match.group(2))
+
+    # Check if user wants to build walls or just layout
+    build_walls = any(kw in query_lower for kw in ["build", "construct", "create walls", "place walls"])
+    create_exterior = "exterior" in query_lower or "perimeter" in query_lower
+
+    print(f"   🎯 Interior Layout Template: {num_rooms_x}x{num_rooms_y} grid, {width}x{depth}ft, build_walls={build_walls}")
+
+    # Build workflow: layout → (optional) build
+    plan = []
+
+    # Step 1: Create reference plane layout
+    plan.append({
+        "tool": "create_interior_layout_refplane",
+        "args": {
+            "level_name": level_name or "${base_level_name}",
+            "origin": [0, 0, 0],
+            "width": width,
+            "depth": depth,
+            "num_rooms_x": num_rooms_x,
+            "num_rooms_y": num_rooms_y,
+            "layout_type": "grid"
+        }
+    })
+
+    # Step 2: Optionally build walls from layout
+    if build_walls:
+        plan.append({
+            "tool": "build_walls_from_layout",
+            "args": {
+                "level_name": level_name or "${base_level_name}",
+                "reference_plane_ids": "${create_interior_layout_refplane.reference_planes}",  # Will be dynamically resolved
+                "wall_height": 10.0,
+                "create_exterior": create_exterior
+            }
+        })
+
+        # Step 3: Add dimensions if walls were built
+        plan.append({
+            "tool": "auto_dimension_walls_refplane",
+            "args": {
+                "level_name": level_name or "${base_level_name}",
+                "include_interior": True
+            }
+        })
+
+    return {
+        "name": f"Interior layout {num_rooms_x}x{num_rooms_y} ({width}x{depth}ft)",
         "plan": plan
     }
 

@@ -19,6 +19,8 @@
 		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
 		<!-- NEW: The Browser Engine -->
 		<PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+		<!-- For process management / WMI queries -->
+		<PackageReference Include="System.Management" Version="8.0.0" />
 	</ItemGroup>
 
 	<ItemGroup>

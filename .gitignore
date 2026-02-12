@@ -53,6 +53,9 @@ sketch.jpg
 render/
 qdrant_data/
 
+# Patch files
+*.patch
+
 # Untracked folders
 Ai render/
 Anthropic Api key.txt

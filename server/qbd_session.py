@@ -566,13 +566,32 @@ def is_continue_trigger(query_lower: str) -> bool:
 
 def format_question_for_chat(question_data: Dict) -> str:
     """Format QBD question for chat display"""
-    lines = [f"**{question_data['question']}**\n"]
+    # Handle different data structures
+    if not question_data:
+        return "Error: No question data provided"
+
+    # Get the question text
+    question = question_data.get("question")
+    if not question:
+        # Maybe the question data is nested
+        if "question_data" in question_data:
+            question = question_data["question_data"].get("question")
+        if not question:
+            question = "Please continue..."
+
+    lines = [f"**{question}**\n"]
 
     options = question_data.get("options", [])
     for i, opt in enumerate(options, 1):
-        label = opt.get("label", opt.get("value", "?"))
-        desc = opt.get("description", "")
-        lines.append(f"{i}. **{label}** - {desc}")
+        if isinstance(opt, str):
+            lines.append(f"{i}. {opt}")
+        elif isinstance(opt, dict):
+            label = opt.get("label", opt.get("value", "?"))
+            desc = opt.get("description", "")
+            if desc:
+                lines.append(f"{i}. **{label}** - {desc}")
+            else:
+                lines.append(f"{i}. **{label}**")
 
     if question_data.get("multi_select"):
         lines.append("\n_You can select multiple options_")

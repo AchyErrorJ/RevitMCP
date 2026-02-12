@@ -249,6 +249,14 @@ except ImportError:
         TOOL_FUNCTIONS = {}
         print("Warning: tool_selector not available")
 
+# Workflow Chaining System
+try:
+    from workflow_chains import detect_workflow_chain, compile_chain_plan, execute_chain
+    WORKFLOW_CHAINS_AVAILABLE = True
+except ImportError:
+    WORKFLOW_CHAINS_AVAILABLE = False
+    print("⚠️ Workflow chains module not available")
+
 # --- CONFIGURATION ---
 REVIT_MCP_API_URL = "http://localhost:8001"  # Python server (for /chat endpoint)
 REVIT_DIRECT_API_URL = "http://localhost:48884"  # C# Revit API directly (for discovery & commands)
@@ -2258,6 +2266,285 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
         self.variables = {}
         self.executor = PlanExecutor(REVIT_MCP_API_URL)
         self.lm_client = LMStudioClient()
+        self.last_execution = None           # stores last execution context for undo/redo
+        self._refinement_in_progress = False # prevents recursive refinement detection
+
+    # ================================================================
+    # POST-EXECUTION REFINEMENT (Undo / Redo)
+    # ================================================================
+
+    def _collect_created_ids(self) -> list:
+        """Scan executor variables for all element IDs created during last execution."""
+        ids = set()
+
+        # created_wall_ids list
+        wall_ids = self.executor.variables.get("created_wall_ids", [])
+        if isinstance(wall_ids, list):
+            ids.update(str(i) for i in wall_ids)
+
+        # wall_batch_N_wall_N pattern
+        for key, val in self.executor.variables.items():
+            if re.match(r"wall_batch_\d+_wall_\d+$", key):
+                ids.add(str(val))
+
+        # placement_data list (doors/windows)
+        placement_data = self.executor.variables.get("placement_data", [])
+        if isinstance(placement_data, list):
+            for item in placement_data:
+                if isinstance(item, dict) and "id" in item:
+                    ids.add(str(item["id"]))
+
+        # last_<tool>_id pattern
+        for key, val in self.executor.variables.items():
+            if re.match(r"last_.*_id$", key):
+                ids.add(str(val))
+
+        return list(ids)
+
+    def _extract_template_params(self, query: str) -> dict:
+        """Extract common architectural parameters from a query string."""
+        params = {}
+        q = query.lower()
+
+        # Dimensions: 30x20, 30 x 20, 30 by 20
+        dim_match = re.search(r'(\d+)\s*(?:x|by)\s*(\d+)', q)
+        if dim_match:
+            params["width"] = float(dim_match.group(1))
+            params["depth"] = float(dim_match.group(2))
+
+        # Wall height: 12 foot walls, 10ft walls, 12' walls
+        height_match = re.search(r'(\d+)\s*(?:foot|ft|\')\s*(?:tall\s+)?walls?', q)
+        if height_match:
+            params["wall_height"] = float(height_match.group(1))
+
+        # Stories: 2 story, 3-story, two story
+        story_match = re.search(r'(\d+)\s*[-\s]?stor(?:y|ies)', q)
+        if story_match:
+            params["stories"] = int(story_match.group(1))
+
+        # Bedrooms: 3 bedroom, 3-bed, 3 br
+        bed_match = re.search(r'(\d+)\s*[-\s]?(?:bed(?:room)?s?|br)\b', q)
+        if bed_match:
+            params["bedrooms"] = int(bed_match.group(1))
+
+        # Bathrooms: 2 bathroom, 2-bath, 2 ba
+        bath_match = re.search(r'(\d+)\s*[-\s]?(?:bath(?:room)?s?|ba)\b', q)
+        if bath_match:
+            params["bathrooms"] = int(bath_match.group(1))
+
+        # Sqft: 2000 sqft, 2000 sq ft, 2000 square feet
+        sqft_match = re.search(r'(\d+)\s*(?:sq\.?\s*ft|square\s*f(?:ee|oo)t)', q)
+        if sqft_match:
+            params["sqft"] = int(sqft_match.group(1))
+
+        return params
+
+    def _store_last_execution(self, strategy: str, user_query: str,
+                              template_name: str = None, discovery_data: dict = None):
+        """Store execution context for potential undo/redo."""
+        created_ids = self._collect_created_ids()
+        if not created_ids:
+            return  # Nothing to undo
+
+        import time
+        self.last_execution = {
+            "strategy": strategy,
+            "template_name": template_name,
+            "original_query": user_query,
+            "timestamp": time.time(),
+            "created_element_ids": created_ids,
+            "parsed_params": self._extract_template_params(user_query),
+            "variables_snapshot": dict(self.executor.variables),
+            "discovery_data": discovery_data,
+        }
+        print(f"   Stored undo context: {len(created_ids)} element IDs")
+
+    def _detect_refinement_intent(self, query: str) -> Optional[dict]:
+        """Detect if the query is a refinement of the last execution.
+
+        Returns None for normal pipeline, or:
+        {"action": "undo"|"redo_clean", "param_overrides": {...}}
+        """
+        if self.last_execution is None:
+            return None
+
+        q = query.lower().strip()
+
+        # Undo patterns
+        undo_patterns = [
+            r'\bundo\b', r'\brevert\b', r'\bstart\s*over\b',
+            r'\bdelete\s+(?:that|those|it|them)\b',
+            r'\bremove\s+(?:that|those|it|them)\b',
+            r'\bget\s+rid\s+of\s+(?:that|those|it|them)\b',
+        ]
+        for pat in undo_patterns:
+            if re.search(pat, q):
+                return {"action": "undo", "param_overrides": {}}
+
+        # Redo triggers (explicit)
+        redo_explicit = re.search(r'\b(?:redo|try\s*again|again|retry)\b', q)
+
+        # Parameter change patterns
+        overrides = {}
+
+        # Explicit dimensions: "40x30", "try 50 by 40"
+        dim_match = re.search(r'(\d+)\s*(?:x|by)\s*(\d+)', q)
+        if dim_match:
+            overrides["width"] = float(dim_match.group(1))
+            overrides["depth"] = float(dim_match.group(2))
+
+        # Wall height: "use 12 foot walls", "12ft walls"
+        height_match = re.search(r'(\d+)\s*(?:foot|ft|\')\s*(?:tall\s+)?walls?', q)
+        if height_match:
+            overrides["wall_height"] = float(height_match.group(1))
+
+        # Stories: "make it 2 story", "change to 3 stories"
+        story_match = re.search(r'(\d+)\s*[-\s]?stor(?:y|ies)', q)
+        if story_match:
+            overrides["stories"] = int(story_match.group(1))
+
+        # Bedrooms: "3 bedrooms", "change to 4 bed"
+        bed_match = re.search(r'(\d+)\s*[-\s]?(?:bed(?:room)?s?|br)\b', q)
+        if bed_match:
+            overrides["bedrooms"] = int(bed_match.group(1))
+
+        # Bathrooms
+        bath_match = re.search(r'(\d+)\s*[-\s]?(?:bath(?:room)?s?|ba)\b', q)
+        if bath_match:
+            overrides["bathrooms"] = int(bath_match.group(1))
+
+        # Scale keywords: bigger/smaller/taller/shorter
+        scale_map = {
+            r'\b(?:bigger|larger)\b': {"width": 1.25, "depth": 1.25},
+            r'\b(?:smaller|tinier)\b': {"width": 0.8, "depth": 0.8},
+            r'\b(?:taller|higher)\b': {"wall_height": 1.25},
+            r'\b(?:shorter|lower)\b': {"wall_height": 0.8},
+            r'\btoo\s+small\b': {"width": 1.25, "depth": 1.25},
+            r'\btoo\s+big\b': {"width": 0.8, "depth": 0.8},
+            r'\btoo\s+short\b': {"wall_height": 1.25},
+            r'\btoo\s+tall\b': {"wall_height": 0.8},
+        }
+
+        scale_overrides = {}
+        for pat, factors in scale_map.items():
+            if re.search(pat, q):
+                scale_overrides.update(factors)
+
+        # Apply scale factors to original params
+        if scale_overrides:
+            orig_params = self.last_execution.get("parsed_params", {})
+            for key, factor in scale_overrides.items():
+                if key in orig_params:
+                    overrides[key] = orig_params[key] * factor
+                elif key == "wall_height":
+                    overrides[key] = 10.0 * factor  # default 10ft
+                elif key == "width":
+                    overrides[key] = 30.0 * factor  # default 30ft
+                elif key == "depth":
+                    overrides[key] = 20.0 * factor  # default 20ft
+
+        # Fire if explicit redo trigger or parameter overrides detected
+        if redo_explicit or overrides:
+            return {"action": "redo_clean", "param_overrides": overrides}
+
+        return None
+
+    async def _execute_undo(self) -> dict:
+        """Delete all elements from the last execution."""
+        element_ids = self.last_execution.get("created_element_ids", [])
+        if not element_ids:
+            return {
+                "success": True,
+                "strategy": "refinement_undo",
+                "reply": "Nothing to undo - no elements were tracked from the last execution."
+            }
+
+        # Call delete_elements tool
+        print(f"   Undoing: deleting {len(element_ids)} elements...")
+        delete_plan = [{"tool": "delete_elements", "args": {"element_ids": element_ids}}]
+        self.executor.execute_plan(delete_plan)
+
+        self.last_execution["_undone"] = True
+
+        count = len(element_ids)
+        return {
+            "success": True,
+            "strategy": "refinement_undo",
+            "reply": (
+                f"Undone: Deleted {count} element(s) from the last execution.\n\n"
+                "You can say **\"redo\"** to rebuild, or **\"redo 40x30\"** to rebuild with different dimensions."
+            )
+        }
+
+    async def _execute_redo(self, param_overrides: dict, delete_first: bool) -> dict:
+        """Re-run last template with modified parameters, optionally deleting old elements first."""
+        # Delete old elements if needed
+        if delete_first and not self.last_execution.get("_undone"):
+            element_ids = self.last_execution.get("created_element_ids", [])
+            if element_ids:
+                print(f"   Deleting {len(element_ids)} old elements before redo...")
+                delete_plan = [{"tool": "delete_elements", "args": {"element_ids": element_ids}}]
+                self.executor.execute_plan(delete_plan)
+
+        # Merge params
+        original_params = dict(self.last_execution.get("parsed_params", {}))
+        original_params.update(param_overrides)
+
+        # Build synthetic query
+        template_name = self.last_execution.get("template_name", "")
+        original_query = self.last_execution.get("original_query", "")
+        synthetic_query = self._build_synthetic_query(template_name, original_query, original_params)
+
+        print(f"   Redo with synthetic query: {synthetic_query}")
+
+        # Re-execute through normal pipeline
+        self._refinement_in_progress = True
+        try:
+            result = await self.execute(synthetic_query)
+        finally:
+            self._refinement_in_progress = False
+
+        result["strategy"] = "refinement_redo"
+        return result
+
+    def _build_synthetic_query(self, template_name: str, original_query: str, params: dict) -> str:
+        """Reconstruct a natural-language query from template name + params."""
+        # Template name -> trigger phrase
+        trigger_map = {
+            "house": "build a house",
+            "cabin": "build a cabin",
+            "garage": "build a garage",
+            "room": "build a room",
+            "office": "build an office",
+            "wall_rectangle": "create walls",
+            "floor_plan": "create a floor plan",
+        }
+
+        # Start with trigger phrase or original query
+        base = trigger_map.get(template_name, original_query)
+
+        parts = [base]
+
+        # Append dimension strings
+        if "width" in params and "depth" in params:
+            parts.append(f"{params['width']:.0f}x{params['depth']:.0f}")
+
+        if "wall_height" in params:
+            parts.append(f"{params['wall_height']:.0f} foot walls")
+
+        if "stories" in params:
+            parts.append(f"{params['stories']} story")
+
+        if "bedrooms" in params:
+            parts.append(f"{params['bedrooms']} bedrooms")
+
+        if "bathrooms" in params:
+            parts.append(f"{params['bathrooms']} bathrooms")
+
+        if "sqft" in params:
+            parts.append(f"{params['sqft']} sqft")
+
+        return " ".join(parts)
 
     def _detect_direct_command(self, user_query: str) -> Optional[List[Dict]]:
         """Detect simple single-tool commands that don't need LLM planning.
@@ -2448,17 +2735,48 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
             if qbd_result:
                 return qbd_result
 
+        # STEP 0.5: Check for refinement of last execution (undo/redo)
+        if not self._refinement_in_progress:
+            refinement = self._detect_refinement_intent(user_query)
+            if refinement:
+                if refinement["action"] == "undo":
+                    return await self._execute_undo()
+                else:  # redo_clean
+                    delete_first = not self.last_execution.get("_undone")
+                    return await self._execute_redo(refinement["param_overrides"], delete_first)
+
         # STEP 1: Check for direct command
         direct_plan = self._detect_direct_command(user_query)
         if direct_plan:
             print(f"   ⚡ Direct Command Detected")
             result = self.executor.execute_plan(direct_plan)
             result = await self._process_async_results(result)
+            self._store_last_execution("direct", user_query)
             return {"success": True, "strategy": "direct", "execution_results": result}
 
         # STEP 2: Quick discovery
         print("\n📊 PHASE 1: Discovery")
         discovery_data = await self._quick_discovery()
+
+        # STEP 2.5: Check for workflow chain (compound intent)
+        if WORKFLOW_CHAINS_AVAILABLE:
+            chain = detect_workflow_chain(user_query)
+            if chain:
+                print(f"\n🔗 WORKFLOW CHAIN: {chain['name']}")
+                self.executor._populate_variables_from_discovery(discovery_data)
+                compiled = compile_chain_plan(chain, user_query, discovery_data, self.executor)
+                if compiled:
+                    result = execute_chain(compiled, self.executor, discovery_data)
+                    result = await self._process_async_results(result)
+                    self._store_last_execution("workflow_chain", user_query, chain["name"], discovery_data)
+                    return {
+                        "success": result.get("failed", 0) == 0 or result.get("completed", 0) > 0,
+                        "strategy": "workflow_chain",
+                        "chain_name": chain["name"],
+                        "execution_results": result
+                    }
+                else:
+                    print("   ⚠️ Chain compilation failed, falling through to single template")
 
         # STEP 3: Check for strong template match (AUTO-EXECUTE if found)
         available_templates = self._get_available_templates(user_query)
@@ -2471,6 +2789,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
                 self.executor._populate_variables_from_discovery(discovery_data)
                 result = self.executor.execute_plan(template_plan, discovery_data)
                 result = await self._process_async_results(result)
+                self._store_last_execution("template", user_query, best_match['name'], discovery_data)
                 return {
                     "success": True,
                     "strategy": "template",
@@ -2511,6 +2830,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
             print("\n🚀 PHASE 3: Execution")
             result = self.executor.execute_plan(plan, discovery_data)
             result = await self._process_async_results(result)
+            self._store_last_execution("llm_plan", user_query, discovery_data=discovery_data)
             return {
                 "success": True,
                 "strategy": "llm_plan",

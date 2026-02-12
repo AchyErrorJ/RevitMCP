@@ -287,21 +287,110 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Server Control -->
+                <Border Background="White"
+                        CornerRadius="8"
+                        Padding="18"
+                        Margin="0,0,0,15"
+                        BorderBrush="#E0E0E0"
+                        BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock Text="🚀 Server Control"
+                                   FontWeight="SemiBold"
+                                   FontSize="15"
+                                   Foreground="#2C3E50"
+                                   Margin="0,0,0,12"/>
+
+                        <!-- Brain Server -->
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                <TextBlock Text="Brain Server (MCP)" FontSize="13" Foreground="#2C3E50"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="brainStatusDot" Width="8" Height="8"
+                                             Fill="#E74C3C" Margin="0,2,6,0"/>
+                                    <TextBlock x:Name="brainStatusText" Text="Stopped"
+                                               FontSize="11" Foreground="#7F8C8D"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Button x:Name="btnStartBrain" Grid.Column="1"
+                                    Content="▶ Start" Click="StartBrain_Click"
+                                    Width="70" Height="28" Margin="8,0,0,0"
+                                    Background="#27AE60" Foreground="White"
+                                    BorderThickness="0" FontSize="11" Cursor="Hand"/>
+                            <Button x:Name="btnStopBrain" Grid.Column="2"
+                                    Content="■ Stop" Click="StopBrain_Click"
+                                    Width="70" Height="28" Margin="8,0,0,0"
+                                    Background="#E74C3C" Foreground="White"
+                                    BorderThickness="0" FontSize="11" Cursor="Hand"
+                                    IsEnabled="False"/>
+                        </Grid>
+
+                        <!-- Enhancer Server -->
+                        <Grid Margin="0,0,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                <TextBlock Text="AI Enhancer (Stable Diffusion)" FontSize="13" Foreground="#2C3E50"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="enhancerStatusDot" Width="8" Height="8"
+                                             Fill="#E74C3C" Margin="0,2,6,0"/>
+                                    <TextBlock x:Name="enhancerStatusText" Text="Stopped"
+                                               FontSize="11" Foreground="#7F8C8D"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Button x:Name="btnStartEnhancer" Grid.Column="1"
+                                    Content="▶ Start" Click="StartEnhancer_Click"
+                                    Width="70" Height="28" Margin="8,0,0,0"
+                                    Background="#27AE60" Foreground="White"
+                                    BorderThickness="0" FontSize="11" Cursor="Hand"/>
+                            <Button x:Name="btnStopEnhancer" Grid.Column="2"
+                                    Content="■ Stop" Click="StopEnhancer_Click"
+                                    Width="70" Height="28" Margin="8,0,0,0"
+                                    Background="#E74C3C" Foreground="White"
+                                    BorderThickness="0" FontSize="11" Cursor="Hand"
+                                    IsEnabled="False"/>
+                        </Grid>
+
+                        <Border Background="#E3F2FD"
+                                CornerRadius="4"
+                                Padding="10"
+                                Margin="0,12,0,0">
+                            <TextBlock FontSize="11"
+                                       Foreground="#1565C0"
+                                       TextWrapping="Wrap">
+                                <Run Text="💡 Tip: Servers run in the background. Brain handles AI chat, Enhancer handles image generation."/>
+                            </TextBlock>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
                 <!-- Server Settings -->
-                <Border Background="White" 
-                        CornerRadius="8" 
+                <Border Background="White"
+                        CornerRadius="8"
                         Padding="18"
                         Margin="0,0,0,0"
                         BorderBrush="#E0E0E0"
                         BorderThickness="1">
                     <StackPanel>
-                        <TextBlock Text="⚙️ Server Configuration" 
-                                   FontWeight="SemiBold" 
+                        <TextBlock Text="⚙️ Server Configuration"
+                                   FontWeight="SemiBold"
                                    FontSize="15"
                                    Foreground="#2C3E50"
                                    Margin="0,0,0,12"/>
 
-                        <TextBlock Text="Python Server Port:" 
+                        <TextBlock Text="Python Server Port:"
                                    FontSize="12"
                                    Foreground="#7F8C8D"
                                    Margin="0,0,0,6"/>
@@ -311,8 +400,8 @@
                                  Height="38"
                                  FontSize="13"/>
 
-                        <TextBlock Text="Default: 8001 (change if port is already in use)" 
-                                   FontSize="11" 
+                        <TextBlock Text="Default: 8001 (change if port is already in use)"
+                                   FontSize="11"
                                    Foreground="#95A5A6"
                                    Margin="0,6,0,0"/>
                     </StackPanel>

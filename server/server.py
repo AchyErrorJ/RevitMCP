@@ -126,6 +126,35 @@ def format_results_for_chat(execution_results: Dict) -> Dict:
                     "data": result_data
                 })
 
+        # Handle QBD layout tools
+        elif tool_name.startswith("qbd_"):
+            if isinstance(result_data, dict):
+                if result_data.get("status") == "success":
+                    # Use the summary from the result
+                    summary_text = result_data.get("summary", "QBD layout created")
+                    summary_parts.append(summary_text)
+                    # Add rooms as displayable items
+                    rooms = result_data.get("rooms", [])
+                    if rooms:
+                        for room in rooms:
+                            all_items.append({
+                                "type": "room",
+                                "name": room.get("name", "Unknown"),
+                                "area": room.get("area", 0),
+                                "width": room.get("width", 0),
+                                "depth": room.get("depth", 0)
+                            })
+                    # Add reasoning
+                    reasoning = result_data.get("reasoning", [])
+                    if reasoning:
+                        all_items.append({
+                            "type": "reasoning",
+                            "steps": reasoning
+                        })
+                else:
+                    error_msg = result_data.get("error", result_data.get("message", "QBD failed"))
+                    summary_parts.append(f"QBD Error: {error_msg}")
+
     # Build final summary
     if summary_parts:
         summary = " | ".join(summary_parts)
@@ -215,6 +244,18 @@ def format_items_as_markdown(items: List[Dict], item_type: str = "") -> str:
                 lines.append(f"  - {tool}")
             if len(tools) > 15:
                 lines.append(f"  ... and {len(tools) - 15} more")
+        elif item.get("type") == "room":
+            name = item.get("name", "Unknown")
+            area = item.get("area", 0)
+            width = item.get("width", 0)
+            depth = item.get("depth", 0)
+            lines.append(f"- **{name}**: {area:.0f} sqft ({width:.1f}' x {depth:.1f}')")
+        elif item.get("type") == "reasoning":
+            steps = item.get("steps", [])
+            if steps:
+                lines.append(f"\n**Design Reasoning:**")
+                for step in steps:
+                    lines.append(f"  {step}")
         else:
             name = item.get("name", item.get("id", "?"))
             if "id" in item:
@@ -404,16 +445,27 @@ async def chat_endpoint(request: ChatRequest):
         # Pass the image data to execute
         result = await orchestrator.execute(request.message, image_data=request.image)
 
+        # Debug: Log result structure
+        print(f"   📤 Result keys: {list(result.keys())}")
+        if result.get("reply"):
+            print(f"   📝 Reply length: {len(result['reply'])} chars")
+        if result.get("strategy"):
+            print(f"   🎯 Strategy: {result.get('strategy')}")
+
         # Format response with summary + data
         if result.get("success"):
             # Check if this is a conversational response (has reply but no execution_results)
             if result.get("reply") and not result.get("execution_results"):
-                return {
+                response = {
                     "reply": result["reply"],
                     "data": [],
                     "strategy": result.get("strategy", "conversational"),
                     "success": True
                 }
+                # Include session_id for QBD sessions
+                if result.get("session_id"):
+                    response["session_id"] = result["session_id"]
+                return response
 
             execution_results = result.get("execution_results", {})
             display_data = format_results_for_chat(execution_results)
@@ -421,12 +473,28 @@ async def chat_endpoint(request: ChatRequest):
             # Build reply with summary and optional detailed data
             reply_parts = []
 
-            if result.get("strategy") == "template":
+            if result.get("strategy") == "workflow_chain":
+                chain_name = result.get("chain_name", "Workflow Chain")
+                phases = execution_results.get("phases", [])
+                completed = execution_results.get("completed", 0)
+                total = execution_results.get("total_phases", len(phases))
+                reply_parts.append(f"**{chain_name}**")
+                reply_parts.append(f"Completed {completed}/{total} phases")
+                status_icons = {"done": "[done]", "failed": "[FAIL]", "skipped": "[skip]"}
+                phase_lines = []
+                for j, ph in enumerate(phases):
+                    icon = status_icons.get(ph.get("status", ""), "[??]")
+                    phase_lines.append(f"  {icon} Phase {j+1}: {ph.get('label', ph.get('key', ''))}")
+                if phase_lines:
+                    reply_parts.append("\n".join(phase_lines))
+            elif result.get("strategy") == "template":
                 reply_parts.append(f"**{result.get('template_name', 'Template')}**")
             elif result.get("strategy") == "llm_plan":
                 reply_parts.append("**Plan Executed**")
             elif result.get("strategy") == "direct":
                 reply_parts.append("**Direct Command**")
+            elif result.get("strategy") in ("refinement_undo", "refinement_redo"):
+                reply_parts.append(f"**{result.get('strategy').replace('_', ' ').title()}**")
 
             # Add summary
             if display_data.get("summary"):
