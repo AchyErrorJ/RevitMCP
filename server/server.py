@@ -17,6 +17,8 @@ from logging_config import setup_logging, new_request_id
 setup_logging()
 logger = logging.getLogger("revitmcp.server")
 
+from version import __version__
+
 # Connect to your Orchestrator
 from client_orchestrator import create_orchestrator
 
@@ -476,6 +478,7 @@ async def health_check():
         pass
     return {
         "status": "ok",
+        "version": __version__,
         "revit_connected": revit_ok,
         "auth_enabled": bool(AUTH_TOKEN),
     }
@@ -1131,6 +1134,6 @@ async def end_interview(session_id: str):
 
 if __name__ == "__main__":
     from logging_config import LOG_DIR
-    logger.info("Revit AI Server starting on http://localhost:%d", SERVER_PORT)
+    logger.info("RevitMCP v%s starting on http://localhost:%d", __version__, SERVER_PORT)
     logger.info("Logs: %s", LOG_DIR)
     uvicorn.run(app, host="0.0.0.0", port=SERVER_PORT)

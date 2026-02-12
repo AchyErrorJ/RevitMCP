@@ -25,6 +25,8 @@ from abc import ABC, abstractmethod
 from enum import Enum
 import templates
 import traceback
+import logging
+logger = logging.getLogger("revitmcp.orchestrator")
 
 
 # =============================================================================
@@ -177,7 +179,7 @@ try:
     QBD_AVAILABLE = True
 except ImportError:
     QBD_AVAILABLE = False
-    print("⚠️ QBD session module not available")
+    logger.warning("QBD session module not available")
 
 # Construction Detail Tools
 try:
@@ -190,13 +192,13 @@ try:
     DETAIL_TOOLS_AVAILABLE = True
 except ImportError:
     DETAIL_TOOLS_AVAILABLE = False
-    print("⚠️ Detail tools module not available")
+    logger.warning("Detail tools module not available")
 
 try:
     from floor_plan_tool import generate_floor_plan_walls
 except ImportError:
     generate_floor_plan_walls = None
-    print("⚠️ floor_plan_tool not found - floor plan generation disabled")
+    logger.warning("floor_plan_tool not found - floor plan generation disabled")
 
 # --- CRITICAL IMPORTS ---
 try:
@@ -230,7 +232,7 @@ except ImportError:
     TOOL_MODES_AVAILABLE = False
     COMPLETE_ENDPOINT_MAP = {}
     TOOL_MODES = {}
-    print("Warning: tool_modes not available")
+    logger.warning("tool_modes not available")
 
 # Smart Tool Selector (for reducing LLM context)
 try:
@@ -247,7 +249,7 @@ except ImportError:
         select_tools_for_query = None
         get_core_tools = None
         TOOL_FUNCTIONS = {}
-        print("Warning: tool_selector not available")
+        logger.warning("tool_selector not available")
 
 # Workflow Chaining System
 try:
@@ -255,7 +257,7 @@ try:
     WORKFLOW_CHAINS_AVAILABLE = True
 except ImportError:
     WORKFLOW_CHAINS_AVAILABLE = False
-    print("⚠️ Workflow chains module not available")
+    logger.warning("Workflow chains module not available")
 
 from config import SERVER_URL, REVIT_DIRECT_URL, LM_STUDIO_URL
 
@@ -327,7 +329,7 @@ class LMStudioClient:
             content = re.sub(r'<think>.*?</think>', '', content, flags=re.DOTALL).strip()
             return content
         except Exception as e:
-            print(f"❌ LM Studio API error: {e}")
+            logger.error(f"LM Studio API error: {e}")
             return ""
 
 
@@ -373,19 +375,19 @@ class PlanExecutor:
         self.variables = {}
 
         # Initialize Vector Knowledge Base
-        print("   🧠 Loading Knowledge Base...")
+        logger.info("Loading Knowledge Base...")
         try:
             self.kb = get_kb() if get_kb else None
         except Exception as e:
-            print(f"   ⚠️ Could not load Vector Store: {e}")
+            logger.warning(f"Could not load Vector Store: {e}")
             self.kb = None
 
         # Initialize Vision Processor
-        print("   👁️ Loading Vision Processor...")
+        logger.info("Loading Vision Processor...")
         try:
             self.vision = VisionProcessor() if VisionProcessor else None
         except Exception as e:
-            print(f"   ⚠️ Could not load Vision Processor: {e}")
+            logger.warning(f"Could not load Vision Processor: {e}")
             self.vision = None
     
     def execute_plan(self, plan: List[Dict], discovery_data: Dict = None,
@@ -404,6 +406,7 @@ class PlanExecutor:
         """
         if discovery_data:
             self._populate_variables_from_discovery(discovery_data)
+<<<<<<< HEAD
 
         # Create execution state for tracking
         execution_state = ExecutionState.create(template_name, plan)
@@ -413,6 +416,11 @@ class PlanExecutor:
         print(f"📊 Execution {execution_state.execution_id}: Starting with {len(self.variables)} variables")
         self._broadcast_execution_event("execution_start", execution_state)
 
+=======
+        
+        logger.info(f"Starting with {len(self.variables)} variables: {list(self.variables.keys())}")
+        
+>>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
         results = []
 
         for i, step in enumerate(plan):
@@ -428,6 +436,7 @@ class PlanExecutor:
                     step['args'] = step['arguments']
 
             if not isinstance(step, dict) or 'tool' not in step:
+<<<<<<< HEAD
                 print(f"   ❌ MALFORMED STEP [{i}]: {step}")
                 step_result = StepResult(
                     step_number=i + 1,
@@ -438,26 +447,40 @@ class PlanExecutor:
                     error="Malformed step definition"
                 )
                 execution_state.complete_step(step_result)
+=======
+                logger.error(f"MALFORMED STEP [{i}]: {step}")
+>>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
                 continue
 
             tool_name = step['tool']
             logger.info(f"Step {i+1}/{len(plan)}: {tool_name}")
+<<<<<<< HEAD
             self._broadcast_execution_event("step_start", execution_state, {
                 "step": i + 1,
                 "tool": tool_name,
                 "total_steps": len(plan)
             })
+=======
+>>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
 
             # SPECIAL HANDLING: use_template directive
             if tool_name == "use_template":
                 template_key = step.get('args', {}).get('template_key') or step.get('template_key')
                 if template_key:
                     logger.debug(f"Executing template: {template_key}")
+<<<<<<< HEAD
+=======
+                    # Get the template plan and execute it
+>>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
                     available_templates = self._get_available_templates(str(step.get('context', user_query)))
                     for tmpl in available_templates:
                         if tmpl["key"] == template_key or tmpl["name"] == template_key:
                             template_plan = tmpl["template"].get("plan", [])
                             logger.info(f"Executing {len(template_plan)} steps from template: {tmpl['name']}")
+<<<<<<< HEAD
+=======
+                            # Execute each template step
+>>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
                             for tmpl_step in template_plan:
                                 tmpl_tool = tmpl_step.get('tool')
                                 tmpl_args = self._resolve_variables(tmpl_step.get('args', {}))
@@ -502,19 +525,19 @@ class PlanExecutor:
                 # Store the result data (handle different result formats)
                 if isinstance(result, list):
                     self.variables[var_name] = result
-                    print(f"   📦 Extracted {len(result)} items to ${{{var_name}}}")
+                    logger.debug(f"Extracted {len(result)} items to ${{{var_name}}}")
                 elif isinstance(result, dict):
                     if result.get('status') == 'success' and 'bounds' in result:
                         # For analyze_geometry_bounds, store bounds directly
                         self.variables[var_name] = result['bounds']
-                        print(f"   📦 Extracted bounds to ${{{var_name}}}")
+                        logger.debug(f"Extracted bounds to ${{{var_name}}}")
                     elif 'results' in result:
                         # Batch results
                         self.variables[var_name] = result['results']
-                        print(f"   📦 Extracted {len(result['results'])} results to ${{{var_name}}}")
+                        logger.debug(f"Extracted {len(result['results'])} results to ${{{var_name}}}")
                     else:
                         self.variables[var_name] = result
-                        print(f"   📦 Extracted result to ${{{var_name}}}")
+                        logger.debug(f"Extracted result to ${{{var_name}}}")
                 else:
                     self.variables[var_name] = result
 
@@ -545,6 +568,7 @@ class PlanExecutor:
                 "duration_ms": step_duration_ms,
                 "created_elements": created_ids
             })
+<<<<<<< HEAD
 
             status_icon = '✅' if not step_failed else '⚠️'
             print(f"   {status_icon} Step {i+1} complete ({step_duration_ms}ms)")
@@ -565,6 +589,14 @@ class PlanExecutor:
                 except:
                     pass
 
+=======
+            
+            if not step_failed:
+                logger.info("Complete")
+            else:
+                logger.warning("May have issues")
+        
+>>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
         success_count = sum(1 for r in results if r["success"])
         overall_success = success_count > 0
 
@@ -704,7 +736,7 @@ class PlanExecutor:
                         # First try direct lookup (for pre-flattened variables)
                         val = self.variables.get(var_name)
                         if val is not None:
-                            print(f"   🔄 Resolved {value} -> {val}")
+                            logger.debug(f"Resolved {value} -> {val}")
                             return val
                         # Then try nested lookup
                         val = self.variables.get(parts[0])
@@ -714,12 +746,12 @@ class PlanExecutor:
                                 if val is None:
                                     break
                         if val is not None:
-                            print(f"   🔄 Resolved {value} -> {val}")
+                            logger.debug(f"Resolved {value} -> {val}")
                             return val
                     else:
                         val = self.variables.get(var_name)
                         if val is not None:
-                            print(f"   🔄 Resolved {value} -> {val}")
+                            logger.debug(f"Resolved {value} -> {val}")
                             return val
                     return value
                 return value
@@ -766,7 +798,7 @@ class PlanExecutor:
             # Default area if not provided
             area = float(args.get("target_area", 500))
             
-            print(f"   🧠 Sending to VisionProcessor (target area: {area} sqft)...")
+            logger.info(f"Sending to VisionProcessor (target area: {area} sqft)...")
             vision_result = self.vision.process_layout(image_data, area)
             
             if not vision_result:
@@ -786,9 +818,9 @@ class PlanExecutor:
             if not walls:
                 return {"status": "error", "message": "Vision model returned 0 walls."}
             
-            print(f"   🔍 Vision returned {len(walls)} walls, {len(boundary_points)} boundary points")
+            logger.info(f"Vision returned {len(walls)} walls, {len(boundary_points)} boundary points")
             if discovered_level_name:
-                print(f"   🏗️ Vision discovered level: {discovered_level_name}")
+                logger.info(f"Vision discovered level: {discovered_level_name}")
             
             # === SCALE CORRECTION ===
             # Add 5% to compensate for typical undershoot
@@ -821,9 +853,9 @@ class PlanExecutor:
             # Store boundary points for floor/roof creation
             if scaled_boundary_points:
                 self.variables["boundary_points"] = scaled_boundary_points
-                print(f"   📦 Stored {len(scaled_boundary_points)} boundary points for floor/roof creation")
+                logger.debug(f"Stored {len(scaled_boundary_points)} boundary points for floor/roof creation")
             
-            print(f"   📋 Using: level_name='{level_name}', wall_type='{wall_type}'")
+            logger.debug(f"Using: level_name='{level_name}', wall_type='{wall_type}'")
             
             # Fix each wall - ensure all required fields
             for i, wall in enumerate(walls):
@@ -847,19 +879,19 @@ class PlanExecutor:
                     wall["level_id"] = level_id
                 
                 if i == 0:
-                    print(f"   🔍 First wall after fix: {wall}")
+                    logger.debug(f"First wall after fix: {wall}")
             
-            print(f"   🚀 Sending {len(walls)} walls to Revit...")
+            logger.info(f"Sending {len(walls)} walls to Revit...")
             
             # Execute wall creation
             result = self._execute_tool_direct("create_walls_batch", {"walls": walls})
             
-            print(f"   📤 REVIT RESPONSE: {result}")
+            logger.info(f"REVIT RESPONSE: {result}")
             
             # === AUTOMATIC FLOOR AND ROOF CREATION ===
             # After walls are successfully created, automatically create floor and roof
             if result and result.get("status") == "batch_complete":
-                print(f"   🏠 Walls created successfully, now creating floor and roof...")
+                logger.info("Walls created successfully, now creating floor and roof...")
                 
                 # Create Floor
                 if scaled_boundary_points:
@@ -867,9 +899,9 @@ class PlanExecutor:
                         "points": scaled_boundary_points,
                         "level_name": level_name
                     }
-                    print(f"   🚀 Creating Floor...")
+                    logger.info("Creating Floor...")
                     floor_result = self._execute_tool_direct("create_floor", floor_args)
-                    print(f"      📤 Floor Reply: {floor_result}")
+                    logger.debug(f"Floor Reply: {floor_result}")
                     
                     # Create Roof - First create a dedicated roof level, then place roof on it
                     wall_height = walls[0].get("height", 10.0) if walls else 10.0
@@ -878,12 +910,12 @@ class PlanExecutor:
                     roof_level_name = f"Roof Level"
                     roof_elevation = wall_height  # Place roof level at top of walls
                     
-                    print(f"   🏗️ Creating roof level '{roof_level_name}' at {roof_elevation}ft...")
+                    logger.info(f"Creating roof level '{roof_level_name}' at {roof_elevation}ft...")
                     level_result = self._execute_tool_direct("create_level", {
                         "name": roof_level_name,
                         "elevation": roof_elevation
                     })
-                    print(f"      📤 Level Reply: {level_result}")
+                    logger.debug(f"Level Reply: {level_result}")
                     
                     # Now create roof on the new level (using base points, not elevated)
                     roof_args = {
@@ -891,13 +923,13 @@ class PlanExecutor:
                         "level_name": roof_level_name,     # New dedicated roof level
                         "slope_degrees": 0.0
                     }
-                    print(f"   🚀 Creating Roof on dedicated level: {roof_level_name}")
+                    logger.info(f"Creating Roof on dedicated level: {roof_level_name}")
                     roof_result = self._execute_tool_direct("create_roof_footprint", roof_args)
-                    print(f"      📤 Roof Reply: {roof_result}")
+                    logger.debug(f"Roof Reply: {roof_result}")
                 else:
-                    print(f"   ⚠️ No boundary points available for floor/roof creation")
+                    logger.warning("No boundary points available for floor/roof creation")
             else:
-                print(f"   ⚠️ Wall creation failed, skipping floor/roof creation")
+                logger.warning("Wall creation failed, skipping floor/roof creation")
             
             return result
 
@@ -919,7 +951,7 @@ class PlanExecutor:
             object_hint = args.get("object_hint")
             dimensions = args.get("dimensions")  # Optional user-provided dimensions
 
-            print(f"   📸 Processing photo for family: {family_name}")
+            logger.info(f"Processing photo for family: {family_name}")
 
             # Initialize processor
             processor = PhotoToFamilyProcessor()
@@ -979,7 +1011,7 @@ class PlanExecutor:
             if not walls:
                 return {"status": "error", "message": "No wall data provided"}
 
-            print(f"   📐 Analyzing geometry bounds from {len(walls)} walls...")
+            logger.info(f"Analyzing geometry bounds from {len(walls)} walls...")
 
             # Parse wall coordinates and find bounding box
             all_x = []
@@ -1034,8 +1066,8 @@ class PlanExecutor:
                 "area": width * depth
             }
 
-            print(f"   📐 Bounds: ({min_x:.1f}, {min_y:.1f}) to ({max_x:.1f}, {max_y:.1f})")
-            print(f"   📐 Size: {width:.1f}' x {depth:.1f}' = {width * depth:.0f} sqft")
+            logger.info(f"Bounds: ({min_x:.1f}, {min_y:.1f}) to ({max_x:.1f}, {max_y:.1f})")
+            logger.info(f"Size: {width:.1f}' x {depth:.1f}' = {width * depth:.0f} sqft")
 
             # Store bounds in variables for template use
             self.variables["bounds"] = bounds
@@ -1050,7 +1082,7 @@ class PlanExecutor:
 
         # --- TOOL DISCOVERY: List available tools ---
         if tool_name == "list_available_tools":
-            print(f"   📋 Listing available tools...")
+            logger.debug("Listing available tools...")
             # Dynamically categorize tools from endpoint_map
             all_tools = list(self._get_endpoint_map().keys())
 
@@ -1127,7 +1159,7 @@ class PlanExecutor:
             mode_manager = get_mode_manager()
             result = mode_manager.set_mode(mode_name)
             if result.get("status") == "success":
-                print(f"   🔧 Switched to {result.get('name', mode_name)} mode ({result.get('tool_count', 0)} tools)")
+                logger.info(f"Switched to {result.get('name', mode_name)} mode ({result.get('tool_count', 0)} tools)")
             return result
 
         if tool_name == "list_modes":
@@ -1156,7 +1188,7 @@ class PlanExecutor:
 
         # --- MODEL CONFIGURATION ---
         if tool_name == "configure_models":
-            print(f"   ⚙️ Model configuration: {args.get('mode', 'show')}")
+            logger.info(f"Model configuration: {args.get('mode', 'show')}")
             try:
                 from model_config_tool import configure_models_tool
                 return configure_models_tool(**args)
@@ -1193,7 +1225,7 @@ class PlanExecutor:
                         return asyncio.run(coro)
 
                 level_name = args.get("level_name")
-                print(f"   📐 Running {tool_name} on {level_name or 'default level'}...")
+                logger.info(f"Running {tool_name} on {level_name or 'default level'}...")
 
                 if tool_name == "auto_dimension_walls":
                     result = run_async_tool(
@@ -1351,7 +1383,7 @@ class PlanExecutor:
 
         # --- QBD LAYOUT TOOLS (Server-side tools in TOOL_FUNCTIONS) ---
         if tool_name.startswith("qbd_") and tool_name in TOOL_FUNCTIONS:
-            print(f"   🧠 Running QBD tool: {tool_name}")
+            logger.info(f"Running QBD tool: {tool_name}")
             try:
                 tool_func = TOOL_FUNCTIONS.get(tool_name)
                 if tool_func:
@@ -1387,13 +1419,13 @@ class PlanExecutor:
 
                 if similarity >= 0.8:
                     # High confidence - auto-correct
-                    print(f"   🔄 Auto-corrected '{tool_name}' -> '{best_match}' ({similarity:.0%} match)")
+                    logger.info(f"Auto-corrected '{tool_name}' -> '{best_match}' ({similarity:.0%} match)")
                     tool_name = best_match
                 else:
                     # Lower confidence - show suggestions but still use best match
                     suggestions = [f"'{m}'" for m in matches]
-                    print(f"   🔄 Fuzzy matched '{tool_name}' -> '{best_match}'")
-                    print(f"      Other suggestions: {', '.join(suggestions[1:]) if len(suggestions) > 1 else 'none'}")
+                    logger.info(f"Fuzzy matched '{tool_name}' -> '{best_match}'")
+                    logger.debug(f"Other suggestions: {', '.join(suggestions[1:]) if len(suggestions) > 1 else 'none'}")
                     tool_name = best_match
             else:
                 # No matches found - provide helpful error with common tool categories
@@ -1439,10 +1471,10 @@ class PlanExecutor:
                 origin_y = float(args.get("origin_y", 0.0))
 
                 mode = "INTERIOR PARTITIONS ONLY" if interior_only else "Full Layout"
-                print(f"   🏠 Generating floor plan: {width}' x {depth}' [{mode}]")
-                print(f"   📋 Rooms: {len(rooms)}")
+                logger.info(f"Generating floor plan: {width}' x {depth}' [{mode}]")
+                logger.debug(f"Rooms: {len(rooms)}")
                 if origin_x != 0 or origin_y != 0:
-                    print(f"   📍 Origin offset: ({origin_x}, {origin_y})")
+                    logger.debug(f"Origin offset: ({origin_x}, {origin_y})")
 
                 result = generate_floor_plan_walls(
                     width=width, depth=depth, rooms=rooms,
@@ -1458,7 +1490,7 @@ class PlanExecutor:
                 if not result.get("success"):
                     return {"status": "error", "message": result.get("error", "Layout generation failed")}
                 
-                print(f"   ✅ Layout generated: {result['summary']['total_walls']} walls")
+                logger.info(f"Layout generated: {result['summary']['total_walls']} walls")
                 
                 # Store room data for follow-up
                 self.variables["floor_plan_rooms"] = result.get("rooms", {})
@@ -1467,7 +1499,7 @@ class PlanExecutor:
                 # Create walls in Revit
                 walls_batch = result.get("walls_batch", [])
                 if walls_batch:
-                    print(f"   🚀 Creating {len(walls_batch)} walls in Revit...")
+                    logger.info(f"Creating {len(walls_batch)} walls in Revit...")
                     wall_creation_result = self._execute_tool_direct("create_walls_batch", {"walls": walls_batch})
                     return {
                         "status": "success",
@@ -1481,7 +1513,7 @@ class PlanExecutor:
         elif tool_name == "create_walls_batch":
             walls = args.get("walls", [])
             payload = []
-            print(f"   🧱 Processing {len(walls)} walls for batch creation")
+            logger.info(f"Processing {len(walls)} walls for batch creation")
             for i, w in enumerate(walls):
                 wall_dict = {
                     "start_point": w.get("start_point") or w.get("start"),
@@ -1503,13 +1535,13 @@ class PlanExecutor:
                     wall_dict["start_point"] = start
                     wall_dict["end_point"] = end
                     length = ((end[0]-start[0])**2 + (end[1]-start[1])**2)**0.5
-                    print(f"   📏 Wall {i+1}: ({start[0]:.1f},{start[1]:.1f}) → ({end[0]:.1f},{end[1]:.1f}) len={length:.1f}ft level={wall_dict['level_name']}")
+                    logger.debug(f"Wall {i+1}: ({start[0]:.1f},{start[1]:.1f}) -> ({end[0]:.1f},{end[1]:.1f}) len={length:.1f}ft level={wall_dict['level_name']}")
 
                 # Auto-flip exterior walls for proper orientation (inside face toward building)
                 wall_type = wall_dict.get("wall_type", "")
                 if wall_type.startswith("Wall-Ext") and not w.get("flipped_set_manually", False):
                     wall_dict["flipped"] = True
-                    print(f"   🔄 Auto-flipping exterior wall for proper orientation")
+                    logger.debug("Auto-flipping exterior wall for proper orientation")
 
                 payload.append(wall_dict)
         
@@ -1523,9 +1555,9 @@ class PlanExecutor:
                     "family_name": e.get("family_name"),
                     "type_name": e.get("type_name")
                 })
-            print(f"   🔍 Sending {len(payload)} hosted elements to Revit")
+            logger.info(f"Sending {len(payload)} hosted elements to Revit")
             if payload:
-                print(f"   🔍 First element: {payload[0]}")
+                logger.debug(f"First element: {payload[0]}")
         
         elif tool_name == "create_sheets_batch":
             payload = args.get("sheets", [])
@@ -1538,7 +1570,7 @@ class PlanExecutor:
         
         elif tool_name == "create_tags_batch":
             payload = args.copy()
-            print(f"   🔍 Tagging payload: {payload}")
+            logger.debug(f"Tagging payload: {payload}")
             element_ids = payload.get("element_ids", [])
             view_id = payload.get("view_id")
             skip_existing = payload.pop("skip_existing", False)
@@ -1561,17 +1593,17 @@ class PlanExecutor:
                 filtered_count = original_count - len(element_ids)
 
                 if filtered_count > 0:
-                    print(f"   🔍 Skipped {filtered_count} already-tagged elements")
+                    logger.info(f"Skipped {filtered_count} already-tagged elements")
 
                 # Update payload with filtered element_ids
                 payload["element_ids"] = element_ids
 
                 # If no elements left to tag, return early
                 if not element_ids:
-                    print(f"   ✅ All elements already tagged - skipping")
+                    logger.info("All elements already tagged - skipping")
                     return {"status": "success", "message": "All elements already tagged", "skipped": original_count}
 
-            print(f"   🏷️ Tagging {len(element_ids)} elements in view {view_id}")
+            logger.info(f"Tagging {len(element_ids)} elements in view {view_id}")
         
         
         elif tool_name == "create_text_note":
@@ -1605,9 +1637,9 @@ class PlanExecutor:
             # Debug output for dimension creation
             if tool_name == "create_dimension":
                 element_ids = payload.get("element_ids", [])
-                print(f"   📏 Creating dimension with {len(element_ids)} elements: {element_ids}")
+                logger.debug(f"Creating dimension with {len(element_ids)} elements: {element_ids}")
                 if len(element_ids) < 2:
-                    print(f"   ⚠️ Warning: Dimensions need at least 2 elements")
+                    logger.warning("Dimensions need at least 2 elements")
             
             # GET for list_ commands (except list_elements which needs POST)
             if tool_name.startswith("list_") and "list_elements" not in endpoint:
@@ -1621,15 +1653,15 @@ class PlanExecutor:
                 
                 # Log results for debugging
                 if tool_name == "place_hosted_batch":
-                    print(f"   📤 Revit response: {result}")
+                    logger.debug(f"Revit response: {result}")
                     if isinstance(result, dict) and "status" in result:
                         if result["status"] == "batch_complete":
-                            success_count = sum(1 for r in result.get("results", []) 
+                            success_count = sum(1 for r in result.get("results", [])
                                               if r.get("result", {}).get("status") == "success")
                             total_count = len(result.get("results", []))
-                            print(f"   📊 Placed {success_count}/{total_count} hosted elements")
+                            logger.info(f"Placed {success_count}/{total_count} hosted elements")
                         else:
-                            print(f"   ⚠️ Batch status: {result['status']}")
+                            logger.warning(f"Batch status: {result['status']}")
                 
                 return result
             except:
@@ -1660,8 +1692,8 @@ class PlanExecutor:
                 # Also store as a list for other uses
                 if wall_ids:
                     self.variables["created_wall_ids"] = wall_ids
-                    print(f"   📝 Extracted {len(wall_ids)} wall IDs: {', '.join(wall_ids)}")
-                    print(f"   🎯 Template variables: wall_batch_{batch_index}_wall_0 through wall_batch_{batch_index}_wall_{len(wall_ids)-1}")
+                    logger.debug(f"Extracted {len(wall_ids)} wall IDs: {', '.join(wall_ids)}")
+                    logger.debug(f"Template variables: wall_batch_{batch_index}_wall_0 through wall_batch_{batch_index}_wall_{len(wall_ids)-1}")
 
         # Track door/window placements for dimension calculations
         elif tool_name == "place_hosted_batch" and isinstance(result, dict):
@@ -1689,7 +1721,7 @@ class PlanExecutor:
                 if placement_data:
                     # Store placement data for dimension calculations
                     self.variables.setdefault("placement_data", []).extend(placement_data)
-                    print(f"   📍 Tracked {len(placement_data)} door/window placements for dimensioning")
+                    logger.debug(f"Tracked {len(placement_data)} door/window placements for dimensioning")
         
         # Extract wall IDs for dimension/tagging operations  
         if tool_name in ["list_wall_ids", "list_walls"]:
@@ -1701,7 +1733,7 @@ class PlanExecutor:
                 if wall_ids:
                     self.variables["wall_ids"] = wall_ids
                     self.variables["all_wall_ids"] = wall_ids  # Template expects this name
-                    print(f"   📝 Found {len(wall_ids)} walls for tagging")
+                    logger.debug(f"Found {len(wall_ids)} walls for tagging")
                     
                     # For dimension templates, calculate proper architectural dimension groups
                     try:
@@ -1724,14 +1756,14 @@ class PlanExecutor:
                             for key, value in dimension_groups.items():
                                 self.variables[key] = value
                                 
-                            print(f"   📐 Generated architectural dimension groups with wall geometry analysis")
+                            logger.info("Generated architectural dimension groups with wall geometry analysis")
                         else:
                             # Fallback to basic dimension groups if wall data unavailable
                             self._create_basic_dimension_groups(wall_ids)
-                            print(f"   📐 Using basic dimension groups (no wall geometry data)")
-                            
+                            logger.info("Using basic dimension groups (no wall geometry data)")
+
                     except Exception as e:
-                        print(f"   ⚠️ Dimension calculation failed: {e}")
+                        logger.warning(f"Dimension calculation failed: {e}")
                         self._create_basic_dimension_groups(wall_ids)
         
         
@@ -1745,7 +1777,7 @@ class PlanExecutor:
                     self.variables["door_ids"] = door_ids
                     self.variables["all_door_ids"] = door_ids  # Template expects this name
                     self.variables["door_data"] = result  # Store full data for dimension calculation
-                    print(f"   📝 Found {len(door_ids)} doors for tagging")
+                    logger.debug(f"Found {len(door_ids)} doors for tagging")
         
         elif tool_name == "list_window_ids":
             window_ids = []
@@ -1759,9 +1791,9 @@ class PlanExecutor:
             self.variables["all_window_ids"] = window_ids
             self.variables["window_data"] = result if isinstance(result, list) else []
             if window_ids:
-                print(f"   📝 Found {len(window_ids)} windows for tagging")
+                logger.debug(f"Found {len(window_ids)} windows for tagging")
             else:
-                print(f"   📝 No windows found")
+                logger.debug("No windows found")
 
             # CRITICAL: Recalculate dimension groups now that we have doors AND windows
             # This is needed because list_wall_ids runs before list_door_ids/list_window_ids
@@ -1783,9 +1815,9 @@ class PlanExecutor:
 
                         # Count openings included
                         total_openings = len(door_ids) + len(window_ids)
-                        print(f"   📐 Recalculated dimension groups with {total_openings} openings (doors: {len(door_ids)}, windows: {len(window_ids)})")
+                        logger.info(f"Recalculated dimension groups with {total_openings} openings (doors: {len(door_ids)}, windows: {len(window_ids)})")
                 except Exception as e:
-                    print(f"   ⚠️ Dimension recalculation failed: {e}")
+                    logger.warning(f"Dimension recalculation failed: {e}")
         
         elif tool_name == "list_dimensions":
             if isinstance(result, list):
@@ -1795,7 +1827,7 @@ class PlanExecutor:
                         dimension_ids.append(str(item['id']))
                 if dimension_ids:
                     self.variables["existing_dimension_ids"] = dimension_ids
-                    print(f"   📝 Found {len(dimension_ids)} existing dimensions")
+                    logger.debug(f"Found {len(dimension_ids)} existing dimensions")
                 else:
                     self.variables["existing_dimension_ids"] = []
         
@@ -1910,7 +1942,7 @@ class PlanExecutor:
 
                 if selected:
                     self.variables["default_wall_type"] = selected
-                    print(f"    📋 Selected wall type: {selected}")
+                    logger.debug(f"Selected wall type: {selected}")
                 else:
                     # Last resort - just use first one
                     first = types[0]
@@ -1938,7 +1970,7 @@ class PlanExecutor:
                     family_name = type_name.split(':')[0].strip()
 
                 self.variables["default_door_family"] = family_name
-                print(f"    📋 Selected door: family='{family_name}', type='{type_name}'")
+                logger.debug(f"Selected door: family='{family_name}', type='{type_name}'")
         
         # Window types
         if "list_window_types" in discovery_data:
@@ -1953,7 +1985,7 @@ class PlanExecutor:
                 else:
                     family_name = first_type.get('family_name', 'Fixed')
                 self.variables["default_window_family"] = family_name
-                print(f"    📋 Selected window: family='{family_name}', type='{type_name}'")
+                logger.debug(f"Selected window: family='{family_name}', type='{type_name}'")
         
         # Views - prioritize floor plan views for dimensions/tagging
         if "list_views" in discovery_data:
@@ -1973,26 +2005,26 @@ class PlanExecutor:
                         self.variables["view_0_name"] = view.get('name')
                         self.variables["floor_plan_view_id"] = str(view.get('id'))
                         floor_plan_view_found = True
-                        print(f"    📋 Selected floor plan view: {view.get('name')} (ID: {view.get('id')})")
+                        logger.debug(f"Selected floor plan view: {view.get('name')} (ID: {view.get('id')})")
             
             # If no floor plan view found, use the first view but warn
             if not floor_plan_view_found and views:
-                print(f"    ⚠️ No floor plan view found, using: {views[0].get('name')} (may not be suitable for dimensions)")
+                logger.warning(f"No floor plan view found, using: {views[0].get('name')} (may not be suitable for dimensions)")
         
         # === FALLBACK DEFAULTS ===
         # If discovery failed, use reasonable defaults so vision can still work
         if not self.variables.get("base_level_name"):
             self.variables["base_level_name"] = "Level 0"
             self.variables["level_0_id"] = "311"
-            print("    ⚠️ Using fallback: base_level_name = 'Level 0', level_0_id = '311'")
+            logger.warning("Using fallback: base_level_name = 'Level 0', level_0_id = '311'")
         if not self.variables.get("default_wall_type"):
             # Use a common interior partition wall type
             self.variables["default_wall_type"] = "Wall-Partn_12P-70MStd-12P"
-            print("    ⚠️ Using fallback: default_wall_type = 'Wall-Partn_12P-70MStd-12P'")
+            logger.warning("Using fallback: default_wall_type = 'Wall-Partn_12P-70MStd-12P'")
         
         # Add fallback dimension variables if discovery failed completely
         if not any(key.startswith(('wall_ids', 'door_ids', 'window_ids')) for key in self.variables.keys()):
-            print("    ⚠️ Discovery failed - creating empty dimension variables")
+            logger.warning("Discovery failed - creating empty dimension variables")
             # Create empty dimension groups so templates don't break
             dimension_vars = [
                 "wall_ids", "all_wall_ids", "door_ids", "all_door_ids", "window_ids", "all_window_ids",
@@ -2176,7 +2208,7 @@ class PlanExecutor:
 
         # Log what we created
         total_openings = len(south_openings) + len(north_openings) + len(west_openings) + len(east_openings)
-        print(f"   📐 Dimension groups: {len(horizontal_walls)} horiz walls, {len(vertical_walls)} vert walls, {total_openings} openings")
+        logger.info(f"Dimension groups: {len(horizontal_walls)} horiz walls, {len(vertical_walls)} vert walls, {total_openings} openings")
 
         return groups
 
@@ -2359,7 +2391,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
             "variables_snapshot": dict(self.executor.variables),
             "discovery_data": discovery_data,
         }
-        print(f"   Stored undo context: {len(created_ids)} element IDs")
+        logger.debug(f"Stored undo context: {len(created_ids)} element IDs")
 
     def _detect_refinement_intent(self, query: str) -> Optional[dict]:
         """Detect if the query is a refinement of the last execution.
@@ -2462,7 +2494,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
             }
 
         # Call delete_elements tool
-        print(f"   Undoing: deleting {len(element_ids)} elements...")
+        logger.info(f"Undoing: deleting {len(element_ids)} elements...")
         delete_plan = [{"tool": "delete_elements", "args": {"element_ids": element_ids}}]
         self.executor.execute_plan(delete_plan)
 
@@ -2484,7 +2516,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
         if delete_first and not self.last_execution.get("_undone"):
             element_ids = self.last_execution.get("created_element_ids", [])
             if element_ids:
-                print(f"   Deleting {len(element_ids)} old elements before redo...")
+                logger.info(f"Deleting {len(element_ids)} old elements before redo...")
                 delete_plan = [{"tool": "delete_elements", "args": {"element_ids": element_ids}}]
                 self.executor.execute_plan(delete_plan)
 
@@ -2497,7 +2529,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
         original_query = self.last_execution.get("original_query", "")
         synthetic_query = self._build_synthetic_query(template_name, original_query, original_params)
 
-        print(f"   Redo with synthetic query: {synthetic_query}")
+        logger.info(f"Redo with synthetic query: {synthetic_query}")
 
         # Re-execute through normal pipeline
         self._refinement_in_progress = True
@@ -2697,7 +2729,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
             if isinstance(step_result, dict):
                 step_data = step_result.get("result", step_result)
                 if isinstance(step_data, dict) and step_data.get("_needs_async_build"):
-                    print("   🏗️ Executing async family build...")
+                    logger.info("Executing async family build...")
                     builder = step_data.get("_builder")
                     geometry = step_data.get("geometry")
                     family_name = step_data.get("family_name")
@@ -2707,19 +2739,19 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
                             build_result = await builder.build_family(geometry, family_name)
                             # Update the step result with actual build result
                             step_result["result"] = build_result
-                            print(f"   ✅ Family build complete: {build_result.get('status')}")
+                            logger.info(f"Family build complete: {build_result.get('status')}")
                         except Exception as e:
                             step_result["result"] = {
                                 "status": "error",
                                 "message": f"Async family build failed: {str(e)}"
                             }
-                            print(f"   ❌ Family build failed: {e}")
+                            logger.error(f"Family build failed: {e}")
 
         return result
 
     async def execute(self, user_query: str, image_data: str = None) -> Dict[str, Any]:
-        print(f"\n🖥️ Using LOCAL orchestration ({self.provider.upper()})")
-        print("=" * 60)
+        logger.info(f"Using LOCAL orchestration ({self.provider.upper()})")
+        logger.info("=" * 60)
 
         # Reset variables
         self.variables = {}
@@ -2729,7 +2761,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
         if image_data:
             self.variables["uploaded_image"] = image_data
             self.executor.variables["uploaded_image"] = image_data
-            print("   📸 Image stored in memory for processing")
+            logger.info("Image stored in memory for processing")
 
         # STEP 0: Check for QBD (Question Based Design) interaction
         if QBD_AVAILABLE:
@@ -2750,21 +2782,21 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
         # STEP 1: Check for direct command
         direct_plan = self._detect_direct_command(user_query)
         if direct_plan:
-            print(f"   ⚡ Direct Command Detected")
+            logger.info("Direct Command Detected")
             result = self.executor.execute_plan(direct_plan)
             result = await self._process_async_results(result)
             self._store_last_execution("direct", user_query)
             return {"success": True, "strategy": "direct", "execution_results": result}
 
         # STEP 2: Quick discovery
-        print("\n📊 PHASE 1: Discovery")
+        logger.info("PHASE 1: Discovery")
         discovery_data = await self._quick_discovery()
 
         # STEP 2.5: Check for workflow chain (compound intent)
         if WORKFLOW_CHAINS_AVAILABLE:
             chain = detect_workflow_chain(user_query)
             if chain:
-                print(f"\n🔗 WORKFLOW CHAIN: {chain['name']}")
+                logger.info(f"WORKFLOW CHAIN: {chain['name']}")
                 self.executor._populate_variables_from_discovery(discovery_data)
                 compiled = compile_chain_plan(chain, user_query, discovery_data, self.executor)
                 if compiled:
@@ -2778,7 +2810,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
                         "execution_results": result
                     }
                 else:
-                    print("   ⚠️ Chain compilation failed, falling through to single template")
+                    logger.warning("Chain compilation failed, falling through to single template")
 
         # STEP 3: Check for strong template match (AUTO-EXECUTE if found)
         available_templates = self._get_available_templates(user_query)
@@ -2786,8 +2818,8 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
             best_match = available_templates[0]
             template_plan = best_match.get("template", {}).get("plan")
             if template_plan and len(template_plan) > 0:
-                print(f"\n⚡ FAST PATH: Using template '{best_match['name']}'")
-                print(f"   📋 Description: {best_match.get('description', '')}")
+                logger.info(f"FAST PATH: Using template '{best_match['name']}'")
+                logger.debug(f"Description: {best_match.get('description', '')}")
                 self.executor._populate_variables_from_discovery(discovery_data)
                 result = self.executor.execute_plan(template_plan, discovery_data)
                 result = await self._process_async_results(result)
@@ -2799,6 +2831,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
                     "execution_results": result
                 }
 
+<<<<<<< HEAD
             logger.info(f"FAST PATH: Using template '{template['name']}'")
             self.executor._populate_variables_from_discovery(discovery_data)
 
@@ -2826,10 +2859,14 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
 
         # STEP 4: LLM planning
         logger.info("PHASE 2: LLM Plan Creation")
+=======
+        # STEP 4: No template match - LLM planning with structured constraints
+        logger.info("PHASE 2: LLM Plan Creation (NO TEMPLATE MATCH)")
+>>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
         plan = await self._try_get_structured_plan(user_query, discovery_data)
 
         if plan:
-            print("\n🚀 PHASE 3: Execution")
+            logger.info("PHASE 3: Execution")
             result = self.executor.execute_plan(plan, discovery_data)
             result = await self._process_async_results(result)
             self._store_last_execution("llm_plan", user_query, discovery_data=discovery_data)
@@ -2840,7 +2877,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
             }
 
         # STEP 5: Fallback
-        print("\n🔄 Fallback to LLM-guided execution")
+        logger.info("Fallback to LLM-guided execution")
         return await self._llm_guided_execution(user_query, discovery_data)
 
     async def _try_get_structured_plan(self, user_query: str, discovery_data: Dict) -> Optional[List[Dict]]:
@@ -2878,7 +2915,7 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
                     doc = func.__doc__ or "No description"
                     first_line = doc.strip().split('\n')[0]
                     tools_list.append(f"- {tool_name}: {first_line}")
-            print(f"   🔧 Planning with {len(tools_list)} relevant tools")
+            logger.info(f"Planning with {len(tools_list)} relevant tools")
 
         tools_str = "\n".join(tools_list) if tools_list else "Use any appropriate Revit tool."
 
@@ -2952,28 +2989,32 @@ Your JSON plan:
                 # Handle template usage
                 if isinstance(parsed, dict) and "use_template" in parsed:
                     template_name = parsed["use_template"]
-                    print(f"   📋 LLM chose to use template: {template_name}")
+                    logger.info(f"LLM chose to use template: {template_name}")
 
                     # Find and execute the template
                     available_templates = self._get_available_templates(user_query)
                     for tmpl in available_templates:
                         if tmpl["key"] == template_name or tmpl["name"] == template_name:
-                            print(f"   ✅ Executing template: {tmpl['name']}")
+                            logger.info(f"Executing template: {tmpl['name']}")
                             return tmpl["template"].get("plan", [])
 
-                    print(f"   ⚠️ Template '{template_name}' not found")
+                    logger.warning(f"Template '{template_name}' not found")
                     return None
 
                 # Handle direct plan
                 if isinstance(parsed, list) and len(parsed) > 0:
                     if all(isinstance(s, dict) and "tool" in s for s in parsed):
-                        print(f"   ✅ Got structured plan with {len(parsed)} steps")
+                        logger.info(f"Got structured plan with {len(parsed)} steps")
                         return parsed
         except json.JSONDecodeError as e:
-            print(f"   ⚠️ JSON parse error: {e}")
+            logger.warning(f"JSON parse error: {e}")
 
+<<<<<<< HEAD
         print("   ⚠️ Could not parse structured plan")
 >>>>>>> e88e6d0 (Improve orchestrator command detection and add QBD escape handling)
+=======
+        logger.warning("Could not parse structured plan")
+>>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
         return None
 
     def _get_available_templates(self, user_query: str) -> List[Dict]:
@@ -3033,7 +3074,7 @@ Your JSON plan:
         Fallback execution - calls LLM directly for conversational response.
         Uses smart tool selector to reduce context and avoid infinite loops.
         """
-        print("   📝 Getting conversational response from LLM...")
+        logger.info("Getting conversational response from LLM...")
 
         # Use tool selector to find relevant tools (reduces context significantly)
         relevant_tools = []
@@ -3045,7 +3086,7 @@ Your JSON plan:
                     doc = func.__doc__ or "No description"
                     first_line = doc.strip().split('\n')[0]
                     relevant_tools.append(f"- {tool_name}: {first_line}")
-            print(f"   🔧 Selected {len(relevant_tools)} relevant tools")
+            logger.info(f"Selected {len(relevant_tools)} relevant tools")
 
         # Build variables context
         variables_str = ""
@@ -3093,7 +3134,7 @@ RULES:
             reply = await self.lm_client.generate_plan(conv_system_prompt, user_prompt)
 
             if reply and reply.strip():
-                print(f"   ✅ Got LLM response ({len(reply)} chars)")
+                logger.info(f"Got LLM response ({len(reply)} chars)")
                 return {
                     "success": True,
                     "strategy": "llm_guided",
@@ -3106,7 +3147,7 @@ RULES:
                     "reply": "I couldn't process that request. Please try rephrasing or ask for 'help' to see available commands."
                 }
         except Exception as e:
-            print(f"   ❌ LLM fallback error: {e}")
+            logger.error(f"LLM fallback error: {e}")
             return {
                 "success": False,
                 "strategy": "llm_guided",
@@ -3131,15 +3172,15 @@ RULES:
                 if response.status_code == 200:
                     data = response.json()
                     discovery_data[name] = data
-                    print(f"    ✅ {name}: Found {len(data)} items")
+                    logger.info(f"{name}: Found {len(data)} items")
                 else:
-                    print(f"    ⚠️ {name}: HTTP {response.status_code}")
+                    logger.warning(f"{name}: HTTP {response.status_code}")
                     discovery_data[name] = []
             except requests.exceptions.Timeout:
-                print(f"    ⏳ {name}: Timeout - Revit may be busy")
+                logger.warning(f"{name}: Timeout - Revit may be busy")
                 discovery_data[name] = []
             except Exception as e:
-                print(f"    ⚠️ {name}: Error - {str(e)[:50]}...")
+                logger.warning(f"{name}: Error - {str(e)[:50]}...")
                 discovery_data[name] = []
         
         return discovery_data
@@ -3147,20 +3188,18 @@ RULES:
     def _detect_template(self, user_query: str) -> Optional[Dict]:
         """Detect template using external templates module"""
 
-        print(f"   🔎 Checking templates for: '{user_query[:50]}...'")
+        logger.info(f"Checking templates for: '{user_query[:50]}...'")
 
         # Try the main detect_template function first
         try:
             result = templates.detect_template(user_query, self.executor.variables)
             if result:
-                print(f"   ✅ Template matched: {result.get('name', 'unknown')}")
+                logger.info(f"Template matched: {result.get('name', 'unknown')}")
             else:
-                print(f"   ❌ No template matched")
+                logger.info("No template matched")
             return result
         except Exception as e:
-            print(f"   ⚠️ Template detection error: {e}")
-            
-            traceback.print_exc()
+            logger.warning(f"Template detection error: {e}", exc_info=True)
 
         # Fallback to detect_house_template if that's what's available
         try:
@@ -3178,7 +3217,7 @@ RULES:
         # If user says "create now", "generate", "build it", etc.
         execute_triggers = ["create now", "generate", "build it", "make it", "do it", "execute", "design now"]
         if any(t in query_lower for t in execute_triggers) and self.active_qbd_session:
-            print(f"\n🏗️ QBD: Executing design from answers...")
+            logger.info("QBD: Executing design from answers...")
             return await self._execute_qbd_design()
 
         # ===== CHECK: Escape/Cancel triggers =====
@@ -3189,7 +3228,7 @@ RULES:
             "enable all tools", "all tools", "switch mode", "change mode"
         ]
         if self.active_qbd_session and any(t in query_lower for t in escape_triggers):
-            print(f"\n🚪 QBD: Session cancelled by user")
+            logger.info("QBD: Session cancelled by user")
             session_id = self.active_qbd_session.session_id
             self.active_qbd_session = None
             return {
@@ -3209,21 +3248,21 @@ RULES:
                     return await self._process_qbd_answer(query_lower)
             return None
 
-        print(f"\n🎯 QBD Mode Activated")
+        logger.info("QBD Mode Activated")
 
         # Check if continuing existing session
         if is_continue_trigger(query_lower):
             session = QBDSession.get_latest()
             if session:
                 self.active_qbd_session = session
-                print(f"   📂 Resuming session: {session.session_id}")
+                logger.info(f"Resuming session: {session.session_id}")
                 question = session.get_current_question()
 
                 # Format the reply with error handling
                 try:
                     formatted_reply = format_question_for_chat(question)
                 except Exception as e:
-                    print(f"   ⚠️ Error formatting question: {e}")
+                    logger.warning(f"Error formatting question: {e}")
                     formatted_reply = f"**{question.get('question', 'Continue...')}**\n\n(There was an error displaying options)"
 
                 return {
@@ -3237,12 +3276,12 @@ RULES:
                 }
             else:
                 # No session to continue, start new
-                print(f"   📝 No existing session, starting new")
+                logger.info("No existing session, starting new")
 
         # Start new QBD session
         self.active_qbd_session = QBDSession()
         self.active_qbd_session.save()
-        print(f"   🆕 New session: {self.active_qbd_session.session_id}")
+        logger.info(f"New session: {self.active_qbd_session.session_id}")
 
         question = self.active_qbd_session.get_current_question()
 
@@ -3250,7 +3289,7 @@ RULES:
         try:
             formatted_reply = format_question_for_chat(question)
         except Exception as e:
-            print(f"   ⚠️ Error formatting question: {e}")
+            logger.warning(f"Error formatting question: {e}")
             formatted_reply = f"**{question.get('question', 'Continue...')}**\n\n(There was an error displaying options)"
 
         return {
@@ -3272,8 +3311,8 @@ RULES:
             }
 
         session_id = self.active_qbd_session.session_id
-        print(f"   📐 Session ID: {session_id}")
-        print(f"   📊 Answers collected: {len(self.active_qbd_session.answers)}")
+        logger.info(f"Session ID: {session_id}")
+        logger.info(f"Answers collected: {len(self.active_qbd_session.answers)}")
 
         # Get discovery data for variables
         discovery_data = await self._quick_discovery()
@@ -3289,7 +3328,7 @@ RULES:
             }
 
         # Execute the design
-        print(f"   🔨 Calling QBDAlgebra...")
+        logger.info("Calling QBDAlgebra...")
         try:
             import asyncio
             # Run the async tool
@@ -3354,7 +3393,7 @@ RULES:
         if matched_value:
             answer = matched_value
 
-        print(f"   📝 QBD Answer: {answer}")
+        logger.info(f"QBD Answer: {answer}")
 
         # Process the answer
         result = self.active_qbd_session.process_answer(answer)
@@ -3362,7 +3401,7 @@ RULES:
         if result.get("complete"):
             # Design is complete, execute the plan
             if result.get("action") == "generate":
-                print(f"   🚀 QBD Complete - Executing generated plan")
+                logger.info("QBD Complete - Executing generated plan")
                 plan = result.get("plan", [])
                 summary = result.get("summary", "")
 
@@ -3423,33 +3462,34 @@ async def execute_query(user_query: str, image_data: str = None) -> Dict[str, An
 
 # --- CLI ---
 if __name__ == "__main__":
-    print("\n" + "=" * 60)
-    print("ADAPTIVE REVIT ORCHESTRATOR")
-    print("=" * 60)
-    
+    logging.basicConfig(level=logging.DEBUG, format="%(name)s [%(levelname)s] %(message)s")
+    logger.info("=" * 60)
+    logger.info("ADAPTIVE REVIT ORCHESTRATOR")
+    logger.info("=" * 60)
+
     if len(sys.argv) > 1:
         query = " ".join(sys.argv[1:])
     else:
-        print("\nEnter command (or Enter for example):")
+        logger.info("Enter command (or Enter for example):")
         query = input("> ").strip()
         if not query:
             query = "get status"
-            print(f"Using: {query}")
-    
-    print(f"\n📝 Query: {query}\n")
-    
+            logger.info(f"Using: {query}")
+
+    logger.info(f"Query: {query}")
+
     result = asyncio.run(execute_query(query))
-    
-    print("\n" + "=" * 60)
-    print("RESULT")
-    print("=" * 60)
-    
+
+    logger.info("=" * 60)
+    logger.info("RESULT")
+    logger.info("=" * 60)
+
     if result.get("strategy") == "direct" and result.get("response"):
-        print(f"\n📋 {result.get('tool')} response:\n")
+        logger.info(f"{result.get('tool')} response:")
         response_data = result["response"]
         if isinstance(response_data, (dict, list)):
-            print(json.dumps(response_data, indent=2, default=str))
+            logger.info(json.dumps(response_data, indent=2, default=str))
         else:
-            print(response_data)
+            logger.info(response_data)
     else:
-        print(json.dumps(result, indent=2, default=str))
+        logger.info(json.dumps(result, indent=2, default=str))
