@@ -11,6 +11,8 @@ from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from enum import Enum
 
+from config import REVIT_DIRECT_URL
+
 
 # =============================================================================
 # ENUMS AND CONSTANTS
@@ -470,7 +472,7 @@ class AssemblyGeometryGenerator:
 class RevitAssemblyBuilder:
     """Builds assembly geometry in Revit"""
 
-    def __init__(self, api_url: str = "http://localhost:48884"):
+    def __init__(self, api_url: str = REVIT_DIRECT_URL):
         self.api_url = api_url
 
     def create_assembly_wall(

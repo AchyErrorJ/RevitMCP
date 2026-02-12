@@ -20,6 +20,7 @@ import torch
 from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 from postprocessor import ArchitecturalPostProcessor, POSTPROCESS_PRESETS
+from config import REVIT_API_URL, ENHANCER_PORT, ALLOWED_ORIGINS
 
 # Try to initialize Warp (may fail in PyInstaller bundles)
 WARP_AVAILABLE = False
@@ -199,7 +200,7 @@ def clear_vram():
 
 
 app = Flask(__name__)
-CORS(app)
+CORS(app, origins=ALLOWED_ORIGINS)
 # Add this global to store Revit camera
 class State:
     mesh_path = None
@@ -561,7 +562,7 @@ def api_debug_section_box():
 
     # Try to fetch from Revit
     try:
-        resp = requests.get("http://localhost:48884/revit_mcp/export_section_box/", timeout=5)
+        resp = requests.get(f"{REVIT_API_URL}/export_section_box/", timeout=5)
         result["revit_response"] = resp.json()
         result["revit_status_code"] = resp.status_code
     except Exception as e:
@@ -643,13 +644,13 @@ def api_live_sync_toggle():
 
     try:
         if action == 'start' or (action == 'toggle' and not state.live_sync_enabled):
-            resp = requests.get("http://localhost:48884/revit_mcp/live_sync/start/", timeout=5)
+            resp = requests.get(f"{REVIT_API_URL}/live_sync/start/", timeout=5)
             result = resp.json()
             if result.get('status') == 'ok':
                 state.live_sync_enabled = True
             return jsonify(result)
         else:
-            resp = requests.get("http://localhost:48884/revit_mcp/live_sync/stop/", timeout=5)
+            resp = requests.get(f"{REVIT_API_URL}/live_sync/stop/", timeout=5)
             result = resp.json()
             if result.get('status') == 'ok':
                 state.live_sync_enabled = False
@@ -681,7 +682,7 @@ def api_sync_revit():
     # 1. Sync camera - use response data directly
     cam_data = None
     try:
-        resp = requests.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        resp = requests.get(f"{REVIT_API_URL}/export_camera/", timeout=5)
         cam_result = resp.json()
         sync_result["camera"] = cam_result.get("status", "ok")
         # Get camera data directly from response (new format)
@@ -693,7 +694,7 @@ def api_sync_revit():
 
     # 2. Try to get section box
     try:
-        resp = requests.get("http://localhost:48884/revit_mcp/export_section_box/", timeout=5)
+        resp = requests.get(f"{REVIT_API_URL}/export_section_box/", timeout=5)
         if resp.status_code == 200:
             box_data = resp.json()
             if box_data.get("status") == "ok":
@@ -709,7 +710,7 @@ def api_sync_revit():
 
     # 3. Try to get sun/lighting settings
     try:
-        resp = requests.get("http://localhost:48884/revit_mcp/export_sun_settings/", timeout=5)
+        resp = requests.get(f"{REVIT_API_URL}/export_sun_settings/", timeout=5)
         if resp.status_code == 200:
             sun_data = resp.json()
             if sun_data.get("status") == "ok":
@@ -866,7 +867,7 @@ def api_camera():
 
     # Try to trigger Revit export
     try:
-        resp = requests.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        resp = requests.get(f"{REVIT_API_URL}/export_camera/", timeout=5)
         result = resp.json()
         print(f"Revit export: {result}")
     except Exception as e:
@@ -2347,7 +2348,7 @@ def api_ifc_capture_from_revit():
         # Call Revit to export the current view
         print(f"Requesting render from Revit at {width}x{height}...")
         resp = req.post(
-            "http://localhost:48884/revit_mcp/export_view/",
+            f"{REVIT_API_URL}/export_view/",
             json={"width": width, "height": height, "format": "png"},
             timeout=30
         )
@@ -2517,7 +2518,7 @@ def api_ifc_render_channels():
     # Auto-sync camera from Revit
     print("Syncing camera from Revit...")
     try:
-        resp = req.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        resp = req.get(f"{REVIT_API_URL}/export_camera/", timeout=5)
         cam_result = resp.json()
         cam_data = cam_result.get("camera") or cam_result
 
@@ -2601,7 +2602,7 @@ def api_ifc_render_base():
     # Auto-sync camera from Revit
     print("Auto-syncing camera from Revit...")
     try:
-        resp = req.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        resp = req.get(f"{REVIT_API_URL}/export_camera/", timeout=5)
         cam_result = resp.json()
         cam_data = cam_result.get("camera") or cam_result
 
@@ -2687,7 +2688,7 @@ def api_ifc_render_ids():
 
     # Auto-sync camera from Revit
     try:
-        resp = req.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        resp = req.get(f"{REVIT_API_URL}/export_camera/", timeout=5)
         cam_result = resp.json()
         cam_data = cam_result.get("camera") or cam_result
 
@@ -2876,7 +2877,7 @@ def api_ifc_sync_camera():
     # Try to get camera from Revit
     cam_data = None
     try:
-        resp = requests.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+        resp = requests.get(f"{REVIT_API_URL}/export_camera/", timeout=5)
         cam_result = resp.json()
         if cam_result.get("camera"):
             cam_data = cam_result["camera"]
@@ -3089,7 +3090,7 @@ def revit_export_element_ids():
 
     try:
         print("Requesting element ID export from Revit...")
-        resp = req.get("http://localhost:48884/revit_mcp/export_element_ids/", timeout=60)
+        resp = req.get(f"{REVIT_API_URL}/export_element_ids/", timeout=60)
         result = resp.json()
 
         if result.get("status") == "error":
@@ -3154,7 +3155,7 @@ def revit_render_element_ids():
         print("Syncing camera from Revit...")
         cam_data = None
         try:
-            resp = req.get("http://localhost:48884/revit_mcp/export_camera/", timeout=5)
+            resp = req.get(f"{REVIT_API_URL}/export_camera/", timeout=5)
             cam_result = resp.json()
             cam_data = cam_result.get("camera") or cam_result
 
@@ -5049,7 +5050,7 @@ if Path(DEFAULT_MESH).exists():
     load_mesh(DEFAULT_MESH)
 
 print("\n=== SERVER READY ===")
-print("Open http://localhost:5000")
+print(f"Open http://localhost:{ENHANCER_PORT}")
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, threaded=False)

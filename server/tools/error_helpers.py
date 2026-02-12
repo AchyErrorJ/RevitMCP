@@ -7,6 +7,7 @@ Centralized error handling with helpful messages and recovery guidance.
 import httpx
 from typing import Dict, Any, Optional
 from enum import Enum
+from config import REVIT_API_URL, REVIT_PORT
 
 
 class ErrorCategory(Enum):
@@ -27,7 +28,7 @@ ERROR_MESSAGES = {
             "1. Ensure Revit is running",
             "2. Check that the RevitMCP add-in is loaded (Add-Ins tab)",
             "3. Verify the add-in server is started (click 'Start Server' in add-in)",
-            "4. Check firewall allows localhost:48884",
+            f"4. Check firewall allows localhost:{REVIT_PORT}",
             "5. Try restarting Revit if the issue persists"
         ]
     },
@@ -155,7 +156,7 @@ def check_revit_connection() -> Dict[str, Any]:
         try:
             async with httpx.AsyncClient() as client:
                 resp = await client.get(
-                    "http://localhost:48884/revit_mcp/status/",
+                    f"{REVIT_API_URL}/status/",
                     timeout=5.0
                 )
                 if resp.status_code == 200:

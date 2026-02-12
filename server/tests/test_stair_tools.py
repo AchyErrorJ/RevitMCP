@@ -27,6 +27,7 @@ from datetime import datetime
 
 # Add parent directory to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from config import REVIT_API_URL
 
 # Import tools
 from tools.registry import TOOL_FUNCTIONS
@@ -38,8 +39,6 @@ try:
     HTTPX_AVAILABLE = True
 except ImportError:
     HTTPX_AVAILABLE = False
-
-REVIT_API_URL = "http://localhost:48884/revit_mcp"
 
 
 # =============================================================================

@@ -11,9 +11,7 @@ from tools.utils import format_response, get_tool_functions_for_module, mcp_tool
 from tools.vector_store import FamilyKnowledgeBase
 from .registry import mcp, register_tool
 
-# --- Configuration ---
-# Ensure this matches your Port (48884) and Host (localhost)
-REVIT_API_URL = "http://localhost:48884/revit_mcp"
+from config import REVIT_API_URL
 
 # --- HELPER FUNCTIONS (CRITICAL FIX) ---
 # These must be defined at the module level so the tools can find them.

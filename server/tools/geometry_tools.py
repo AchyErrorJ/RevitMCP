@@ -5,9 +5,7 @@ from typing import List, Optional, Union, Any
 from mcp.server.fastmcp import Context
 from .registry import mcp, register_tool
 
-# --- Configuration ---
-# Port 48884 matches your Revit C# Server
-REVIT_API_URL = "http://localhost:48884/revit_mcp"
+from config import REVIT_API_URL
 
 # --- HELPER FUNCTIONS ---
 async def revit_post(endpoint: str, payload: Any, ctx: Context = None) -> dict:

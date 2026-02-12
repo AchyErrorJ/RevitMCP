@@ -257,10 +257,12 @@ except ImportError:
     WORKFLOW_CHAINS_AVAILABLE = False
     print("⚠️ Workflow chains module not available")
 
+from config import SERVER_URL, REVIT_DIRECT_URL, LM_STUDIO_URL
+
 # --- CONFIGURATION ---
-REVIT_MCP_API_URL = "http://localhost:8001"  # Python server (for /chat endpoint)
-REVIT_DIRECT_API_URL = "http://localhost:48884"  # C# Revit API directly (for discovery & commands)
-LM_STUDIO_API_URL = "http://localhost:1234/v1"
+REVIT_MCP_API_URL = SERVER_URL  # Python server (for /chat endpoint)
+REVIT_DIRECT_API_URL = REVIT_DIRECT_URL  # C# Revit API directly (for discovery & commands)
+LM_STUDIO_API_URL = LM_STUDIO_URL
 CONFIG_PATH = os.path.join(
     os.getenv('APPDATA', os.path.expanduser('~')),
     'RevitMCP',

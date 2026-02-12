@@ -7,6 +7,8 @@ import statistics
 from pathlib import Path
 from typing import List, Dict, Any
 
+from config import LM_STUDIO_URL, REVIT_API_URL
+
 
 def _get_vision_model_from_config() -> str:
     """Load vision model name from config file"""
@@ -27,7 +29,7 @@ class VisionProcessor:
     Forces 'almost aligned' walls to snap to shared X/Y coordinates.
     """
     
-    def __init__(self, api_url: str = "http://localhost:1234/v1"):
+    def __init__(self, api_url: str = LM_STUDIO_URL):
         self.api_url = api_url
         self.system_prompt = """You are an expert at extracting floor plan geometry from sketches.
 
@@ -361,7 +363,7 @@ OUTPUT FORMAT (JSON only, no explanation):
         """
         try:
             # Call the Revit API to get available levels
-            response = requests.get("http://localhost:48884/revit_mcp/list_levels", timeout=10)
+            response = requests.get(f"{REVIT_API_URL}/list_levels", timeout=10)
             if response.status_code == 200:
                 levels = response.json()
                 if levels:

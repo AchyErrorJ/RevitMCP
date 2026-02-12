@@ -4,8 +4,7 @@ from typing import List, Optional, Union, Dict, Any
 from mcp.server.fastmcp import Context
 from .registry import mcp, register_tool
 
-# --- Configuration ---
-REVIT_API_URL = "http://localhost:48884/revit_mcp"
+from config import REVIT_API_URL
 
 # --- Helper: Standardized Request Function ---
 async def revit_post(endpoint: str, payload: Any, ctx: Context = None) -> dict:

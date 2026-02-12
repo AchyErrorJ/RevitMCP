@@ -19,13 +19,15 @@ import httpx
 import json
 from typing import List, Dict, Any, Optional
 
+from config import REVIT_API_URL
+
 
 class ParametricFamilyBuilder:
     """
     Builds parametric Revit families from geometry definitions.
     """
 
-    REVIT_API_URL = "http://localhost:48884/revit_mcp"
+    REVIT_API_URL = REVIT_API_URL
 
     # Category to template mapping
     CATEGORY_TEMPLATES = {

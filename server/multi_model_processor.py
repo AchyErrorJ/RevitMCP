@@ -63,6 +63,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 
+from config import LM_STUDIO_URL
+
 
 # =============================================================================
 # MODEL CONFIGURATION
@@ -85,7 +87,7 @@ DEFAULT_MODELS = {
     # Vision Models
     "vision_primary": ModelConfig(
         name="Qwen 3 VL 4B",
-        api_url="http://localhost:1234/v1",
+        api_url=LM_STUDIO_URL,
         model_id="qwen-3-vl-4b",
         role="vision",
         task="corner_extraction",
@@ -94,7 +96,7 @@ DEFAULT_MODELS = {
     ),
     "vision_secondary": ModelConfig(
         name="Ministral 3B",
-        api_url="http://localhost:1234/v1",
+        api_url=LM_STUDIO_URL,
         model_id="ministral-3b",
         role="vision",
         task="room_detection",
@@ -105,7 +107,7 @@ DEFAULT_MODELS = {
     # Small Text Models (0.5B each)
     "text_aligner": ModelConfig(
         name="Wall Aligner",
-        api_url="http://localhost:1234/v1",
+        api_url=LM_STUDIO_URL,
         model_id="local-model",  # Placeholder - user will configure
         role="text",
         task="wall_alignment",
@@ -114,7 +116,7 @@ DEFAULT_MODELS = {
     ),
     "text_scaler": ModelConfig(
         name="Scale Calculator",
-        api_url="http://localhost:1234/v1",
+        api_url=LM_STUDIO_URL,
         model_id="local-model",
         role="text",
         task="scale_calculation",
@@ -123,7 +125,7 @@ DEFAULT_MODELS = {
     ),
     "text_labeler": ModelConfig(
         name="Room Labeler",
-        api_url="http://localhost:1234/v1",
+        api_url=LM_STUDIO_URL,
         model_id="local-model",
         role="text",
         task="room_labeling",
@@ -132,7 +134,7 @@ DEFAULT_MODELS = {
     ),
     "text_door_placer": ModelConfig(
         name="Door Placer",
-        api_url="http://localhost:1234/v1",
+        api_url=LM_STUDIO_URL,
         model_id="local-model",
         role="text",
         task="door_placement",
@@ -141,7 +143,7 @@ DEFAULT_MODELS = {
     ),
     "text_window_placer": ModelConfig(
         name="Window Placer",
-        api_url="http://localhost:1234/v1",
+        api_url=LM_STUDIO_URL,
         model_id="local-model",
         role="text",
         task="window_placement",
@@ -150,7 +152,7 @@ DEFAULT_MODELS = {
     ),
     "text_validator": ModelConfig(
         name="Geometry Validator",
-        api_url="http://localhost:1234/v1",
+        api_url=LM_STUDIO_URL,
         model_id="local-model",
         role="text",
         task="validation",
@@ -613,7 +615,7 @@ class SingleModelFallback:
     Uses the same interface as MultiModelProcessor.
     """
 
-    def __init__(self, api_url: str = "http://localhost:1234/v1"):
+    def __init__(self, api_url: str = LM_STUDIO_URL):
         self.api_url = api_url
 
     async def process_sketch(
@@ -660,7 +662,7 @@ class MCPVisionAdapter:
     Drop-in replacement for VisionProcessor in client_orchestrator.py
     """
 
-    def __init__(self, api_url: str = "http://localhost:1234/v1", use_multi_model: bool = False):
+    def __init__(self, api_url: str = LM_STUDIO_URL, use_multi_model: bool = False):
         self.api_url = api_url
         self.use_multi_model = use_multi_model
 
@@ -722,7 +724,7 @@ class MCPVisionAdapter:
         }
 
 
-def get_vision_processor(use_multi_model: bool = False, api_url: str = "http://localhost:1234/v1"):
+def get_vision_processor(use_multi_model: bool = False, api_url: str = LM_STUDIO_URL):
     """
     Factory function to get the appropriate vision processor.
     Use this in client_orchestrator.py instead of direct VisionProcessor import.

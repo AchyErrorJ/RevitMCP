@@ -19,7 +19,7 @@ from assembly_system import (
 # REVIT API INTEGRATION
 # =============================================================================
 
-REVIT_API_URL = "http://localhost:48884"
+from config import REVIT_DIRECT_URL as REVIT_API_URL
 
 
 def create_mass_from_profile(

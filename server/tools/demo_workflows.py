@@ -17,7 +17,7 @@ from typing import Optional, Dict, Any, List
 from mcp.server.fastmcp import Context
 from .registry import mcp, register_tool
 
-REVIT_API_URL = "http://localhost:48884/revit_mcp"
+from config import REVIT_API_URL
 
 
 async def revit_get(endpoint: str) -> dict:

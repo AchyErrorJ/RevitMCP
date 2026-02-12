@@ -22,7 +22,7 @@ from mcp.server.fastmcp import Context
 from .registry import mcp, register_tool
 from .error_helpers import format_error_response, ErrorCategory
 
-REVIT_API_URL = "http://localhost:48884/revit_mcp"
+from config import REVIT_API_URL
 
 
 # =============================================================================

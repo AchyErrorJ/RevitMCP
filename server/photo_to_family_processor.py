@@ -13,6 +13,7 @@ Supports:
 
 import json
 import math
+from config import LM_STUDIO_URL
 import os
 import re
 import requests
@@ -108,7 +109,7 @@ Output ONLY valid JSON with the same structure as single-view analysis."""
 
         return {
             "llm_provider": "lmstudio",
-            "lmstudio": {"base_url": "http://localhost:1234/v1"},
+            "lmstudio": {"base_url": LM_STUDIO_URL},
             "claude": {"api_key_env": "ANTHROPIC_API_KEY"},
             "gemini": {"api_key_env": "GOOGLE_API_KEY"}
         }
@@ -137,7 +138,7 @@ Output ONLY valid JSON with the same structure as single-view analysis."""
                 self.provider = "lmstudio"
 
         if self.provider == "lmstudio":
-            self.lmstudio_url = self.config.get("lmstudio", {}).get("base_url", "http://localhost:1234/v1")
+            self.lmstudio_url = self.config.get("lmstudio", {}).get("base_url", LM_STUDIO_URL)
             print(f"   Using LM Studio at {self.lmstudio_url}")
 
     def analyze_photos(

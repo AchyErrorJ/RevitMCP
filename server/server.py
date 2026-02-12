@@ -9,6 +9,8 @@ import asyncio
 import httpx  # <--- NEW: Needed to talk to Revit
 import json
 
+from config import SERVER_PORT, ALLOWED_ORIGINS, AUTH_TOKEN, REVIT_API_URL
+
 # Connect to your Orchestrator
 from client_orchestrator import create_orchestrator
 
@@ -417,18 +419,51 @@ def log_execution_step(execution_id: str, step: int, tool: str,
     except RuntimeError:
         print(f"[EXECUTION][{execution_id}] Step {step}: {tool} - {status} ({duration_ms}ms)")
 
-# 1. CORS Setup
+# 1. CORS Setup - restricted to localhost origins (configurable via REVITMCP_CORS_ORIGINS env var)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], 
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"], 
+    allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 2. Auth token middleware - if REVITMCP_AUTH_TOKEN is set, require it on all requests
+if AUTH_TOKEN:
+    @app.middleware("http")
+    async def verify_auth_token(request: Request, call_next):
+        # Skip auth for OPTIONS (CORS preflight) and health check
+        if request.method == "OPTIONS" or request.url.path == "/health":
+            return await call_next(request)
+        token = request.headers.get("X-Auth-Token", "")
+        if token != AUTH_TOKEN:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=401, content={"error": "Invalid or missing auth token"})
+        return await call_next(request)
+    print(" Auth token protection enabled")
+else:
+    print(" No auth token set (set REVITMCP_AUTH_TOKEN env var to enable)")
 
 # Initialize the Brain
 print(" Initializing Orchestrator...")
 orchestrator = create_orchestrator()
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint - exempt from auth token"""
+    import httpx as _httpx
+    revit_ok = False
+    try:
+        async with _httpx.AsyncClient() as client:
+            resp = await client.get(f"{REVIT_API_URL}/status/", timeout=3.0)
+            revit_ok = resp.status_code == 200
+    except Exception:
+        pass
+    return {
+        "status": "ok",
+        "revit_connected": revit_ok,
+        "auth_enabled": bool(AUTH_TOKEN),
+    }
 
 class ChatRequest(BaseModel):
     message: str
@@ -935,46 +970,6 @@ async def log_stream():
             
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
-# --- 🛑 THE FIX: PROXY ROUTE ---
-# This catches ANY request to /revit_mcp/... and forwards it to port 48884
-# Replace the old proxy_to_revit function with this one:
-#@app.api_route("/revit_mcp/{path_name:path}", methods=["GET", "POST", "PUT", "DELETE"])
-#async def proxy_to_revit(path_name: str, request: Request):
-#    
-#    # 1. Build the destination URL (Revit Port 48884)
-#    revit_url = f"http://localhost:48884/revit_mcp/{path_name}"
-#    
-#    # 2. Grab the original Method (e.g., POST) and Body (Raw Data)
-#    method = request.method
-#    body = await request.body()
-#    
-#    print(f"   🔄 Proxying {method} request to: {revit_url}")
-#    
-#    async with httpx.AsyncClient() as client:
-#        try:
-#            # 3. Forward the request exactly as is (Wait up to 90 seconds)
-#            resp = await client.request(
-#                method=method,
-#                url=revit_url,
-#                content=body,
-#                timeout=90.0
-#           )
-#            
-#            # Check for errors from Revit
-#            if resp.status_code != 200:
-#                print(f"   ⚠️ Revit Error {resp.status_code}: {resp.text}")
-#                
-#            return resp.json()
-#           
-#        except httpx.ReadTimeout:
-#             print(f"   ⏳ Revit timed out (it might be busy processing geometry).")
-#             # We return a fake success to stop the UI from crashing, 
-#             # assuming Revit is just slow but working.
-#             return {"status": "processing", "message": "Revit is taking a long time, check the window."}
-#             
-#        except Exception as e:
-#             print(f"   ❌ Proxy Connection Error: {e}")
-#             return {"error": str(e)}
 
 
 # =============================================================================
@@ -1125,5 +1120,5 @@ async def end_interview(session_id: str):
 
 
 if __name__ == "__main__":
-    print("\n Revit AI Server Running on http://localhost:8001")
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+    print(f"\n Revit AI Server Running on http://localhost:{SERVER_PORT}")
+    uvicorn.run(app, host="0.0.0.0", port=SERVER_PORT)

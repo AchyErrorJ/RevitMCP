@@ -1,4 +1,4 @@
-﻿"""Configuration management for Revit MCP Server"""
+"""Configuration management for Revit MCP Server"""
 
 import os
 import json
@@ -6,10 +6,48 @@ from typing import Dict, Any
 
 # Use AppData path - same as C# Settings window
 DEFAULT_CONFIG_PATH = os.path.join(
-    os.getenv('APPDATA'),
+    os.getenv('APPDATA', ''),
     'RevitMCP',
     'llm_config.json'
 )
+
+# ---------------------------------------------------------------------------
+# Centralized URL configuration - override via environment variables
+# ---------------------------------------------------------------------------
+REVIT_PORT = int(os.environ.get("REVITMCP_REVIT_PORT", "48884"))
+SERVER_PORT = int(os.environ.get("REVITMCP_SERVER_PORT", "8001"))
+LM_STUDIO_PORT = int(os.environ.get("REVITMCP_LM_STUDIO_PORT", "1234"))
+ENHANCER_PORT = int(os.environ.get("REVITMCP_ENHANCER_PORT", "5000"))
+HOST = os.environ.get("REVITMCP_HOST", "localhost")
+
+REVIT_API_URL = f"http://{HOST}:{REVIT_PORT}/revit_mcp"
+REVIT_DIRECT_URL = f"http://{HOST}:{REVIT_PORT}"
+SERVER_URL = f"http://{HOST}:{SERVER_PORT}"
+LM_STUDIO_URL = f"http://{HOST}:{LM_STUDIO_PORT}/v1"
+ENHANCER_URL = f"http://{HOST}:{ENHANCER_PORT}"
+
+# ---------------------------------------------------------------------------
+# CORS - allowed origins (localhost only by default)
+# ---------------------------------------------------------------------------
+ALLOWED_ORIGINS = [
+    f"http://localhost:{SERVER_PORT}",
+    f"http://localhost:{REVIT_PORT}",
+    f"http://localhost:{ENHANCER_PORT}",
+    f"http://127.0.0.1:{SERVER_PORT}",
+    f"http://127.0.0.1:{REVIT_PORT}",
+    f"http://127.0.0.1:{ENHANCER_PORT}",
+    "http://localhost",
+    "http://127.0.0.1",
+]
+# Extend with custom origins from env (comma-separated)
+_extra_origins = os.environ.get("REVITMCP_CORS_ORIGINS", "")
+if _extra_origins:
+    ALLOWED_ORIGINS.extend(o.strip() for o in _extra_origins.split(",") if o.strip())
+
+# ---------------------------------------------------------------------------
+# Auth token - optional shared secret for server<->Revit communication
+# ---------------------------------------------------------------------------
+AUTH_TOKEN = os.environ.get("REVITMCP_AUTH_TOKEN", "")
 
 def _get_lmstudio_model():
     """Get LM Studio model from multi_model_config if available"""

@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Dict, Any, List # Ensure List is imported if needed
 from vision_processor import VisionProcessor
+from config import LM_STUDIO_URL
 
 
 def _get_model_from_config() -> str:
@@ -30,7 +31,7 @@ class LMStudioAPIClient:
         "Adhere strictly to the JSON format and rules provided in the user prompt."
     )
 
-    def __init__(self, model_name=None, api_url="http://localhost:1234/v1"):
+    def __init__(self, model_name=None, api_url=LM_STUDIO_URL):
         self.api_url = api_url
         self.model_name = model_name or _get_model_from_config()
         self.logger = logging.getLogger("LMStudioExecutor")

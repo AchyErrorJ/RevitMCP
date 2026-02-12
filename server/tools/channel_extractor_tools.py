@@ -13,7 +13,7 @@ except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from channel_extractor import render_channels as extract_channels
 
-REVIT_API_URL = "http://localhost:48884/revit_mcp"
+from config import REVIT_API_URL
 
 async def revit_post(endpoint: str, payload: dict, ctx: Context = None) -> dict:
     """Standard helper to send POST requests."""
