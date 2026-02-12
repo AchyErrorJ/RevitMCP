@@ -11,6 +11,12 @@ Output/
 venv/
 __pycache__/
 *.pyc
+*.pyo
+
+# Python packaging
+*.egg-info/
+*.egg
+.eggs/
 
 # IDE/Editor
 .vs/
@@ -18,6 +24,9 @@ __pycache__/
 .idea/
 *.suo
 *.user
+*.swp
+*.swo
+*~
 
 # Claude
 .claude/
@@ -36,7 +45,10 @@ Thumbs.db
 nul
 server/nul
 
-# Secrets/Config (keep in AppData)
+# Environment / Secrets
+.env
+.env.local
+.env.*.local
 llm_config.json
 settings.json
 
@@ -48,15 +60,21 @@ server/models/
 *.iss
 unins000.*
 
-# Test/temp files
+# Test / Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Temp files
 sketch.jpg
 render/
 qdrant_data/
-
-# Patch files
 *.patch
+*.bak
+*.tmp
 
-# Untracked folders
+# Project-specific untracked
 Ai render/
-Anthropic Api key.txt
 Anthropic Api key.txt

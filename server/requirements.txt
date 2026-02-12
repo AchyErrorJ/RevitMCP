@@ -4,4 +4,5 @@ anthropic>=0.18.0
 httpx>=0.26.0
 pydantic>=2.5.0
 sse-starlette>=1.8.0
+python-dotenv>=1.0.0
 pyinstaller>=6.3.0

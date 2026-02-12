@@ -1,0 +1,22 @@
+{
+    "llm_provider": "claude",
+    "claude": {
+        "api_key_env": "ANTHROPIC_API_KEY",
+        "model_sonnet": "claude-sonnet-4-20250514",
+        "model_haiku": "claude-haiku-4-5-20251001"
+    },
+    "lmstudio": {
+        "base_url": "http://localhost:1234/v1",
+        "model": "qwen2.5-0.5b-instruct"
+    },
+    "gemini": {
+        "api_key_env": "GOOGLE_API_KEY",
+        "model": "gemini-2.0-flash-exp",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta"
+    },
+    "server": {
+        "host": "0.0.0.0",
+        "port": 8000,
+        "revit_port": 48884
+    }
+}

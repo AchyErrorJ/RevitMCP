@@ -1,15 +1,21 @@
-﻿import uvicorn
+import uvicorn
 import uuid
+import logging
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 import asyncio
-import httpx  # <--- NEW: Needed to talk to Revit
+import httpx
 import json
 
 from config import SERVER_PORT, ALLOWED_ORIGINS, AUTH_TOKEN, REVIT_API_URL
+from logging_config import setup_logging, new_request_id
+
+# Initialize logging before anything else
+setup_logging()
+logger = logging.getLogger("revitmcp.server")
 
 # Connect to your Orchestrator
 from client_orchestrator import create_orchestrator
@@ -428,7 +434,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 2. Auth token middleware - if REVITMCP_AUTH_TOKEN is set, require it on all requests
+# 2. Request-ID middleware for tracing
+@app.middleware("http")
+async def add_request_id(request: Request, call_next):
+    rid = new_request_id()
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = rid
+    return response
+
+# 3. Auth token middleware - if REVITMCP_AUTH_TOKEN is set, require it on all requests
 if AUTH_TOKEN:
     @app.middleware("http")
     async def verify_auth_token(request: Request, call_next):
@@ -438,14 +452,15 @@ if AUTH_TOKEN:
         token = request.headers.get("X-Auth-Token", "")
         if token != AUTH_TOKEN:
             from fastapi.responses import JSONResponse
+            logger.warning("Rejected request with invalid auth token to %s", request.url.path)
             return JSONResponse(status_code=401, content={"error": "Invalid or missing auth token"})
         return await call_next(request)
-    print(" Auth token protection enabled")
+    logger.info("Auth token protection enabled")
 else:
-    print(" No auth token set (set REVITMCP_AUTH_TOKEN env var to enable)")
+    logger.info("No auth token set (set REVITMCP_AUTH_TOKEN env var to enable)")
 
 # Initialize the Brain
-print(" Initializing Orchestrator...")
+logger.info("Initializing Orchestrator...")
 orchestrator = create_orchestrator()
 
 @app.get("/health")
@@ -472,20 +487,17 @@ class ChatRequest(BaseModel):
 
 @app.post("/chat")
 async def chat_endpoint(request: ChatRequest):
-    print(f"\n[UI Request]: {request.message}")
+    logger.info("Chat request: %.120s", request.message)
     if request.image:
-         print(f"   📎 Image attached ({len(request.image)} bytes)")
+        logger.info("Image attached (%d bytes)", len(request.image))
 
     try:
         # Pass the image data to execute
         result = await orchestrator.execute(request.message, image_data=request.image)
 
-        # Debug: Log result structure
-        print(f"   📤 Result keys: {list(result.keys())}")
-        if result.get("reply"):
-            print(f"   📝 Reply length: {len(result['reply'])} chars")
+        logger.debug("Result keys: %s", list(result.keys()))
         if result.get("strategy"):
-            print(f"   🎯 Strategy: {result.get('strategy')}")
+            logger.info("Strategy: %s", result.get("strategy"))
 
         # Format response with summary + data
         if result.get("success"):
@@ -564,9 +576,7 @@ async def chat_endpoint(request: ChatRequest):
             }
 
     except Exception as e:
-        print(f" Server Error: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception("Chat endpoint error: %s", e)
         return {"reply": f"Critical Server Error: {str(e)}", "success": False}
 
 
@@ -1120,5 +1130,7 @@ async def end_interview(session_id: str):
 
 
 if __name__ == "__main__":
-    print(f"\n Revit AI Server Running on http://localhost:{SERVER_PORT}")
+    from logging_config import LOG_DIR
+    logger.info("Revit AI Server starting on http://localhost:%d", SERVER_PORT)
+    logger.info("Logs: %s", LOG_DIR)
     uvicorn.run(app, host="0.0.0.0", port=SERVER_PORT)

@@ -2,7 +2,17 @@
 
 import os
 import json
+import logging
 from typing import Dict, Any
+
+# Load .env file if python-dotenv is available (optional dependency)
+try:
+    from dotenv import load_dotenv
+    load_dotenv()  # loads .env from cwd or parent dirs
+except ImportError:
+    pass
+
+logger = logging.getLogger("revitmcp.config")
 
 # Use AppData path - same as C# Settings window
 DEFAULT_CONFIG_PATH = os.path.join(
@@ -86,13 +96,13 @@ DEFAULT_CONFIG = {
 
 def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     """Load configuration from JSON file"""
-    print(f"🔍 Loading config from: {config_path}")
-    
+    logger.info("Loading config from: %s", config_path)
+
     try:
         if os.path.exists(config_path):
             with open(config_path, 'r') as f:
                 user_config = json.load(f)
-                print(f"✅ Config loaded. Provider: {user_config.get('llm_provider', 'NOT SET')}")
+                logger.info("Config loaded. Provider: %s", user_config.get('llm_provider', 'NOT SET'))
                 # Merge with defaults
                 for key in DEFAULT_CONFIG:
                     if key not in user_config:
@@ -103,9 +113,8 @@ def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
             os.makedirs(os.path.dirname(config_path), exist_ok=True)
             with open(config_path, 'w') as f:
                 json.dump(DEFAULT_CONFIG, f, indent=4)
-            print(f"✅ Created default config: {config_path}")
+            logger.info("Created default config: %s", config_path)
             return DEFAULT_CONFIG
     except Exception as e:
-        print(f"⚠️ Error loading config: {e}")
-        print(f"⚠️ Using default config instead")
+        logger.warning("Error loading config: %s — using defaults", e)
         return DEFAULT_CONFIG
