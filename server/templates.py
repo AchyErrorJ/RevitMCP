@@ -241,6 +241,103 @@ def get_best_match(query: str, variables: Dict = None) -> Optional[TemplateMatch
 
 
 # =============================================================================
+# VECTOR-BASED MATCHING (Hybrid with keyword matching)
+# =============================================================================
+
+_vector_matcher = None
+_vector_matcher_available = False
+
+
+def _get_vector_matcher():
+    """Lazy-load the vector matcher."""
+    global _vector_matcher, _vector_matcher_available
+
+    if _vector_matcher is None and _vector_matcher_available is False:
+        try:
+            from vector_template_matcher import create_matcher_with_defaults
+            _vector_matcher = create_matcher_with_defaults()
+            print(f"   [Vector] Loaded {_vector_matcher.templates.keys().__len__()} vector templates")
+            _vector_matcher_available = True
+        except ImportError:
+            print(f"   [Vector] Not available (install sentence-transformers)")
+            _vector_matcher_available = False
+        except Exception as e:
+            print(f"   [Vector] Failed to load: {e}")
+            _vector_matcher_available = False
+
+    return _vector_matcher if _vector_matcher_available else None
+
+
+def match_with_vectors(query: str, variables: Dict = None) -> List[TemplateMatch]:
+    """
+    Match query using vector embeddings (semantic similarity).
+
+    Falls back to keyword matching if vector matcher unavailable.
+    """
+    variables = variables or {}
+    vector_matcher = _get_vector_matcher()
+
+    if vector_matcher is None:
+        # Fall back to keyword matching
+        return match_all_templates(query, variables)
+
+    # Get vector match
+    vector_match = vector_matcher.match(query, threshold=0.4)
+
+    if vector_match is None:
+        # No good vector match, fall back to keyword matching
+        return match_all_templates(query, variables)
+
+    template_id = vector_match["template_id"]
+    score = vector_match["score"]
+
+    # Check if template exists in registry
+    if template_id not in TEMPLATE_REGISTRY:
+        # Vector matched a template we don't have defined, fall back to keywords
+        return match_all_templates(query, variables)
+
+    template_def = TEMPLATE_REGISTRY[template_id]
+
+    # Extract parameters
+    params = template_def.extract_params(query)
+
+    # Build plan
+    try:
+        plan = template_def.plan_builder(params, variables)
+        if not plan:
+            return match_all_templates(query, variables)
+    except Exception as e:
+        print(f"   [Vector] Error building plan for {template_id}: {e}")
+        return match_all_templates(query, variables)
+
+    # Create name from pattern
+    name = template_def.name_pattern
+    for param_name, param_value in params.items():
+        name = name.replace(f"{{{param_name}}}", str(param_value))
+
+    # Map score to confidence level
+    if score >= 0.8:
+        confidence = ConfidenceLevel.HIGH
+    elif score >= 0.5:
+        confidence = ConfidenceLevel.MEDIUM
+    else:
+        confidence = ConfidenceLevel.LOW
+
+    match = TemplateMatch(
+        template_id=template_id,
+        name=name,
+        description=template_def.description,
+        plan=plan,
+        confidence=confidence,
+        score=score,
+        matched_triggers=[f"[vector: {vector_match['template_id']}]"],
+        inferred_params=params
+    )
+
+    return [match]
+
+
+# =============================================================================
 # TEMPLATE DETECTION
 # =============================================================================
 
@@ -4176,53 +4273,132 @@ def _build_house_plan_from_params(params: Dict, variables: Dict) -> List[Dict]:
 
 
 def _build_room_layout_plan_from_params(params: Dict, variables: Dict) -> List[Dict]:
-    """Plan builder for room layout template"""
+    """Plan builder for room layout template - converts to room list and calls floor plan"""
     width = params.get('width', 40)
     depth = params.get('depth', 30)
     bedrooms = params.get('bedrooms', 2)
     bathrooms = params.get('bathrooms', 1)
-    return build_room_layout_plan(width, depth, bedrooms, bathrooms)
+
+    # Build simple room list from bedroom/bathroom counts
+    rooms = []
+    for i in range(bedrooms):
+        rooms.append({"name": f"Bedroom {i+1}", "min_area": 120 if i == 0 else 100, "type": "bedroom"})
+    for i in range(bathrooms):
+        rooms.append({"name": f"Bathroom {i+1}", "min_area": 40, "type": "bathroom"})
+
+    # Add common rooms for larger layouts
+    if bedrooms >= 2:
+        rooms.append({"name": "Living Room", "min_area": 200, "type": "living"})
+        rooms.append({"name": "Kitchen", "min_area": 100, "type": "kitchen"})
+
+    return build_floor_plan_plan(width, depth, rooms, 10.0)
 
 
 def _build_dimension_plan_from_params(params: Dict, variables: Dict) -> List[Dict]:
-    """Plan builder for dimension template"""
-    return build_dimension_plan(variables)
+    """Plan builder for dimension template - adds dimensions to all elements"""
+    level_name = variables.get('level_name', 'Level 1') if variables else 'Level 1'
+    return [
+        {
+            "tool": "auto_dimension_all",
+            "args": {
+                "level_name": level_name,
+                "dimension_walls": True,
+                "dimension_openings": True,
+                "dimension_rooms": False
+            }
+        }
+    ]
 
 
 def _build_tagging_plan_from_params(params: Dict, variables: Dict) -> List[Dict]:
-    """Plan builder for tagging template"""
-    return build_tagging_plan(variables)
+    """Plan builder for tagging template - tags all doors, windows, and rooms"""
+    level_name = variables.get('level_name', 'Level 1') if variables else 'Level 1'
+    return [
+        {
+            "tool": "tag_all_in_view",
+            "args": {
+                "level_name": level_name,
+                "tag_doors": True,
+                "tag_windows": True,
+                "tag_rooms": True
+            }
+        }
+    ]
 
 
 # Register the templates
 def _register_templates():
     """Register all templates with the new system"""
 
+    # =============================================================================
+    # GENERATIVE DESIGN TEMPLATES - Intent-based, one-shot creation
+    # =============================================================================
+
     # House/Building Template
     register_template(TemplateDefinition(
         id="house_create",
         name_pattern="{width}x{depth} House",
         description="Create a house or building with exterior walls, floor, and optional roof",
-        triggers=["house", "building", "structure", "create house", "build"],
-        anti_triggers=["foundation only", "just walls", "partition", "interior", "room layout"],
+        triggers=["house", "building", "structure", "create house", "build", "make a house", "generate house",
+                   "new house", "design house", "residential", "home", "apartment", "condo"],
+        anti_triggers=["foundation only", "just walls", "partition", "interior only", "room layout only",
+                       "office", "commercial"],
         param_extractors={
             "width": r"(\d+)\s*(?:x|by|×)",
             "depth": r"(?:x|by|×)\s*(\d+)",
             "height": r"(\d+)\s*(?:foot|feet|ft)\s*(?:wall|height|tall)",
-            "stories": r"(\d+)\s*(?:stor|floor|level)"
+            "stories": r"(\d+)\s*(?:stor|floor|level|story)"
         },
         plan_builder=_build_house_plan_from_params,
         category="geometry",
         priority=10
     ))
 
-    # Room Layout Template
+    # Office/Commercial Template
+    register_template(TemplateDefinition(
+        id="office_create",
+        name_pattern="{width}x{depth} Office",
+        description="Create an office or commercial building",
+        triggers=["office", "create office", "make office", "design office", "office building",
+                   "commercial", "business space", "warehouse", "retail", "store"],
+        anti_triggers=["house", "home", "residential", "apartment", "condo",
+                       "view", "sheet", "schedule", "elevation", "dimension", "tag", "export"],
+        param_extractors={
+            "width": r"(\d+)\s*(?:x|by|×)",
+            "depth": r"(?:x|by|×)\s*(\d+)"
+        },
+        plan_builder=_build_house_plan_from_params,
+        category="geometry",
+        priority=100  # HIGH PRIORITY - generative intent
+    ))
+
+    # Floor Plan Template - broader triggers for generative workflow
+    register_template(TemplateDefinition(
+        id="floor_plan_generate",
+        name_pattern="{width}x{depth} Floor Plan",
+        description="Generate a complete floor plan with rooms, walls, doors, and dimensions",
+        triggers=["floor plan", "layout", "design", "generate", "create layout", "make a plan",
+                   "office layout", "apartment layout", "space plan"],
+        anti_triggers=["foundation", "exterior only", "just walls", "house only"],
+        param_extractors={
+            "width": r"(\d+)\s*(?:x|by|×)",
+            "depth": r"(?:x|by|×)\s*(\d+)",
+            "bedrooms": r"(\d+)\s*(?:bed|br|bedroom)",
+            "bathrooms": r"(\d+)\s*(?:bath|ba|bathroom)"
+        },
+        plan_builder=_build_room_layout_plan_from_params,
+        category="layout",
+        priority=100  # HIGH - generative intent
+    ))
+
+    # Room Layout Template - more specific for room generation
     register_template(TemplateDefinition(
         id="room_layout",
         name_pattern="{width}x{depth} {bedrooms}BR {bathrooms}BA Layout",
         description="Generate interior room layout with partitions, doors, and rooms",
-        triggers=["room", "layout", "bedroom", "bathroom", "bed", "bath", "floor plan"],
-        anti_triggers=["foundation", "exterior only", "just walls"],
+        triggers=["room layout", "bedroom", "bathroom", "bed", "bath", "interior",
+                   "partition", "room arrangement", "organize rooms"],
+        anti_triggers=["foundation", "exterior only", "just walls", "house"],
         param_extractors={
             "width": r"(\d+)\s*(?:x|by|×)",
             "depth": r"(?:x|by|×)\s*(\d+)",
@@ -4231,36 +4407,365 @@ def _register_templates():
         },
         plan_builder=_build_room_layout_plan_from_params,
         category="layout",
-        priority=15
+        priority=90  # HIGH - generative intent
     ))
 
-    # Dimension Template
+    # Foundation Template
+    register_template(TemplateDefinition(
+        id="foundation_create",
+        name_pattern="Foundation System",
+        description="Create foundation walls and footings for the building",
+        triggers=["foundation", "footing", "footer", "slab on grade", "stem wall"],
+        anti_triggers=["remove", "delete", "layout", "interior"],
+        param_extractors={
+            "width": r"(\d+)\s*(?:x|by|×)",
+            "depth": r"(?:x|by|×)\s*(\d+)"
+        },
+        plan_builder=_build_foundation_plan_from_params,
+        category="structural",
+        priority=50
+    ))
+
+    # =============================================================================
+    # DOCUMENTATION TEMPLATES - One-shot annotation/dimensioning
+    # =============================================================================
+
+    # Dimension Template - FIXED: Added stronger anti-triggers to prevent false matches
     register_template(TemplateDefinition(
         id="dimension_all",
         name_pattern="Dimension All Elements",
         description="Add architectural dimensions to all walls, doors, and windows",
-        triggers=["dimension", "dimensions", "annotate", "measure", "dim"],
-        anti_triggers=["delete", "remove", "clear"],
+        triggers=["dimension", "dimensions", "dim", "add dimensions", "dimension everything",
+                   "auto dimension", "dimension all"],
+        anti_triggers=["delete", "remove", "clear", "export",
+                       # Element creation keywords
+                       "create", "make", "add", "draw", "place", "generate",
+                       # Specific elements
+                       "wall", "door", "window", "column", "beam", "floor", "roof",
+                       "stair", "railing", "room", "schedule", "sheet"],
         param_extractors={},
         plan_builder=_build_dimension_plan_from_params,
         category="annotation",
-        priority=5
+        priority=30  # MEDIUM - only when explicitly requested
     ))
 
-    # Tagging Template
+    # Tagging Template - FIXED: Added stronger anti-triggers
     register_template(TemplateDefinition(
         id="tag_all",
         name_pattern="Tag All Elements",
         description="Add tags to doors, windows, and rooms",
-        triggers=["tag", "tags", "label", "labels", "annotate"],
-        anti_triggers=["dimension", "delete", "remove"],
+        triggers=["tag", "tags", "tag all", "tag all elements", "add tags", "apply tags"],
+        anti_triggers=["dimension", "delete", "remove",
+                       # Element creation keywords
+                       "create", "make a", "add a", "draw", "place", "generate",
+                       # Specific elements
+                       "wall", "door", "window", "column", "beam", "floor", "roof",
+                       # Generative
+                       "house", "office", "layout", "plan", "design me"],
         param_extractors={},
         plan_builder=_build_tagging_plan_from_params,
         category="annotation",
-        priority=5
+        priority=30  # MEDIUM - only when explicitly requested
     ))
+
+    # =============================================================================
+    # ELEMENT CREATION TEMPLATES - For refinement after generative layout
+    # =============================================================================
+
+    # View Creation Template
+    register_template(TemplateDefinition(
+        id="create_views",
+        name_pattern="Create Views",
+        description="Create elevation, section, or 3D views",
+        triggers=["elevation", "create elevation", "make elevation", "new elevation",
+                   "section", "create section", "make section", "new section",
+                   "3d view", "create 3d", "perspective"],
+        anti_triggers=["delete", "remove", "clear", "export", "wall", "door", "floor",
+                       "house", "office", "layout", "plan", "design me", "make a", "create a"],
+        param_extractors={},
+        plan_builder=_build_create_views_plan,
+        category="views",
+        priority=40  # MEDIUM-HIGH - explicit refinement action
+    ))
+
+    # Room Creation Template - more specific
+    register_template(TemplateDefinition(
+        id="create_room",
+        name_pattern="Create Room",
+        description="Create a room at a location",
+        triggers=["new room", "place room", "room element"],
+        anti_triggers=["layout", "floor plan", "schedule", "delete", "remove", "export",
+                       "house", "office", "view", "elevation"],
+        param_extractors={
+            "area": r"(\d+)\s*(?:sq\s*ft|sqft|sf)",
+        },
+        plan_builder=_build_create_room_plan,
+        category="geometry",
+        priority=30  # MEDIUM - refinement action
+    ))
+
+    # Schedule Creation Template
+    register_template(TemplateDefinition(
+        id="create_schedule",
+        name_pattern="Create Schedule",
+        description="Create a schedule for doors, windows, rooms, or materials",
+        triggers=["schedule", "door schedule", "window schedule", "room schedule",
+                   "material schedule", "new schedule"],
+        anti_triggers=["delete", "remove", "clear", "export", "sheet", "view",
+                       "house", "office", "layout", "plan", "design me", "make a"],
+        param_extractors={},
+        plan_builder=_build_create_schedule_plan,
+        category="documentation",
+        priority=40  # MEDIUM-HIGH - explicit documentation action
+    ))
+
+    # Sheet Creation Template
+    register_template(TemplateDefinition(
+        id="create_sheet",
+        name_pattern="Create Sheet",
+        description="Create a drawing sheet",
+        triggers=["sheet", "drawing sheet", "title sheet", "new sheet"],
+        anti_triggers=["delete", "remove", "clear", "export", "schedule",
+                       "house", "office", "layout", "plan", "design me", "make a"],
+        param_extractors={},
+        plan_builder=_build_create_sheet_plan,
+        category="documentation",
+        priority=40  # MEDIUM-HIGH - explicit documentation action
+    ))
+
+    # =============================================================================
+    # EXPORT TEMPLATES - One-shot export to various formats
+    # =============================================================================
+
+    # PDF Export Template - HIGH PRIORITY
+    register_template(TemplateDefinition(
+        id="export_pdf",
+        name_pattern="Export to PDF",
+        description="Export sheets or views to PDF format",
+        triggers=["pdf", "export pdf", "save as pdf", "pdf export", "to pdf"],
+        anti_triggers=["dwg", "ifc", "image", "cancel", "stop", "create", "make", "generate"],
+        param_extractors={},
+        plan_builder=_build_export_pdf_plan,
+        category="export",
+        priority=70  # HIGH - common export action
+    ))
+
+    # DWG Export Template - HIGH PRIORITY
+    register_template(TemplateDefinition(
+        id="export_dwg",
+        name_pattern="Export to DWG/DXF",
+        description="Export sheets or views to DWG/DXF format",
+        triggers=["dwg", "dxf", "export dwg", "save as dwg", "cad export", "to dwg", "to cad"],
+        anti_triggers=["pdf", "ifc", "image", "cancel", "stop", "create", "make", "generate"],
+        param_extractors={},
+        plan_builder=_build_export_dwg_plan,
+        category="export",
+        priority=70  # HIGH - common export action
+    ))
+
+    # IFC Export Template
+    register_template(TemplateDefinition(
+        id="export_ifc",
+        name_pattern="Export to IFC",
+        description="Export model to IFC format for BIM coordination",
+        triggers=["ifc", "export ifc", "save as ifc", "bim export", "to ifc"],
+        anti_triggers=["pdf", "dwg", "image", "cancel", "stop", "create", "make", "generate"],
+        param_extractors={},
+        plan_builder=_build_export_ifc_plan,
+        category="export",
+        priority=70
+    ))
+
+    # =============================================================================
+    # STATUS/DISCOVERY TEMPLATES - Query model state
+    # =============================================================================
+
+    # Status/Info Template - LOW PRIORITY, only for queries
+    register_template(TemplateDefinition(
+        id="status_info",
+        name_pattern="Model Status",
+        description="Show information about the current Revit model",
+        triggers=["status", "model status", "what in", "what exists", "model info",
+                   "list walls", "list doors", "list windows", "list rooms", "list levels",
+                   "show walls", "show doors", "show rooms", "how many", "count"],
+        anti_triggers=["create", "make a", "generate", "export", "delete", "remove", "draw",
+                       "house", "office", "layout", "design me", "add a", "new"],
+        param_extractors={},
+        plan_builder=_build_status_plan,
+        category="discovery",
+        priority=10  # LOW - only match when nothing else fits better
+    ))
+
+
+def _build_export_pdf_plan(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for PDF export"""
+    return [
+        {
+            "tool": "export_sheets_to_pdf",
+            "args": {
+                "folder_path": "${export_dir}/PDF",
+                "filename_pattern": "Sheet_{name}",
+                "export_options": "${default_pdf_export_options}"
+            }
+        }
+    ]
+
+
+def _build_export_dwg_plan(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for DWG export"""
+    return [
+        {
+            "tool": "export_dwg_sheets",
+            "args": {
+                "folder_path": "${export_dir}/DWG",
+                "filename_pattern": "{sheet_number}_{sheet_name}",
+                "export_setup": "${default_dwg_export_setup}"
+            }
+        }
+    ]
+
+
+def _build_export_ifc_plan(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for IFC export"""
+    return [
+        {
+            "tool": "export_ifc",
+            "args": {
+                "file_path": "${export_dir}/IFC/model.ifc",
+                "ifc_version": "IFC2x3",
+                "include_space_boundaries": True
+            }
+        }
+    ]
+
+
+def _build_status_plan(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for status/discovery - queries model state"""
+    return [
+        {
+            "tool": "get_revit_status",
+            "args": {}
+        },
+        {
+            "tool": "list_walls",
+            "args": {}
+        },
+        {
+            "tool": "list_levels",
+            "args": {}
+        },
+        {
+            "tool": "list_views",
+            "args": {"view_type": "floor_plan"}
+        }
+    ]
+
+
+def _build_create_views_plan(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for creating views"""
+    return [
+        {
+            "tool": "create_elevation",
+            "args": {
+                "view_name": "Front",
+                "facing_direction": "front"
+            }
+        },
+        {
+            "tool": "create_elevation",
+            "args": {
+                "view_name": "Right",
+                "facing_direction": "right"
+            }
+        }
+    ]
+
+
+def _build_create_room_plan(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for creating a room"""
+    area = params.get('area', 100)
+    level_name = variables.get('level_name', 'Level 1') if variables else 'Level 1'
+
+    return [
+        {
+            "tool": "create_room",
+            "args": {
+                "location": [10, 10, 0],
+                "level_name": level_name,
+                "room_name": "Room",
+                "area": area
+            }
+        }
+    ]
+
+
+def _build_create_schedule_plan(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for creating schedules"""
+    return [
+        {
+            "tool": "create_schedule",
+            "args": {
+                "schedule_name": "Door Schedule",
+                "category": "Doors",
+                "fields": ["Family", "Type", "Width", "Height", "Mark"]
+            }
+        },
+        {
+            "tool": "create_schedule",
+            "args": {
+                "schedule_name": "Window Schedule",
+                "category": "Windows",
+                "fields": ["Family", "Type", "Width", "Height", "Manufacturer"]
+            }
+        },
+        {
+            "tool": "create_schedule",
+            "args": {
+                "schedule_name": "Room Schedule",
+                "category": "Rooms",
+                "fields": ["Name", "Number", "Area", "Department"]
+            }
+        }
+    ]
+
+
+def _build_create_sheet_plan(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for creating sheets"""
+    return [
+        {
+            "tool": "create_sheet",
+            "args": {
+                "sheet_name": "Sheet 1",
+                "titleblock": "${default_titleblock}"
+            }
+        }
+    ]
+
+
+def _build_foundation_plan_from_params(params: Dict, variables: Dict) -> List[Dict]:
+    """Plan builder for foundation template"""
+    width = params.get('width', 30)
+    depth = params.get('depth', 20)
+
+    return [
+        {
+            "tool": "create_wall_foundation",
+            "args": {
+                "width": width,
+                "depth": depth,
+                "foundation_type": "${default_foundation_type}"
+            }
+        },
+        {
+            "tool": "create_slab_foundation",
+            "args": {
+                "points": [[0, 0], [width, 0], [width, depth], [0, depth]],
+                "foundation_type": "${default_slab_foundation_type}"
+            }
+        }
+    ]
 
 
 # Initialize templates on module load
 _register_templates()
-print(f"   📋 Template System: {len(TEMPLATE_REGISTRY)} templates registered")
+print(f"   [*] Template System: {len(TEMPLATE_REGISTRY)} templates registered")

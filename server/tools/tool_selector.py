@@ -159,6 +159,13 @@ TOOL_INDEX = {
     "fixture": ["list_furniture_types", "search_family_library", "place_family"],
     "place": ["place_family", "place_door", "place_window"],
 
+    # MEMORY & CONTEXT
+    "remember": ["remember_context", "recall_memory"],
+    "recall": ["recall_memory", "get_context_summary"],
+    "memory": ["remember_context", "recall_memory", "clear_memory", "get_context_summary"],
+    "context": ["get_context_summary", "recall_memory"],
+    "forget": ["clear_memory"],
+
     # META / SYSTEM INFO
     "how many": ["get_system_info"],
     "tools": ["get_system_info", "select_tools", "list_tool_categories"],
@@ -167,6 +174,22 @@ TOOL_INDEX = {
     "help": ["get_system_info", "list_tool_categories"],
     "capabilities": ["get_system_info", "list_tool_categories"],
     "what can": ["get_system_info", "list_tool_categories"],
+
+    # GENERATIVE MASSING
+    "massing": ["create_parametric_model", "generate_massing_variations", "morph_massing_shapes", "create_mass_array", "create_constraint", "filter_designs_by_constraints", "optimize_mass_design", "create_conceptual_mass", "create_masses_batch", "create_mass_from_profile", "analyze_mass_geometry", "calculate_floor_areas", "analyze_solar_access", "analyze_facades", "generate_and_create_massing_study"],
+    "generative": ["create_parametric_model", "generate_massing_variations", "optimize_mass_design", "generate_and_create_massing_study"],
+    "parametric": ["create_parametric_model", "add_variable_relationship"],
+    "variation": ["generate_massing_variations", "morph_massing_shapes"],
+    "variations": ["generate_massing_variations", "morph_massing_shapes"],
+    "conceptual mass": ["create_conceptual_mass", "create_masses_batch", "create_mass_from_profile"],
+    "mass": ["create_conceptual_mass", "create_masses_batch", "create_mass_from_profile", "analyze_mass_geometry"],
+    "optimization": ["optimize_mass_design", "filter_designs_by_constraints"],
+    "constraint": ["create_constraint", "filter_designs_by_constraints", "optimize_mass_design"],
+    "morph": ["morph_massing_shapes"],
+    "array": ["create_mass_array"],
+    "floor area": ["calculate_floor_areas", "filter_designs_by_constraints"],
+    "solar": ["analyze_solar_access"],
+    "facade": ["analyze_facades"],
 
     # GENERAL
     "delete": ["delete_elements", "delete_element"],
@@ -227,6 +250,7 @@ TOOL_CATEGORIES = {
     "detail": "Detail lines, filled regions, drafting",
     "analysis": "Structural analysis, thermal analysis",
     "parameters": "Element parameters, properties",
+    "massing": "Generative massing, parametric design, conceptual masses",
 }
 
 

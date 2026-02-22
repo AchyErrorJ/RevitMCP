@@ -4,7 +4,7 @@ import logging
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 import asyncio
 import httpx
@@ -969,6 +969,103 @@ async def list_mcp_tools():
         "count": len(tools),
         "tools": tools
     }
+
+
+# =============================================================================
+# CONFIG ENDPOINTS
+# =============================================================================
+
+class ThresholdUpdateRequest(BaseModel):
+    """Request to update vector matching threshold"""
+    threshold: float = Field(ge=0.0, le=1.0, description="Matching threshold (0.0-1.0)")
+
+
+@app.get("/config")
+async def get_config():
+    """Get current configuration, especially vector matching settings"""
+    from config import load_config
+    config = load_config()
+    return {
+        "vector_matching": config.get("vector_matching", {
+            "enabled": True,
+            "threshold": 0.4,
+            "threshold_min": 0.1,
+            "threshold_max": 0.8
+        }),
+        "llm_provider": config.get("llm_provider", "lmstudio")
+    }
+
+
+@app.post("/config/threshold")
+async def update_threshold(request: ThresholdUpdateRequest):
+    """
+    Update the vector matching threshold.
+
+    Lower = more matches (may include false positives)
+    Higher = fewer matches (more strict, only high confidence)
+
+    Returns the updated config.
+    """
+    from config import load_config, DEFAULT_CONFIG_PATH
+    import json
+
+    # Load current config
+    config = load_config()
+
+    # Update threshold
+    if "vector_matching" not in config:
+        config["vector_matching"] = {}
+
+    config["vector_matching"]["threshold"] = request.threshold
+
+    # Save to file
+    try:
+        with open(DEFAULT_CONFIG_PATH, 'w') as f:
+            json.dump(config, f, indent=4)
+    except Exception as e:
+        return {"error": f"Failed to save config: {e}"}
+
+    # Update the global vector matcher if loaded
+    try:
+        from templates import _get_vector_matcher
+        matcher = _get_vector_matcher()
+        if matcher:
+            matcher.set_threshold(request.threshold)
+    except:
+        pass  # Vector matcher may not be loaded yet
+
+    await broadcast_log(f"Vector matching threshold updated to {request.threshold:.2f}", "info")
+
+    return {
+        "status": "updated",
+        "threshold": request.threshold,
+        "vector_matching": config["vector_matching"]
+    }
+
+
+@app.post("/config/threshold/suggest")
+async def suggest_threshold(query: str):
+    """
+    Test a query against different thresholds to suggest optimal setting.
+
+    Returns match results at low, medium, and high thresholds.
+    """
+    try:
+        from vector_template_matcher import create_matcher_with_defaults
+        matcher = create_matcher_with_defaults()
+
+        result = {}
+        for threshold_name, threshold_value in [("low", 0.3), ("medium", 0.5), ("high", 0.7)]:
+            match = matcher.match(query, threshold=threshold_value)
+            result[threshold_name] = {
+                "threshold": threshold_value,
+                "matched": match is not None,
+                "result": match if match else None
+            }
+
+        return {"query": query, "suggestions": result}
+    except Exception as e:
+        return {"error": str(e)}
 
 
 # --- 3. UPDATED: Real Log Stream ---

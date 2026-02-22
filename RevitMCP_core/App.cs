@@ -242,10 +242,12 @@ namespace RevitMCP
                     // Start the render server
                     if (!StartRenderServer())
                     {
+                        string assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
                         TaskDialog.Show("AI Enhancer",
                             "Could not start the AI Render Server.\n\n" +
-                            "Please start it manually:\n" +
-                            @"X:\ARCH\Software\RevitMCP-rendering\server\start_render_server.bat");
+                            $"Please ensure start_render_server.bat exists in:\n" +
+                            $"  - {Path.Combine(assemblyDir, "server")}\n" +
+                            $"  - {Path.Combine(assemblyDir, "..", "..", "server")}");
                         return Result.Failed;
                     }
 
@@ -290,11 +292,16 @@ namespace RevitMCP
         {
             try
             {
+                string assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
                 string[] possiblePaths = new string[]
                 {
-                    @"X:\ARCH\Software\RevitMCP-rendering\server\start_render_server.bat",
-                    @"C:\RevitMCP\server\start_render_server.bat",
-                    Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "start_render_server.bat")
+                    // Installed location (relative to assembly)
+                    Path.Combine(assemblyDir, "server", "start_render_server.bat"),
+                    // Development locations (relative to assembly)
+                    Path.Combine(assemblyDir, "..", "..", "server", "start_render_server.bat"),
+                    Path.Combine(assemblyDir, "start_render_server.bat"),
+                    // Additional development paths
+                    Path.Combine(assemblyDir, "..", "server", "start_render_server.bat"),
                 };
 
                 string batPath = null;
@@ -414,10 +421,10 @@ namespace RevitMCP
 
             string[] searchPaths = new string[]
             {
-                Path.Combine(dllPath, "Brain", "RevitAI_Brain.exe"),  // Installed location (subfolder)
-                @"C:\RevitMCP\Brain\RevitAI_Brain.exe",               // Common install path
-                Path.Combine(dllPath, "RevitAI_Brain.exe"),           // Next to DLL
-                Path.Combine(dllPath, "dist", "RevitAI_Brain.exe"),   // Dev environment
+                Path.Combine(dllPath, "Brain", "RevitAI_Brain.exe"),        // Installed location (subfolder)
+                Path.Combine(dllPath, "RevitAI_Brain.exe"),                // Next to DLL
+                Path.Combine(dllPath, "dist", "RevitAI_Brain.exe"),        // Dev environment
+                Path.Combine(dllPath, "..", "..", "dist", "RevitAI_Brain", "RevitAI_Brain.exe"),  // Dev relative
             };
 
             foreach (string path in searchPaths)

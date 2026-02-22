@@ -775,6 +775,193 @@
         .progress-step.success .progress-step-icon { color: #4CAF50; }
         .progress-step.failed .progress-step-icon { color: #f44336; }
 
+        /* =================================================================== */
+        /* SETTINGS PANEL                                                         */
+        /* =================================================================== */
+
+        #settings-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 999;
+            display: none;
+        }
+
+        #settings-panel {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: var(--container-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 25px;
+            max-width: 400px;
+            width: 90%;
+            z-index: 1000;
+            display: none;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+        }
+
+        .settings-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .settings-title {
+            font-size: 18px;
+            font-weight: 600;
+            color: var(--text-color);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .settings-close {
+            background: none;
+            border: none;
+            color: #888;
+            cursor: pointer;
+            font-size: 20px;
+            padding: 0;
+            width: 30px;
+            height: 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 6px;
+            transition: all 0.2s;
+        }
+
+        .settings-close:hover {
+            background: var(--code-bg);
+            color: var(--text-color);
+        }
+
+        .settings-section {
+            margin-bottom: 20px;
+        }
+
+        .settings-label {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+            font-size: 13px;
+            color: var(--text-color);
+        }
+
+        .settings-value {
+            font-weight: 600;
+            color: var(--user-bubble);
+        }
+
+        .settings-desc {
+            font-size: 11px;
+            color: #888;
+            margin-bottom: 12px;
+            line-height: 1.4;
+        }
+
+        /* Range Slider Styling */
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        input[type="range"] {
+            flex: 1;
+            height: 6px;
+            border-radius: 3px;
+            background: var(--code-bg);
+            outline: none;
+            -webkit-appearance: none;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--user-bubble);
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.1);
+        }
+
+        input[type="range"]::-moz-range-thumb {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--user-bubble);
+            cursor: pointer;
+            border: none;
+        }
+
+        .slider-presets {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .slider-preset-btn {
+            padding: 5px 10px;
+            font-size: 11px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            background: var(--ai-bubble);
+            color: var(--text-color);
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .slider-preset-btn:hover {
+            background: var(--user-bubble);
+            color: white;
+            border-color: var(--user-bubble);
+        }
+
+        .settings-actions {
+            display: flex;
+            gap: 10px;
+            justify-content: flex-end;
+            margin-top: 20px;
+            padding-top: 15px;
+            border-top: 1px solid var(--border-color);
+        }
+
+        .settings-status {
+            font-size: 11px;
+            padding: 5px 10px;
+            border-radius: 4px;
+            margin-top: 10px;
+            display: none;
+        }
+
+        .settings-status.success {
+            background: #4CAF50;
+            color: white;
+            display: block;
+        }
+
+        .settings-status.error {
+            background: #f44336;
+            color: white;
+            display: block;
+        }
+
 
     </style>
 </head>
@@ -815,6 +1002,8 @@
             </div>
             <span class="metric-separator">|</span>
             <button id="reset-metrics-btn" onclick="resetMetrics()" title="Reset all metrics">🔄</button>
+            <span class="metric-separator">|</span>
+            <button id="settings-btn" onclick="openSettings()" title="Settings">⚙️</button>
         </div>
     </div>
 
@@ -911,6 +1100,53 @@
 
     <div id="attachment-preview">
         📎 Image Attached <span style="cursor:pointer; color:red; margin-left:5px" onclick="clearAttachment()">✖</span>
+    </div>
+
+    <!-- Settings Panel -->
+    <div id="settings-overlay" onclick="closeSettings()"></div>
+    <div id="settings-panel">
+        <div class="settings-header">
+            <div class="settings-title">⚙️ Settings</div>
+            <button class="settings-close" onclick="closeSettings()">×</button>
+        </div>
+
+        <!-- Vector Matching Threshold -->
+        <div class="settings-section">
+            <div class="settings-label">
+                <span>Vector Matching Threshold</span>
+                <span class="settings-value" id="threshold-value">0.40</span>
+            </div>
+            <div class="settings-desc">
+                Controls how strictly user queries match templates. Lower = more matches (may include false positives). Higher = fewer, more precise matches.
+            </div>
+            <div class="slider-container">
+                <span style="font-size: 11px; color: #888;">More</span>
+                <input type="range" id="threshold-slider" min="0.1" max="0.8" step="0.05" value="0.4" oninput="updateThresholdDisplay(this.value)">
+                <span style="font-size: 11px; color: #888;">Precise</span>
+            </div>
+            <div class="slider-presets">
+                <button class="slider-preset-btn" onclick="setThreshold(0.25)">Loose</button>
+                <button class="slider-preset-btn" onclick="setThreshold(0.4)">Default</button>
+                <button class="slider-preset-btn" onclick="setThreshold(0.6)">Strict</button>
+            </div>
+            <div class="settings-status" id="threshold-status"></div>
+        </div>
+
+        <!-- Vector Matching Status -->
+        <div class="settings-section">
+            <div class="settings-label">
+                <span>Vector Matching</span>
+                <span class="settings-value" id="vector-status">Checking...</span>
+            </div>
+            <div class="settings-desc">
+                Semantic matching using AI embeddings. Requires sentence-transformers to be installed.
+            </div>
+        </div>
+
+        <div class="settings-actions">
+            <button class="tool-btn btn-danger" onclick="closeSettings()">Cancel</button>
+            <button class="tool-btn btn-primary" onclick="saveSettings()">Save Settings</button>
+        </div>
     </div>
 
     <!-- Template Preview Panel -->
@@ -1783,6 +2019,94 @@
                     console.error('Error parsing log stream:', e);
                 }
             };
+        }
+
+        // =================================================================
+        // SETTINGS FUNCTIONS
+        // =================================================================
+
+        const CONFIG_API_URL = "http://localhost:8001/config";
+        let currentThreshold = 0.4;
+
+        async function openSettings() {
+            document.getElementById('settings-overlay').style.display = 'block';
+            document.getElementById('settings-panel').style.display = 'block';
+
+            // Load current config
+            try {
+                const response = await fetch(CONFIG_API_URL);
+                if (response.ok) {
+                    const config = await response.json();
+                    if (config.vector_matching && config.vector_matching.threshold !== undefined) {
+                        currentThreshold = config.vector_matching.threshold;
+                        document.getElementById('threshold-slider').value = currentThreshold;
+                        updateThresholdDisplay(currentThreshold);
+                    }
+
+                    // Update vector status
+                    const statusEl = document.getElementById('vector-status');
+                    if (config.vector_matching && config.vector_matching.enabled) {
+                        statusEl.innerText = 'Enabled';
+                        statusEl.style.color = '#4CAF50';
+                    } else {
+                        statusEl.innerText = 'Disabled';
+                        statusEl.style.color = '#888';
+                    }
+                }
+            } catch (err) {
+                console.error('Failed to load config:', err);
+            }
+        }
+
+        function closeSettings() {
+            document.getElementById('settings-overlay').style.display = 'none';
+            document.getElementById('settings-panel').style.display = 'none';
+            // Clear status message
+            document.getElementById('threshold-status').className = 'settings-status';
+            document.getElementById('threshold-status').innerText = '';
+        }
+
+        function updateThresholdDisplay(value) {
+            document.getElementById('threshold-value').innerText = parseFloat(value).toFixed(2);
+            currentThreshold = parseFloat(value);
+        }
+
+        function setThreshold(value) {
+            document.getElementById('threshold-slider').value = value;
+            updateThresholdDisplay(value);
+        }
+
+        async function saveSettings() {
+            const threshold = parseFloat(document.getElementById('threshold-slider').value);
+            const statusEl = document.getElementById('threshold-status');
+
+            try {
+                statusEl.className = 'settings-status';
+                statusEl.innerText = 'Saving...';
+                statusEl.classList.add('info');
+
+                const response = await fetch(CONFIG_API_URL + '/threshold', {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ threshold: threshold })
+                });
+
+                if (response.ok) {
+                    const result = await response.json();
+                    statusEl.className = 'settings-status success';
+                    statusEl.innerText = '✓ Threshold updated successfully';
+                    appendToLog(`Vector matching threshold set to ${threshold.toFixed(2)}`, 'info');
+
+                    // Close after a short delay
+                    setTimeout(() => closeSettings(), 1000);
+                } else {
+                    throw new Error('Failed to save');
+                }
+            } catch (err) {
+                console.error('Failed to save settings:', err);
+                statusEl.className = 'settings-status error';
+                statusEl.innerText = '✗ Failed to save settings';
+            }
         }
     </script>
 </body>

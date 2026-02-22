@@ -116,5 +116,18 @@ try:
 except Exception as e:
     print(f"  - tool_selector FAILED: {e}")
 
-# 16. Print confirmation
+# 16. Import Memory Tools (for LLM context management)
+try:
+    from . import memory_tools
+except Exception as e:
+    print(f"  - memory_tools FAILED: {e}")
+
+# 17. Import Generative Massing tools
+try:
+    from . import massing_tools
+    print(f"  - massing_tools loaded: 15 tools")
+except Exception as e:
+    print(f"  - massing_tools FAILED: {e}")
+
+# 18. Print confirmation
 print(f"Tools Package Loaded. Actual Count: {len(TOOL_FUNCTIONS)}")

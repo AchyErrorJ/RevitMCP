@@ -87,10 +87,22 @@ DEFAULT_CONFIG = {
         "model": "gemini-2.0-flash-exp",
         "base_url": "https://generativelanguage.googleapis.com/v1beta"
     },
+    "glm": {
+        "api_key_env": "GLM_API_KEY",
+        "model": "glm-4.6v",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4"
+    },
     "server": {
         "host": "0.0.0.0",
         "port": 8000,
         "revit_port": 48884
+    },
+    "vector_matching": {
+        "enabled": True,
+        "threshold": 0.4,
+        "threshold_min": 0.1,
+        "threshold_max": 0.8,
+        "description": "Lower = more matches (may include false positives), Higher = fewer matches (more strict)"
     }
 }
 

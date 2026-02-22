@@ -70,10 +70,15 @@ namespace RevitMCP.UI
                 {
                     StatusText.Text = "Server failed to start";
                     LoadingOverlay.Visibility = Visibility.Collapsed;
+
+                    string assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
                     MessageBox.Show(
                         "Could not start AI Enhancer Server.\n\n" +
-                        "Please ensure enhancer.exe is installed at:\n" +
-                        @"C:\RevitMCP\Enhancer\enhancer.exe",
+                        $"Searched in:\n" +
+                        $"  - {Path.Combine(assemblyDir, "Enhancer", "enhancer.exe")}\n" +
+                        $"  - {Path.Combine(assemblyDir, "dist", "enhancer", "enhancer.exe")}\n" +
+                        $"  - {Path.Combine(assemblyDir, "server", "start_enhancer.bat")}\n\n" +
+                        "Please ensure the enhancer is properly installed.",
                         "Server Error"
                     );
                     return;
@@ -140,18 +145,20 @@ namespace RevitMCP.UI
         {
             try
             {
+                string assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+
                 // Look for the packaged exe first, then fall back to bat files for development
                 string[] possiblePaths = new string[]
                 {
-                    // Installed location
-                    @"C:\RevitMCP\Enhancer\enhancer.exe",
-                    // Development build location
-                    @"X:\ARCH\Software\RevitMCP\server\dist\enhancer\enhancer.exe",
-                    // Relative to assembly
-                    Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "Enhancer", "enhancer.exe"),
-                    // Fallback: bat files for dev when exe not built
-                    @"X:\ARCH\Software\RevitMCP-rendering\server\start_enhancer.bat",
-                    @"C:\RevitMCP\server\start_enhancer.bat",
+                    // Installed location (relative to assembly)
+                    Path.Combine(assemblyDir, "Enhancer", "enhancer.exe"),
+                    // Development build location (relative to assembly)
+                    Path.Combine(assemblyDir, "..", "..", "server", "dist", "enhancer", "enhancer.exe"),
+                    Path.Combine(assemblyDir, "dist", "enhancer", "enhancer.exe"),
+                    // Fallback: bat files for dev when exe not built (relative paths)
+                    Path.Combine(assemblyDir, "..", "..", "server", "start_enhancer.bat"),
+                    Path.Combine(assemblyDir, "server", "start_enhancer.bat"),
+                    Path.Combine(assemblyDir, "..", "server", "start_enhancer.bat"),
                 };
 
                 string serverPath = null;

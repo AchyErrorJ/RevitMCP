@@ -48,10 +48,10 @@ namespace RevitMCP.UI
                 // Try multiple possible locations for the UI file
                 string[] possiblePaths = new[]
                 {
-                    Path.Combine(assemblyDir, @"ui\index.html"),                           // bin\ui\
-                    Path.Combine(assemblyDir, @"..\RevitMCP_core\UI\index.html"),          // ..\RevitMCP_core\UI\
-                    Path.Combine(assemblyDir, @"..\UI\index.html"),                        // ..\UI\
-                    @"C:\RevitMCP\ui\index.html"                                           // Legacy location
+                    Path.Combine(assemblyDir, "ui", "index.html"),                      // bin\ui\
+                    Path.Combine(assemblyDir, "..", "RevitMCP_core", "UI", "index.html"), // ..\RevitMCP_core\UI\
+                    Path.Combine(assemblyDir, "..", "UI", "index.html"),                 // ..\UI\
+                    Path.Combine(assemblyDir, "..", "..", "server", "ui", "index.html"), // Dev relative
                 };
 
                 string uiPath = possiblePaths.FirstOrDefault(p => File.Exists(p));
