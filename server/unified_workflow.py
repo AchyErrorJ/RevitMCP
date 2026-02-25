@@ -62,6 +62,10 @@ class WorkflowResult:
     matched_template: Optional[Dict]
     template_confidence: float
     
+    # Tools info
+    tools_available: int = 0
+    tools_used: List[str] = field(default_factory=list)
+    
     # Transparency (if enabled)
     thought_process: List[Dict] = field(default_factory=list)
     tool_executions: List[Dict] = field(default_factory=list)
@@ -84,6 +88,10 @@ class WorkflowResult:
             "response": self.response,
             "matched_template": self.matched_template,
             "template_confidence": self.template_confidence,
+            "tools": {
+                "available": self.tools_available,
+                "used": self.tools_used
+            },
             "transparency": {
                 "thought_process": self.thought_process,
                 "tool_executions": self.tool_executions,
@@ -266,17 +274,25 @@ class RevitMCPWorkflow:
     ) -> WorkflowResult:
         """Fast execution: minimal API calls, no transparency."""
         
+        # Get tools count
+        tools_count = self.get_tool_count()
+        
         # Use base orchestrator directly
         result = await self.orchestrator.execute_with_tools(
             user_query=query,
             context=context
         )
         
+        # Extract tools used from result
+        tools_used = [tr.get("tool", "") for tr in result.get("tool_results", [])]
+        
         return WorkflowResult(
             success=result.get("success", False),
             response=result.get("content", ""),
             matched_template=None,
             template_confidence=0.0,
+            tools_available=tools_count,
+            tools_used=tools_used,
             provider=result.get("provider", ""),
             model=result.get("model", ""),
             api_calls=1
@@ -303,11 +319,16 @@ class RevitMCPWorkflow:
             enable_reflection=True
         )
         
+        # Extract tools used
+        tools_used = [te.tool_name for te in transparent_result.tool_executions]
+        
         return WorkflowResult(
             success=transparent_result.success,
             response=transparent_result.final_response,
             matched_template=None,
             template_confidence=0.0,
+            tools_available=len(available_tools),
+            tools_used=tools_used,
             thought_process=[t.to_dict() for t in transparent_result.thought_process],
             tool_executions=[
                 {
@@ -355,11 +376,16 @@ class RevitMCPWorkflow:
                 logger.info(f"Executing generated tool: {tool.name}")
                 # Tool execution happens within the orchestrator
         
+        # Extract tools used
+        tools_used = [te.tool_name for te in transparent_result.tool_executions]
+        
         return WorkflowResult(
             success=transparent_result.success,
             response=transparent_result.final_response,
             matched_template=None,
             template_confidence=0.0,
+            tools_available=len(available_tools),
+            tools_used=tools_used,
             thought_process=[t.to_dict() for t in transparent_result.thought_process],
             tool_executions=[
                 {
@@ -390,28 +416,104 @@ class RevitMCPWorkflow:
     
     def _get_tools_for_template(self, template_match: Optional[Any]) -> List[Dict]:
         """Get relevant tools based on matched template."""
-        # This would filter tools based on template category
-        # For now, return all tools
+        if template_match and hasattr(template_match, 'category'):
+            # Use tool_selector to get tools for this category
+            try:
+                from tools.tool_selector import select_tools_for_query
+                selected = select_tools_for_query(
+                    f"{template_match.description} {template_match.template_id}",
+                    max_tools=50  # Limit to most relevant
+                )
+                return selected
+            except:
+                pass
+        
+        # Fallback to all tools
         return self._get_all_tools()
     
     def _get_all_tools(self) -> List[Dict]:
-        """Get all available MCP tools."""
-        # Import from tools module
+        """Get all available MCP tools (280+)."""
+        tools = []
+        
+        # Primary: Use TOOL_FUNCTIONS from tools.registry
         try:
-            from tools import COMPLETE_ENDPOINT_MAP
-            tools = []
-            for name, endpoint in COMPLETE_ENDPOINT_MAP.items():
+            from tools import TOOL_FUNCTIONS
+            
+            for name, func in TOOL_FUNCTIONS.items():
+                # Get function docstring for description
+                description = func.__doc__ or f"Execute {name}"
+                
+                # Get parameters from function signature
+                import inspect
+                sig = inspect.signature(func)
+                parameters = {"type": "object", "properties": {}, "required": []}
+                
+                for param_name, param in sig.parameters.items():
+                    if param_name in ['mcp', 'request', 'self']:
+                        continue
+                    
+                    param_type = "string"
+                    if param.default is not inspect.Parameter.empty:
+                        if isinstance(param.default, (int, float)):
+                            param_type = "number"
+                        elif isinstance(param.default, bool):
+                            param_type = "boolean"
+                        elif isinstance(param.default, dict):
+                            param_type = "object"
+                        elif isinstance(param.default, list):
+                            param_type = "array"
+                    
+                    parameters["properties"][param_name] = {
+                        "type": param_type,
+                        "description": f"Parameter {param_name}"
+                    }
+                    
+                    if param.default is inspect.Parameter.empty:
+                        parameters["required"].append(param_name)
+                
                 tools.append({
                     "type": "function",
                     "function": {
                         "name": name,
-                        "description": endpoint.get("description", ""),
-                        "parameters": endpoint.get("parameters", {})
+                        "description": description[:200],
+                        "parameters": parameters
                     }
                 })
-            return tools
+            
+            logger.info(f"Loaded {len(tools)} tools from TOOL_FUNCTIONS")
+            
+        except Exception as e:
+            logger.warning(f"Failed to load from TOOL_FUNCTIONS: {e}")
+        
+        # Fallback: Use COMPLETE_ENDPOINT_MAP
+        if not tools:
+            try:
+                from tool_modes import COMPLETE_ENDPOINT_MAP
+                
+                for name, endpoint in COMPLETE_ENDPOINT_MAP.items():
+                    tools.append({
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "description": endpoint.get("description", ""),
+                            "parameters": endpoint.get("parameters", {})
+                        }
+                    })
+                
+                logger.info(f"Loaded {len(tools)} tools from COMPLETE_ENDPOINT_MAP")
+                
+            except Exception as e:
+                logger.warning(f"Failed to load from COMPLETE_ENDPOINT_MAP: {e}")
+        
+        return tools
+    
+    def get_tool_count(self) -> int:
+        """Get total number of available tools."""
+        try:
+            from tools import TOOL_FUNCTIONS
+            return len(TOOL_FUNCTIONS)
         except:
-            return []
+            return 0
     
     def _build_system_prompt(self, template_match: Optional[Any]) -> str:
         """Build system prompt with template context."""
@@ -507,16 +609,31 @@ Template Description: {template_match.description}
     
     def get_status(self) -> Dict:
         """Get workflow status and component health."""
+        # Get actual tool count
+        tool_count = 0
+        try:
+            from tools import TOOL_FUNCTIONS
+            tool_count = len(TOOL_FUNCTIONS)
+        except:
+            pass
+        
         return {
             "initialized": self._initialized,
             "components": {
                 "orchestrator": self.orchestrator is not None,
                 "transparent": self.transparent_orchestrator is not None,
                 "hybrid_matcher": self.hybrid_matcher is not None,
-                "tool_generator": self.tool_generator is not None
+                "tool_generator": self.tool_generator is not None,
+                "legacy_tools_available": tool_count > 0
+            },
+            "tools": {
+                "total": tool_count,
+                "via_workflow": True,
+                "legacy_endpoint": "/mcp/call still works"
             },
             "templates": len(TEMPLATE_REGISTRY) if TEMPLATE_REGISTRY else 0,
-            "modes": [m.value for m in WorkflowMode]
+            "modes": [m.value for m in WorkflowMode],
+            "note": "All 280+ tools available via unified workflow"
         }
 
 
