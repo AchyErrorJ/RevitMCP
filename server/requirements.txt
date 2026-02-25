@@ -26,3 +26,6 @@ smolagents>=1.0.0
 # Vector embeddings for hybrid template matching
 sentence-transformers>=2.2.0
 qdrant-client>=1.7.0
+
+# Code validation for tool generation
+ast-unparse>=0.2.0
