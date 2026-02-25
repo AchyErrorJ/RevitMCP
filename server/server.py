@@ -31,6 +31,27 @@ from qbd_interview import QBDInterview, InterviewPhase
 
 
 # =============================================================================
+# PYDANTIC MODELS FOR WORKFLOW API
+# =============================================================================
+
+class WorkflowProcessRequest(BaseModel):
+    """Request model for /workflow/process"""
+    query: str
+    mode: str = "standard"  # fast, standard, full, debug
+    context: Dict[str, Any] = {}
+    revit_state: Dict[str, Any] = {}
+
+
+class WorkflowTransparentRequest(BaseModel):
+    """Request model for /workflow/transparent"""
+    query: str
+    generate_tools: bool = True
+    enable_reflection: bool = True
+    context: Dict[str, Any] = {}
+    revit_state: Dict[str, Any] = {}
+
+
+# =============================================================================
 # CHAT RESPONSE FORMATTING
 # =============================================================================
 
@@ -1236,6 +1257,204 @@ async def end_interview(session_id: str):
 
 import os
 ui_path = os.path.join(os.path.dirname(__file__), "ui")
+
+# =============================================================================
+# UNIFIED WORKFLOW ENDPOINTS (New - Integrates HF + Hybrid + Transparency)
+# =============================================================================
+
+try:
+    from unified_workflow import (
+        get_workflow, 
+        process_revit_query, 
+        WorkflowMode,
+        WorkflowResult
+    )
+    UNIFIED_WORKFLOW_AVAILABLE = True
+except ImportError as e:
+    logger.warning(f"Unified workflow not available: {e}")
+    UNIFIED_WORKFLOW_AVAILABLE = False
+
+
+@app.post("/workflow/process")
+async def workflow_process(request: Request):
+    """
+    Process query through unified workflow (HF + Hybrid Matching + Transparency).
+    
+    Request body:
+    {
+        "query": "create a 40x30 house",
+        "mode": "standard",  // fast, standard, full, debug
+        "context": {},
+        "revit_state": {}
+    }
+    """
+    if not UNIFIED_WORKFLOW_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Unified workflow not available")
+    
+    try:
+        data = await request.json()
+        query = data.get("query", "")
+        mode = data.get("mode", "standard")
+        context = data.get("context", {})
+        revit_state = data.get("revit_state", {})
+        
+        if not query:
+            return {"success": False, "error": "No query provided"}
+        
+        result = await process_revit_query(
+            query=query,
+            mode=mode,
+            context=context,
+            revit_state=revit_state
+        )
+        
+        return result
+        
+    except Exception as e:
+        logger.error(f"Workflow process error: {e}")
+        return {"success": False, "error": str(e)}
+
+
+@app.post("/workflow/transparent")
+async def workflow_transparent(request: Request):
+    """
+    Execute with full transparency and optional tool generation.
+    
+    Returns complete reasoning chain, tool executions, and generated tools.
+    """
+    if not UNIFIED_WORKFLOW_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Unified workflow not available")
+    
+    try:
+        data = await request.json()
+        query = data.get("query", "")
+        generate_tools = data.get("generate_tools", True)
+        enable_reflection = data.get("enable_reflection", True)
+        
+        if not query:
+            return {"success": False, "error": "No query provided"}
+        
+        workflow = await get_workflow()
+        
+        result = await workflow.process_query(
+            query=query,
+            mode=WorkflowMode.FULL,
+            context=data.get("context", {}),
+            revit_state=data.get("revit_state", {})
+        )
+        
+        return result.to_dict()
+        
+    except Exception as e:
+        logger.error(f"Workflow transparent error: {e}")
+        return {"success": False, "error": str(e)}
+
+
+@app.get("/workflow/stream")
+async def workflow_stream(
+    query: str,
+    mode: str = "standard"
+):
+    """
+    Stream workflow execution in real-time.
+    
+    Query params:
+    - query: User's natural language query
+    - mode: fast, standard, full, debug
+    
+    Returns SSE stream of JSON updates.
+    """
+    if not UNIFIED_WORKFLOW_AVAILABLE:
+        raise HTTPException(status_code=503, detail="Unified workflow not available")
+    
+    async def event_generator():
+        workflow = await get_workflow()
+        workflow_mode = WorkflowMode(mode) if mode in [m.value for m in WorkflowMode] else WorkflowMode.STANDARD
+        
+        async for update in workflow.stream_process(query, workflow_mode):
+            yield f"data: {update}\n\n"
+    
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream"
+    )
+
+
+@app.get("/workflow/status")
+async def workflow_status():
+    """Get unified workflow status and component health."""
+    if not UNIFIED_WORKFLOW_AVAILABLE:
+        return {
+            "available": False,
+            "error": "Unified workflow not available"
+        }
+    
+    try:
+        workflow = await get_workflow()
+        status = workflow.get_status()
+        status["available"] = True
+        return status
+    except Exception as e:
+        return {
+            "available": False,
+            "error": str(e)
+        }
+
+
+@app.get("/workflow/modes")
+async def workflow_modes():
+    """List available workflow modes and their descriptions."""
+    return {
+        "modes": [
+            {
+                "id": "fast",
+                "name": "Fast",
+                "description": "Keyword matching only, minimal API calls",
+                "use_case": "Simple queries, quick responses",
+                "features": ["Keyword template matching", "Basic LLM"],
+                "api_calls": 1
+            },
+            {
+                "id": "standard",
+                "name": "Standard",
+                "description": "Hybrid matching with basic transparency",
+                "use_case": "Most queries, balanced performance",
+                "features": ["Semantic + keyword matching", "Model reasoning", "Self-reflection"],
+                "api_calls": 4
+            },
+            {
+                "id": "full",
+                "name": "Full",
+                "description": "Complete transparency with tool generation",
+                "use_case": "Complex queries, debugging, novel tasks",
+                "features": ["All standard features", "Dynamic tool generation", "Complete reasoning chain"],
+                "api_calls": 8
+            },
+            {
+                "id": "debug",
+                "name": "Debug",
+                "description": "Maximum detail for troubleshooting",
+                "use_case": "Debugging, development",
+                "features": ["All features", "Detailed logging", "Alternative approaches"],
+                "api_calls": 8
+            }
+        ]
+    }
+
+
+@app.get("/workflow/thoughts/{query_id}")
+async def workflow_thoughts(query_id: str):
+    """
+    Retrieve thought process for a previous query.
+    (Requires query tracking to be implemented)
+    """
+    # This would retrieve from a cache/database
+    return {"error": "Query history not yet implemented"}
+
+
+# =============================================================================
+# LEGACY ENDPOINTS (Maintained for backwards compatibility)
+# =============================================================================
 
 @app.get("/")
 async def serve_index():
