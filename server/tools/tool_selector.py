@@ -20,7 +20,7 @@ Usage:
 import json
 from typing import List, Dict, Set, Optional
 from mcp.server.fastmcp import Context
-from .registry import mcp, register_tool, TOOL_FUNCTIONS
+from tools.registry import mcp, register_tool, TOOL_FUNCTIONS
 
 # =============================================================================
 # TOOL INDEX - Keywords mapped to tool names

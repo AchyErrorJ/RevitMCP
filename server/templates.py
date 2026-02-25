@@ -3,13 +3,32 @@ Revit MCP Templates
 ===================
 Pre-built execution templates for common Revit operations.
 Includes template matching with confidence scoring and validation.
+
+HYBRID MATCHING:
+Uses semantic vector similarity (60%) + keyword matching (25%) + param extraction (15%)
+for robust template matching that works even with natural language variations.
 """
 
 import re
 import uuid
+import logging
 from dataclasses import dataclass, field
 from typing import Dict, List, Any, Optional, Callable
 from enum import Enum
+
+logger = logging.getLogger("revitmcp.templates")
+
+# Import hybrid matcher (optional - falls back to keyword-only if unavailable)
+try:
+    from hybrid_template_matcher import (
+        HybridTemplateMatcher, 
+        HybridTemplateMatch,
+        get_hybrid_matcher
+    )
+    HYBRID_MATCHER_AVAILABLE = True
+except ImportError as e:
+    logger.warning(f"Hybrid matcher not available: {e}")
+    HYBRID_MATCHER_AVAILABLE = False
 
 
 # =============================================================================
@@ -39,10 +58,15 @@ class TemplateMatch:
     inferred_params: Dict[str, Any]  # Extracted parameter values
     alternatives: List['TemplateMatch'] = field(default_factory=list)  # Other possible matches
     validation_warnings: List[str] = field(default_factory=list)  # Pre-execution warnings
+    
+    # Hybrid matching scores (populated when using semantic matching)
+    semantic_score: float = 0.0
+    keyword_score: float = 0.0
+    param_score: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for API responses"""
-        return {
+        result = {
             "template_id": self.template_id,
             "name": self.name,
             "description": self.description,
@@ -55,6 +79,16 @@ class TemplateMatch:
             "validation_warnings": self.validation_warnings,
             "step_count": len(self.plan)
         }
+        
+        # Include hybrid scores if available
+        if self.semantic_score > 0:
+            result["semantic_score"] = round(self.semantic_score, 3)
+        if self.keyword_score > 0:
+            result["keyword_score"] = round(self.keyword_score, 3)
+        if self.param_score > 0:
+            result["param_score"] = round(self.param_score, 3)
+        
+        return result
 
 
 @dataclass
@@ -147,8 +181,15 @@ TEMPLATE_REGISTRY: Dict[str, TemplateDefinition] = {}
 
 
 def register_template(template_def: TemplateDefinition) -> None:
-    """Register a template definition in the global registry"""
+    """Register a template definition in the global registry and sync to hybrid matcher."""
     TEMPLATE_REGISTRY[template_def.id] = template_def
+    
+    # Sync to hybrid matcher if available
+    if HYBRID_MATCHER_AVAILABLE:
+        try:
+            _sync_template_to_hybrid(template_def)
+        except Exception as e:
+            logger.debug(f"Failed to sync template {template_def.id} to hybrid matcher: {e}")
 
 
 def get_template(template_id: str) -> Optional[TemplateDefinition]:
@@ -170,29 +211,149 @@ def list_templates() -> List[Dict[str, Any]]:
     ]
 
 
-def match_all_templates(query: str, variables: Dict = None) -> List[TemplateMatch]:
+# Global hybrid matcher instance (lazy-loaded)
+_hybrid_matcher = None
+
+
+def _get_hybrid_matcher() -> Optional['HybridTemplateMatcher']:
+    """Get or initialize the hybrid matcher with all registered templates."""
+    global _hybrid_matcher
+    
+    if not HYBRID_MATCHER_AVAILABLE:
+        return None
+    
+    if _hybrid_matcher is None:
+        _hybrid_matcher = get_hybrid_matcher()
+        
+        # Sync all templates from registry to hybrid matcher
+        for template_id, template_def in TEMPLATE_REGISTRY.items():
+            _hybrid_matcher.register_template(
+                template_id=template_id,
+                name=template_def.name_pattern,
+                description=template_def.description,
+                category=template_def.category,
+                triggers=template_def.triggers,
+                anti_triggers=template_def.anti_triggers,
+                param_extractors=template_def.param_extractors,
+                priority=template_def.priority
+            )
+        
+        logger.info(f"Synced {len(TEMPLATE_REGISTRY)} templates to hybrid matcher")
+    
+    return _hybrid_matcher
+
+
+def _sync_template_to_hybrid(template_def: TemplateDefinition):
+    """Sync a single template to the hybrid matcher."""
+    if HYBRID_MATCHER_AVAILABLE and _hybrid_matcher is not None:
+        _hybrid_matcher.register_template(
+            template_id=template_def.id,
+            name=template_def.name_pattern,
+            description=template_def.description,
+            category=template_def.category,
+            triggers=template_def.triggers,
+            anti_triggers=template_def.anti_triggers,
+            param_extractors=template_def.param_extractors,
+            priority=template_def.priority
+        )
+
+
+def match_all_templates(query: str, variables: Dict = None, use_hybrid: bool = True) -> List[TemplateMatch]:
     """
     Match query against all templates and return scored matches.
+    Uses hybrid (semantic + keyword) matching when available.
     Returns list sorted by score (highest first).
+    
+    Args:
+        query: User's natural language query
+        variables: Context variables for plan building
+        use_hybrid: Whether to use semantic similarity (default: True)
     """
     variables = variables or {}
-    matches = []
+    
+    # Try hybrid matching first
+    if use_hybrid and HYBRID_MATCHER_AVAILABLE:
+        try:
+            matcher = _get_hybrid_matcher()
+            if matcher:
+                return _match_with_hybrid(matcher, query, variables)
+        except Exception as e:
+            logger.warning(f"Hybrid matching failed, falling back to keyword: {e}")
+    
+    # Fall back to keyword-only matching
+    return _match_with_keywords(query, variables)
 
+
+def _match_with_hybrid(matcher, query: str, variables: Dict) -> List[TemplateMatch]:
+    """Match using hybrid semantic + keyword approach."""
+    matches = []
+    
+    # Get top-k matches from hybrid matcher
+    hybrid_matches = matcher.match_top_k(query, k=10, min_score=0.25)
+    
+    for hybrid_match in hybrid_matches:
+        template_def = TEMPLATE_REGISTRY.get(hybrid_match.template_id)
+        if not template_def:
+            continue
+        
+        # Build plan with extracted params
+        try:
+            plan = template_def.plan_builder(hybrid_match.inferred_params, variables)
+            if not plan:
+                continue
+        except Exception as e:
+            logger.warning(f"Error building plan for {hybrid_match.template_id}: {e}")
+            continue
+        
+        # Create name from pattern
+        name = template_def.name_pattern
+        for param_name, param_value in hybrid_match.inferred_params.items():
+            name = name.replace(f"{{{param_name}}}", str(param_value))
+        
+        # Map hybrid confidence to enum
+        confidence_map = {
+            "high": ConfidenceLevel.HIGH,
+            "medium": ConfidenceLevel.MEDIUM,
+            "low": ConfidenceLevel.LOW
+        }
+        
+        match = TemplateMatch(
+            template_id=hybrid_match.template_id,
+            name=name,
+            description=template_def.description,
+            plan=plan,
+            confidence=confidence_map.get(hybrid_match.confidence, ConfidenceLevel.LOW),
+            score=hybrid_match.score,
+            matched_triggers=hybrid_match.matched_triggers,
+            inferred_params=hybrid_match.inferred_params
+        )
+        match.semantic_score = hybrid_match.semantic_score  # Extra info
+        match.keyword_score = hybrid_match.keyword_score
+        match.param_score = hybrid_match.param_score
+        matches.append(match)
+    
+    return matches
+
+
+def _match_with_keywords(query: str, variables: Dict) -> List[TemplateMatch]:
+    """Fallback: Match using keyword-only approach."""
+    matches = []
+    
     for template_id, template_def in TEMPLATE_REGISTRY.items():
         # Extract parameters
         params = template_def.extract_params(query)
-
+        
         # Calculate score
         score = template_def.calculate_score(query, params)
-
+        
         # Skip if score is too low
         if score < 0.1:
             continue
-
+        
         # Get matched triggers for transparency
         query_lower = query.lower()
         matched_triggers = [t for t in template_def.triggers if t in query_lower]
-
+        
         # Build plan with extracted params
         try:
             plan = template_def.plan_builder(params, variables)
@@ -201,12 +362,12 @@ def match_all_templates(query: str, variables: Dict = None) -> List[TemplateMatc
         except Exception as e:
             print(f"   [Template] Error building plan for {template_id}: {e}")
             continue
-
+        
         # Create name from pattern
         name = template_def.name_pattern
         for param_name, param_value in params.items():
             name = name.replace(f"{{{param_name}}}", str(param_value))
-
+        
         match = TemplateMatch(
             template_id=template_id,
             name=name,
@@ -4766,6 +4927,42 @@ def _build_foundation_plan_from_params(params: Dict, variables: Dict) -> List[Di
     ]
 
 
+def get_matcher_stats() -> Dict[str, Any]:
+    """Get template matching statistics."""
+    stats = {
+        "keyword_matching": True,
+        "hybrid_matching_available": HYBRID_MATCHER_AVAILABLE,
+        "total_templates": len(TEMPLATE_REGISTRY),
+        "categories": list(set(t.category for t in TEMPLATE_REGISTRY.values()))
+    }
+    
+    if HYBRID_MATCHER_AVAILABLE and _hybrid_matcher:
+        try:
+            stats.update(_hybrid_matcher.get_stats())
+        except:
+            pass
+    
+    return stats
+
+
+def get_best_match(query: str, variables: Dict = None, use_hybrid: bool = True) -> Optional[TemplateMatch]:
+    """
+    Get the single best matching template for a query.
+    
+    Args:
+        query: User's natural language query
+        variables: Context variables
+        use_hybrid: Whether to use semantic similarity
+    
+    Returns:
+        Best match or None if no good match found
+    """
+    matches = match_all_templates(query, variables, use_hybrid)
+    return matches[0] if matches else None
+
+
 # Initialize templates on module load
 _register_templates()
 print(f"   [*] Template System: {len(TEMPLATE_REGISTRY)} templates registered")
+if HYBRID_MATCHER_AVAILABLE:
+    print(f"   [*] Hybrid matching available (semantic + keyword)")

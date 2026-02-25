@@ -9,7 +9,7 @@ from typing import List, Dict, Any, Union
 from mcp.server.fastmcp import Context
 from tools.utils import format_response, get_tool_functions_for_module, mcp_tool
 from tools.vector_store import FamilyKnowledgeBase
-from .registry import mcp, register_tool
+from tools.registry import mcp, register_tool
 
 from config import REVIT_API_URL
 

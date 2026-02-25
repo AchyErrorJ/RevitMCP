@@ -1,6 +1,6 @@
 import json
 from mcp.server.fastmcp import Context
-from .registry import mcp, register_tool
+from tools.registry import mcp, register_tool
 
 # =========================================================
 # KNOWLEDGE BASE: Correct Usage Examples

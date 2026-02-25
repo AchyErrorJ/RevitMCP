@@ -3,8 +3,9 @@ import uuid
 import logging
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 import asyncio
 import httpx
@@ -1228,6 +1229,25 @@ async def end_interview(session_id: str):
         return {"status": "ended", "session_id": session_id}
     raise HTTPException(status_code=404, detail="Interview session not found")
 
+
+# =============================================================================
+# STATIC UI FILES - Mounted last to not conflict with API routes
+# =============================================================================
+
+import os
+ui_path = os.path.join(os.path.dirname(__file__), "ui")
+
+@app.get("/")
+async def serve_index():
+    """Serve the main UI HTML file"""
+    index_file = os.path.join(ui_path, "index.html")
+    if os.path.exists(index_file):
+        return FileResponse(index_file)
+    return {"error": "UI not found"}
+
+# Mount static files directory for assets (CSS, JS, etc.)
+if os.path.exists(ui_path):
+    app.mount("/static", StaticFiles(directory=ui_path), name="static")
 
 if __name__ == "__main__":
     from logging_config import LOG_DIR

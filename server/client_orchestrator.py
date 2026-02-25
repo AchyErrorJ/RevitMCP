@@ -155,7 +155,7 @@ try:
     MEMORY_AVAILABLE = True
 except ImportError:
     MEMORY_AVAILABLE = False
-    print("⚠️ LLM memory module not available")
+    logger.warning("LLM memory module not available")
     def get_memory(): return None
     def remember(*args, **kwargs): pass
     def recall_context(): return ""
@@ -166,7 +166,7 @@ try:
     SLOT_FILLER_AVAILABLE = True
 except ImportError:
     SLOT_FILLER_AVAILABLE = False
-    print("⚠️ Slot filler module not available")
+    logger.warning("Slot filler module not available")
     def parse_llm_output(x): return []
     def get_slot_prompt(x=None): return ""
 
@@ -406,21 +406,16 @@ class PlanExecutor:
         """
         if discovery_data:
             self._populate_variables_from_discovery(discovery_data)
-<<<<<<< HEAD
 
         # Create execution state for tracking
         execution_state = ExecutionState.create(template_name, plan)
         execution_state.start()
         execution_state.variables_snapshot = dict(self.variables)
 
-        print(f"📊 Execution {execution_state.execution_id}: Starting with {len(self.variables)} variables")
+        logger.info(f"Execution {execution_state.execution_id}: Starting with {len(self.variables)} variables: {list(self.variables.keys())}")
         self._broadcast_execution_event("execution_start", execution_state)
 
-=======
-        
-        logger.info(f"Starting with {len(self.variables)} variables: {list(self.variables.keys())}")
-        
->>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
+
         results = []
 
         for i, step in enumerate(plan):
@@ -436,8 +431,7 @@ class PlanExecutor:
                     step['args'] = step['arguments']
 
             if not isinstance(step, dict) or 'tool' not in step:
-<<<<<<< HEAD
-                print(f"   ❌ MALFORMED STEP [{i}]: {step}")
+                logger.error(f"MALFORMED STEP [{i}]: {step}")
                 step_result = StepResult(
                     step_number=i + 1,
                     tool="unknown",
@@ -447,40 +441,31 @@ class PlanExecutor:
                     error="Malformed step definition"
                 )
                 execution_state.complete_step(step_result)
-=======
-                logger.error(f"MALFORMED STEP [{i}]: {step}")
->>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
                 continue
 
             tool_name = step['tool']
             logger.info(f"Step {i+1}/{len(plan)}: {tool_name}")
-<<<<<<< HEAD
             self._broadcast_execution_event("step_start", execution_state, {
                 "step": i + 1,
                 "tool": tool_name,
                 "total_steps": len(plan)
             })
-=======
->>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
+
 
             # SPECIAL HANDLING: use_template directive
             if tool_name == "use_template":
                 template_key = step.get('args', {}).get('template_key') or step.get('template_key')
                 if template_key:
                     logger.debug(f"Executing template: {template_key}")
-<<<<<<< HEAD
-=======
                     # Get the template plan and execute it
->>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
+
                     available_templates = self._get_available_templates(str(step.get('context', user_query)))
                     for tmpl in available_templates:
                         if tmpl["key"] == template_key or tmpl["name"] == template_key:
                             template_plan = tmpl["template"].get("plan", [])
                             logger.info(f"Executing {len(template_plan)} steps from template: {tmpl['name']}")
-<<<<<<< HEAD
-=======
                             # Execute each template step
->>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
+
                             for tmpl_step in template_plan:
                                 tmpl_tool = tmpl_step.get('tool')
                                 tmpl_args = self._resolve_variables(tmpl_step.get('args', {}))
@@ -568,10 +553,11 @@ class PlanExecutor:
                 "duration_ms": step_duration_ms,
                 "created_elements": created_ids
             })
-<<<<<<< HEAD
 
-            status_icon = '✅' if not step_failed else '⚠️'
-            print(f"   {status_icon} Step {i+1} complete ({step_duration_ms}ms)")
+            if not step_failed:
+                logger.info(f"Step {i+1} complete ({step_duration_ms}ms)")
+            else:
+                logger.warning(f"Step {i+1} may have issues ({step_duration_ms}ms)")
 
             self._broadcast_execution_event("step_complete", execution_state, {
                 "step": i + 1,
@@ -589,20 +575,13 @@ class PlanExecutor:
                 except:
                     pass
 
-=======
-            
-            if not step_failed:
-                logger.info("Complete")
-            else:
-                logger.warning("May have issues")
-        
->>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
+
         success_count = sum(1 for r in results if r["success"])
         overall_success = success_count > 0
 
         # Handle rollback on failure if enabled
         if enable_rollback and not overall_success and execution_state.all_created_elements:
-            print(f"\n🔄 Rolling back {len(execution_state.all_created_elements)} created elements...")
+            logger.info(f"Rolling back {len(execution_state.all_created_elements)} created elements")
             self._rollback_elements(execution_state.all_created_elements)
             execution_state.mark_rolled_back()
 
@@ -655,10 +634,10 @@ class PlanExecutor:
                 "element_ids": element_ids,
                 "force": True
             })
-            print(f"   🗑️ Rollback result: {result}")
+            logger.info(f"Rollback result: {result}")
             return result
         except Exception as e:
-            print(f"   ❌ Rollback failed: {e}")
+            logger.error(f"Rollback failed: {e}")
             return {"status": "error", "message": str(e)}
 
     def _broadcast_execution_event(self, event_type: str, state: ExecutionState,
@@ -678,11 +657,12 @@ class PlanExecutor:
         if extra_data:
             event_data.update(extra_data)
 
-        # Print for console logging
+        # Log for console
         if event_type == "execution_start":
-            print(f"📍 Execution {state.execution_id} started: {state.template_name}")
+            logger.info(f"Execution {state.execution_id} started: {state.template_name}")
         elif event_type == "execution_complete":
-            print(f"🏁 Execution {state.execution_id} {state.status.value}: {state.duration_ms}ms")
+            logger.info(f"Execution {state.execution_id} {state.status.value}: {state.duration_ms}ms")
+
 
     def _summarize_result(self, tool_name: str, result: Any) -> str:
         """Create a brief summary of a tool result for memory."""
@@ -2831,7 +2811,6 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
                     "execution_results": result
                 }
 
-<<<<<<< HEAD
             logger.info(f"FAST PATH: Using template '{template['name']}'")
             self.executor._populate_variables_from_discovery(discovery_data)
 
@@ -2857,12 +2836,9 @@ HOUSE: width=40 depth=30 bedrooms=2 bathrooms=1
                 "execution_results": result
             }
 
-        # STEP 4: LLM planning
+        # STEP 4: LLM planning (no template match)
         logger.info("PHASE 2: LLM Plan Creation")
-=======
-        # STEP 4: No template match - LLM planning with structured constraints
-        logger.info("PHASE 2: LLM Plan Creation (NO TEMPLATE MATCH)")
->>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
+
         plan = await self._try_get_structured_plan(user_query, discovery_data)
 
         if plan:
@@ -2925,9 +2901,6 @@ User Request: {user_query}
 Available Variables (USE THESE in commands):
 {variables_str}
 
-<<<<<<< HEAD
-Fill in the command(s) to accomplish this request:
-=======
 YOUR TASK - Create a JSON execution plan:
 
 RULES:
@@ -2954,7 +2927,7 @@ Example:
 ]
 
 Your JSON plan:
->>>>>>> e88e6d0 (Improve orchestrator command detection and add QBD escape handling)
+
 """
 
         reply = await self.lm_client.generate_plan(self.PLANNER_SYSTEM_PROMPT, planning_prompt)
@@ -2964,26 +2937,15 @@ Your JSON plan:
             try:
                 plan = parse_llm_output(reply)
                 if plan and len(plan) > 0:
-                    print(f"   ✅ Got structured plan with {len(plan)} steps (slot format)")
+                    logger.info(f"Got structured plan with {len(plan)} steps (slot format)")
                     return plan
             except Exception as e:
-                print(f"   ⚠️ Slot parse error: {e}")
+                logger.warning(f"Slot parse error: {e}")
 
         # Fallback: try JSON extraction (for backward compatibility)
         try:
             json_match = re.search(r'\[[\s\S]*\]', reply)
             if json_match:
-<<<<<<< HEAD
-                plan = json.loads(json_match.group())
-                if isinstance(plan, list) and len(plan) > 0:
-                    if all(isinstance(s, dict) and "tool" in s for s in plan):
-                        print(f"   ✅ Got structured plan with {len(plan)} steps (JSON format)")
-                        return plan
-        except json.JSONDecodeError as e:
-            print(f"   ⚠️ JSON parse error: {e}")
-
-        print(f"   ⚠️ Could not parse plan from: {reply[:100]}...")
-=======
                 parsed = json.loads(json_match.group())
 
                 # Handle template usage
@@ -3009,12 +2971,8 @@ Your JSON plan:
         except json.JSONDecodeError as e:
             logger.warning(f"JSON parse error: {e}")
 
-<<<<<<< HEAD
-        print("   ⚠️ Could not parse structured plan")
->>>>>>> e88e6d0 (Improve orchestrator command detection and add QBD escape handling)
-=======
         logger.warning("Could not parse structured plan")
->>>>>>> e40e2ce (Convert orchestrator to structured logging, add unit tests and CI pipeline)
+
         return None
 
     def _get_available_templates(self, user_query: str) -> List[Dict]:

@@ -3,7 +3,7 @@ import json
 import logging
 from typing import List, Optional, Union, Any
 from mcp.server.fastmcp import Context
-from .registry import mcp, register_tool
+from tools.registry import mcp, register_tool
 
 from config import REVIT_API_URL
 

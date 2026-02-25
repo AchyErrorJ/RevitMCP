@@ -15,7 +15,7 @@ import json
 import re
 from typing import Optional, Dict, Any, List
 from mcp.server.fastmcp import Context
-from .registry import mcp, register_tool
+from tools.registry import mcp, register_tool
 
 from config import REVIT_API_URL
 

@@ -6,3 +6,23 @@ pydantic>=2.5.0
 sse-starlette>=1.8.0
 python-dotenv>=1.0.0
 pyinstaller>=6.3.0
+
+# Hugging Face Integration
+huggingface-hub[hf_transfer]>=0.25.0
+
+# Optional: Google Gemini support
+google-generativeai>=0.8.0
+
+# Optional: MCP SDK
+mcp>=1.0.0
+
+# Optional: LangChain/LangGraph (for advanced workflows)
+langchain>=0.3.0
+langgraph>=0.2.0
+
+# Optional: SmolAgents (Hugging Face agents)
+smolagents>=1.0.0
+
+# Vector embeddings for hybrid template matching
+sentence-transformers>=2.2.0
+qdrant-client>=1.7.0

@@ -2,7 +2,7 @@ import httpx
 import json
 from typing import List, Optional, Union, Any
 from mcp.server.fastmcp import Context
-from .registry import mcp, register_tool
+from tools.registry import mcp, register_tool
 
 from config import REVIT_API_URL
 
@@ -518,7 +518,7 @@ async def analyze_photo_for_family(
         Analysis with object_type, category, proportions, solids, voids, and features.
     """
     # Import here to avoid circular imports
-    from ..photo_to_family_processor import PhotoToFamilyProcessor
+    from photo_to_family_processor import PhotoToFamilyProcessor
 
     processor = PhotoToFamilyProcessor()
     images = [{"data": image_base64, "view": view}]
@@ -561,8 +561,8 @@ async def create_parametric_family_from_photo(
         Result with family creation status and created element IDs.
     """
     # Import here to avoid circular imports
-    from ..photo_to_family_processor import PhotoToFamilyProcessor
-    from ..family_builder import ParametricFamilyBuilder
+    from photo_to_family_processor import PhotoToFamilyProcessor
+    from family_builder import ParametricFamilyBuilder
     import asyncio
 
     # Step 1: Analyze photo
@@ -615,7 +615,7 @@ async def analyze_multiple_photos_for_family(
     Returns:
         Combined analysis from all views with improved accuracy.
     """
-    from ..photo_to_family_processor import PhotoToFamilyProcessor
+    from photo_to_family_processor import PhotoToFamilyProcessor
 
     processor = PhotoToFamilyProcessor()
 

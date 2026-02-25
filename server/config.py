@@ -43,9 +43,11 @@ ALLOWED_ORIGINS = [
     f"http://localhost:{SERVER_PORT}",
     f"http://localhost:{REVIT_PORT}",
     f"http://localhost:{ENHANCER_PORT}",
+    f"http://localhost:8080",  # UI dev server
     f"http://127.0.0.1:{SERVER_PORT}",
     f"http://127.0.0.1:{REVIT_PORT}",
     f"http://127.0.0.1:{ENHANCER_PORT}",
+    f"http://127.0.0.1:8080",  # UI dev server
     "http://localhost",
     "http://127.0.0.1",
 ]
@@ -72,7 +74,17 @@ def _get_lmstudio_model():
     return "qwen2.5-0.5b-instruct"
 
 DEFAULT_CONFIG = {
-    "llm_provider": "lmstudio",
+    "llm_provider": "huggingface",
+    "huggingface": {
+        "api_key_env": "HF_TOKEN",
+        "model": "Qwen/Qwen2.5-72B-Instruct",
+        "provider": "nebius",
+        "fallback_models": [
+            "Qwen/Qwen3-30B-A3B",
+            "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+            "Qwen/Qwen2.5-32B-Instruct"
+        ]
+    },
     "claude": {
         "api_key_env": "ANTHROPIC_API_KEY",
         "model_sonnet": "claude-sonnet-4-20250514",

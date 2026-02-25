@@ -15,8 +15,8 @@ import httpx
 import json
 from typing import List, Optional, Dict, Any
 from mcp.server.fastmcp import Context
-from .registry import mcp, register_tool
-from .error_helpers import format_error_response, ErrorCategory
+from tools.registry import mcp, register_tool
+from tools.error_helpers import format_error_response, ErrorCategory
 
 from config import REVIT_API_URL
 

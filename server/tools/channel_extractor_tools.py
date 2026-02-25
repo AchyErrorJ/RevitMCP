@@ -3,7 +3,7 @@ import json
 import sys
 import os
 from mcp.server.fastmcp import Context
-from .registry import mcp, register_tool
+from tools.registry import mcp, register_tool
 
 # Import channel_extractor from parent directory
 try:

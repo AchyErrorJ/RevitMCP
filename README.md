@@ -11,8 +11,20 @@ Natural language control of Autodesk Revit through an AI-powered MCP (Model Cont
        |
  Python MCP Server (FastAPI)    <-- AI orchestrator on port 8001
        |
- AI Provider (Claude / Gemini / LM Studio)
+ AI Provider (Hugging Face / Claude / Gemini / LM Studio)
+         ↑
+    Auto-fallback chain:
+    1. Hugging Face Inference API (primary)
+    2. LM Studio (local fallback)
+    3. Claude/Gemini (cloud fallback)
 ```
+
+**RevitMCP_core** is a Revit add-in that exposes the Revit API over HTTP. The **Python server** receives natural language queries, detects intent via templates and workflow chains, builds execution plans, and sends commands to Revit through the add-in.
+
+The new **Adaptive Orchestrator** supports multiple LLM providers with automatic fallback:
+- **Hugging Face** (primary): Fast inference, 500k+ models, native tool calling
+- **LM Studio** (fallback): Local models, privacy, offline capable
+- **Claude/Gemini** (fallback): Cloud providers, high capability
 
 **RevitMCP_core** is a Revit add-in that exposes the Revit API over HTTP. The **Python server** receives natural language queries, detects intent via templates and workflow chains, builds execution plans, and sends commands to Revit through the add-in.
 
@@ -22,7 +34,7 @@ Natural language control of Autodesk Revit through an AI-powered MCP (Model Cont
 - **Autodesk Revit 2024, 2025, or 2026**
 - **Python 3.10 - 3.12** (PyTorch compatibility)
 - **.NET SDK 8.0+** (to build the C# add-in)
-- **One of:** Claude API key, Google Gemini API key, or LM Studio running locally
+- **One of:** Hugging Face token (recommended), Claude API key, Google Gemini API key, or LM Studio running locally
 
 ## Quick Install
 
@@ -69,6 +81,22 @@ Flags:
    ```
 
 4. **Configure your AI provider** — edit `%APPDATA%\RevitMCP\llm_config.json`:
+   
+   **Option A: Hugging Face (Recommended - fast, reliable, cost-effective)**
+   ```json
+   {
+     "llm_provider": "huggingface",
+     "huggingface": {
+       "api_key_env": "HF_TOKEN",
+       "model": "Qwen/Qwen2.5-72B-Instruct",
+       "provider": "nebius"
+     }
+   }
+   ```
+   Set the environment variable: `set HF_TOKEN=hf_your_token`
+   Get your token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens)
+   
+   **Option B: Claude**
    ```json
    {
      "llm_provider": "claude",
@@ -76,6 +104,14 @@ Flags:
    }
    ```
    Set the environment variable: `set ANTHROPIC_API_KEY=sk-ant-...`
+   
+   **Option C: LM Studio (Local)**
+   ```json
+   {
+     "llm_provider": "lmstudio"
+   }
+   ```
+   Start LM Studio with a model loaded on port 1234.
 
 5. **Start the server:**
    ```
@@ -112,6 +148,7 @@ All configuration is via environment variables (with sensible defaults):
 | `REVITMCP_HOST` | `localhost` | Host for all services |
 | `REVITMCP_AUTH_TOKEN` | *(empty)* | Shared secret for server authentication (recommended) |
 | `REVITMCP_CORS_ORIGINS` | *(empty)* | Additional CORS origins (comma-separated) |
+| `HF_TOKEN` | — | Hugging Face API token (recommended) |
 | `ANTHROPIC_API_KEY` | — | Claude API key |
 | `GOOGLE_API_KEY` | — | Google Gemini API key |
 
@@ -128,6 +165,8 @@ RevitMCP/
     server.py               FastAPI entry point (port 8001)
     config.py               Centralized configuration
     client_orchestrator.py  Intent detection and plan execution
+    adaptive_orchestrator.py Multi-provider orchestrator (HF/LM/Cloud)
+    hf_orchestrator.py      Hugging Face Inference integration
     templates.py            Pre-built workflow templates
     workflow_chains.py      Multi-phase compound workflows
     qbd_session.py          Question-Based Design sessions
@@ -138,6 +177,8 @@ RevitMCP/
       physics_tools.py        Structural/thermal analysis
       family_editor_tools.py  Parametric family creation
       ...
+    examples/               Usage examples
+      hf_example.py           Hugging Face integration demo
     tests/                  Integration test suite
   scripts/                Installation scripts
     install.ps1             Automated installer

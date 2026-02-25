@@ -7,11 +7,11 @@ These tools enable creating stairs, landings, and railings in Revit.
 import json
 from typing import List, Optional, Union
 from mcp.server.fastmcp import Context
-from .registry import mcp, register_tool
+from tools.registry import mcp, register_tool
 
 # Import shared helpers
 try:
-    from .geometry_tools import revit_post, revit_get, format_response
+    from tools.geometry_tools import revit_post, revit_get, format_response
 except ImportError:
     from geometry_tools import revit_post, revit_get, format_response
 

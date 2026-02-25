@@ -11,11 +11,9 @@ import base64
 import io
 from typing import List, Dict, Optional, Any
 from mcp.server.fastmcp import Context
-from .registry import mcp, register_tool
+from tools.registry import mcp, register_tool
 
 # Import physics modules
-import sys
-sys.path.insert(0, '..')
 from physics import (
     # Analyzers
     StructuralAnalyzer,
