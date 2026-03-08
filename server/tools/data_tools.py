@@ -153,8 +153,17 @@ async def list_levels(ctx: Context = None) -> str:
 @register_tool
 async def delete_element(element_id: str, ctx: Context = None) -> str:
     """Deletes an element from the model."""
-    payload = {"element_id": str(element_id)}
-    response = await revit_post("/delete_element/", payload, ctx)
+    # Revit expects element_ids as array
+    payload = {"element_ids": [str(element_id)]}
+    response = await revit_post("/delete_elements/", payload, ctx)
+    return format_response(response)
+
+@mcp.tool()
+@register_tool
+async def delete_elements(element_ids: List[str], ctx: Context = None) -> str:
+    """Deletes multiple elements from the model."""
+    payload = {"element_ids": [str(eid) for eid in element_ids]}
+    response = await revit_post("/delete_elements/", payload, ctx)
     return format_response(response)
 
 @mcp.tool()
