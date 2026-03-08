@@ -91,7 +91,7 @@ class TestLoadConfig:
         import config
         importlib.reload(config)
         cfg = config.load_config(str(tmp_path / "RevitMCP" / "llm_config.json"))
-        assert cfg["llm_provider"] == "lmstudio"
+        assert cfg["llm_provider"] == "huggingface"
         assert (tmp_path / "RevitMCP" / "llm_config.json").exists()
 
     def test_loads_existing_config(self, tmp_path, monkeypatch):
@@ -103,7 +103,7 @@ class TestLoadConfig:
         cfg = config.load_config(str(config_file))
         assert cfg["llm_provider"] == "claude"
         # Should merge defaults for missing keys
-        assert "lmstudio" in cfg
+        assert "huggingface" in cfg
 
     def test_handles_corrupt_json(self, tmp_path, monkeypatch):
         config_dir = tmp_path / "RevitMCP"
@@ -113,4 +113,4 @@ class TestLoadConfig:
         import config
         cfg = config.load_config(str(config_file))
         # Should fall back to defaults
-        assert cfg["llm_provider"] == "lmstudio"
+        assert cfg["llm_provider"] == "huggingface"

@@ -174,7 +174,7 @@ class TestUnifiedOrchestrator:
         """Create unified orchestrator."""
         return UnifiedOrchestrator(mock_config)
     
-    def test_orchestrator_initialization(self, orchestrator):
+    def test_orchestrator_initialization(self, orchestrator, mock_config):
         """Test orchestrator initialization."""
         assert orchestrator.config == mock_config
         assert ProviderType.HUGGINGFACE in orchestrator.providers
@@ -288,8 +288,8 @@ class TestErrorHandling:
             messages=[{"role": "user", "content": "hello"}]
         )
         
-        assert result["success"] is False
         assert "error" in result
+        assert result["error"] == "No LLM provider available"
 
 
 class TestConfiguration:

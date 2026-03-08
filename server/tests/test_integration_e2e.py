@@ -273,35 +273,36 @@ class TestErrorScenarios:
 
 class TestConfigurationScenarios:
     """Test different configuration scenarios."""
-    
+
     def test_hf_only_config(self):
         """Test with only HF configured."""
+        from hf_orchestrator import UnifiedOrchestrator, ProviderType
         config = {
             "llm_provider": "huggingface",
             "huggingface": {"api_key": "test"}
         }
-        
-        from hf_orchestrator import UnifiedOrchestrator
+
         orchestrator = UnifiedOrchestrator(config)
-        
+
         assert ProviderType.HUGGINGFACE in orchestrator.providers
         assert ProviderType.LM_STUDIO not in orchestrator.providers
-    
+
     def test_lmstudio_only_config(self):
         """Test with only LM Studio configured."""
+        from hf_orchestrator import UnifiedOrchestrator, ProviderType
         config = {
             "llm_provider": "lmstudio",
             "lmstudio": {"base_url": "http://localhost:1234/v1"}
         }
-        
-        from hf_orchestrator import UnifiedOrchestrator
+
         orchestrator = UnifiedOrchestrator(config)
-        
+
         assert ProviderType.LM_STUDIO in orchestrator.providers
         assert ProviderType.HUGGINGFACE not in orchestrator.providers
-    
+
     def test_all_providers_config(self):
         """Test with all providers configured."""
+        from hf_orchestrator import UnifiedOrchestrator, ProviderType
         config = {
             "llm_provider": "huggingface",
             "huggingface": {"api_key": "hf_test"},
@@ -309,10 +310,9 @@ class TestConfigurationScenarios:
             "claude": {"api_key_env": "ANTHROPIC_API_KEY"},
             "gemini": {"api_key_env": "GOOGLE_API_KEY"}
         }
-        
-        from hf_orchestrator import UnifiedOrchestrator
+
         orchestrator = UnifiedOrchestrator(config)
-        
+
         assert len(orchestrator.providers) == 4
         assert ProviderType.HUGGINGFACE in orchestrator.providers
         assert ProviderType.LM_STUDIO in orchestrator.providers
