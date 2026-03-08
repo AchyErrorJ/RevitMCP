@@ -1,0 +1,129 @@
+<Window x:Class="AriA.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AriA Settings"
+        Height="400" Width="450"
+        WindowStartupLocation="CenterScreen"
+        Background="#1E1E1E"
+        ResizeMode="NoResize">
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Title -->
+        <TextBlock Grid.Row="0"
+                  Text="AriA Settings"
+                  Foreground="White"
+                  FontSize="18"
+                  FontWeight="SemiBold"
+                  Margin="0,0,0,20"/>
+
+        <!-- Settings -->
+        <StackPanel Grid.Row="1" Spacing="15">
+            <!-- Gateway URL -->
+            <StackPanel>
+                <TextBlock Text="Gateway URL"
+                          Foreground="#808080"
+                          FontSize="12"
+                          Margin="0,0,0,5"/>
+                <TextBox Text="{Binding GatewayUrl}"
+                        Background="#3C3C3C"
+                        Foreground="White"
+                        BorderThickness="1"
+                        BorderBrush="#555555"
+                        Padding="8"
+                        FontSize="13"/>
+            </StackPanel>
+
+            <!-- RevitMCP URL -->
+            <StackPanel>
+                <TextBlock Text="RevitMCP URL"
+                          Foreground="#808080"
+                          FontSize="12"
+                          Margin="0,0,0,5"/>
+                <TextBox Text="{Binding RevitMcpUrl}"
+                        Background="#3C3C3C"
+                        Foreground="White"
+                        BorderThickness="1"
+                        BorderBrush="#555555"
+                        Padding="8"
+                        FontSize="13"/>
+            </StackPanel>
+
+            <!-- Session ID -->
+            <StackPanel>
+                <TextBlock Text="Session ID"
+                          Foreground="#808080"
+                          FontSize="12"
+                          Margin="0,0,0,5"/>
+                <TextBox Text="{Binding SessionId}"
+                        Background="#3C3C3C"
+                        Foreground="White"
+                        BorderThickness="1"
+                        BorderBrush="#555555"
+                        Padding="8"
+                        FontSize="13"/>
+            </StackPanel>
+
+            <!-- Language -->
+            <StackPanel>
+                <TextBlock Text="Language"
+                          Foreground="#808080"
+                          FontSize="12"
+                          Margin="0,0,0,5"/>
+                <ComboBox SelectedItem="{Binding Language}"
+                         Background="#3C3C3C"
+                         Foreground="White"
+                         BorderThickness="1"
+                         BorderBrush="#555555"
+                         Padding="8">
+                    <ComboBoxItem Content="en" IsSelected="True"/>
+                    <ComboBoxItem Content="fr"/>
+                    <ComboBoxItem Content="es"/>
+                    <ComboBoxItem Content="de"/>
+                </ComboBox>
+            </StackPanel>
+
+            <!-- Toggles -->
+            <CheckBox Content="Auto-connect on startup"
+                     IsChecked="{Binding AutoConnect}"
+                     Foreground="White"
+                     Margin="0,10,0,0"/>
+
+            <CheckBox Content="Show tool calls in chat"
+                     IsChecked="{Binding ShowToolCalls}"
+                     Foreground="White"/>
+
+            <CheckBox Content="Enable selection awareness"
+                     IsChecked="{Binding SelectionAwareness}"
+                     Foreground="White"/>
+        </StackPanel>
+
+        <!-- Buttons -->
+        <StackPanel Grid.Row="2"
+                   Orientation="Horizontal"
+                   HorizontalAlignment="Right"
+                   Margin="0,20,0,0">
+            <Button Content="Save"
+                   Click="OnSaveClick"
+                   Background="#007ACC"
+                   Foreground="White"
+                   BorderThickness="0"
+                   Padding="25,10"
+                   Margin="0,0,10,0"
+                   FontWeight="SemiBold"/>
+
+            <Button Content="Cancel"
+                   Click="OnCancelClick"
+                   Background="Transparent"
+                   Foreground="#808080"
+                   BorderThickness="1"
+                   BorderBrush="#555555"
+                   Padding="20,10"/>
+        </StackPanel>
+    </Grid>
+</Window>
