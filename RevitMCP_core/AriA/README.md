@@ -5,6 +5,7 @@ AI-powered assistant integrated directly into Autodesk Revit.
 ## Features
 
 - 🤖 **Natural Language Commands** - Describe what you want in plain language
+- 🎤 **Voice Input** - Speak your commands instead of typing
 - 🏗️ **Model Creation** - Create walls, doors, windows, rooms with AI
 - 📐 **Documentation** - Generate sheets, schedules, dimensions
 - 🔄 **Real-time Streaming** - See AI responses as they're generated
@@ -13,10 +14,28 @@ AI-powered assistant integrated directly into Autodesk Revit.
 
 ## Requirements
 
-- Revit 2022 or later
+- Revit 2026
 - .NET Framework 4.8
+- Windows Speech Recognition (for voice input)
 - OpenClaw Gateway running (local or remote)
 - RevitMCP Server running
+
+## Voice Input
+
+AriA includes voice input powered by Windows Speech Recognition:
+
+1. Click the 🎤 microphone button
+2. Speak your command
+3. Text appears in the input box
+4. Message auto-sends after a brief pause
+
+**Voice Commands Examples:**
+- "Create a wall from zero zero to fifty zero"
+- "Add door on this wall"
+- "Show me all rooms"
+- "Delete selected elements"
+
+**Note:** Voice input requires Windows Speech Recognition to be set up in Windows Settings.
 
 ## Installation
 

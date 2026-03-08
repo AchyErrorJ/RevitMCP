@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AriA.WebSocket;
+using AriA.Voice;
 
 namespace AriA.Panels
 {
@@ -17,6 +18,7 @@ namespace AriA.Panels
     public partial class ChatPanelDockable : DockablePane, INotifyPropertyChanged
     {
         private GatewayClient _client;
+        private VoiceInputService _voiceService;
         private Dispatcher _dispatcher;
         private StringBuilder _streamBuilder;
 
@@ -34,6 +36,7 @@ namespace AriA.Panels
             DataContext = ViewModel;
 
             InitializeClient();
+            InitializeVoice();
         }
 
         private void InitializeClient()
@@ -80,6 +83,70 @@ namespace AriA.Panels
 
             // Auto-connect
             _ = _client.ConnectAsync();
+        }
+
+        private void InitializeVoice()
+        {
+            _voiceService = new VoiceInputService();
+
+            _voiceService.OnSpeechRecognized += (text) => _dispatcher.Invoke(() =>
+            {
+                ViewModel.InputText = text;
+                // Auto-send after a brief delay
+                _ = AutoSendAfterDelay(text);
+            });
+
+            _voiceService.OnSpeechHypothesized += (text) => _dispatcher.Invoke(() =>
+            {
+                ViewModel.VoiceStatus = $"Hearing: {text}";
+            });
+
+            _voiceService.OnListeningStarted += () => _dispatcher.Invoke(() =>
+            {
+                ViewModel.IsListening = true;
+                ViewModel.VoiceStatus = "Listening...";
+                ViewModel.VoiceStatusVisibility = Visibility.Visible;
+                ViewModel.MicIconColor = Brushes.LimeGreen;
+            });
+
+            _voiceService.OnListeningStopped += () => _dispatcher.Invoke(() =>
+            {
+                ViewModel.IsListening = false;
+                ViewModel.VoiceStatus = "";
+                ViewModel.VoiceStatusVisibility = Visibility.Collapsed;
+                ViewModel.MicIconColor = Brushes.White;
+            });
+
+            _voiceService.OnError += (error) => _dispatcher.Invoke(() =>
+            {
+                AddSystemMessage($"Voice error: {error}");
+                ViewModel.IsListening = false;
+            });
+
+            // Update ViewModel with voice availability
+            ViewModel.VoiceAvailable = _voiceService.IsAvailable;
+        }
+
+        private async Task AutoSendAfterDelay(string text)
+        {
+            await Task.Delay(800); // Brief pause to let user see what was recognized
+            if (!string.IsNullOrWhiteSpace(text) && ViewModel.InputText == text)
+            {
+                SendMessage(text);
+                ViewModel.InputText = "";
+            }
+        }
+
+        public void ToggleVoice()
+        {
+            if (_voiceService?.IsAvailable == true)
+            {
+                _voiceService.ToggleListening();
+            }
+            else
+            {
+                AddSystemMessage("Voice input not available. Please install Windows Speech Recognition.");
+            }
         }
 
         public void SendMessage(string text)
@@ -229,7 +296,12 @@ namespace AriA.Panels
         private string _inputText;
         private string _connectionStatus = "Disconnected";
         private Brush _connectionStatusColor = Brushes.Red;
+        private Brush _micIconColor = Brushes.White;
         private int _selectionCount;
+        private bool _isListening;
+        private bool _voiceAvailable;
+        private string _voiceStatus;
+        private Visibility _voiceStatusVisibility = Visibility.Collapsed;
 
         public string InputText
         {
@@ -249,15 +321,46 @@ namespace AriA.Panels
             set { _connectionStatusColor = value; RaisePropertyChanged(); }
         }
 
+        public Brush MicIconColor
+        {
+            get => _micIconColor;
+            set { _micIconColor = value; RaisePropertyChanged(); }
+        }
+
         public int SelectionCount
         {
             get => _selectionCount;
             set { _selectionCount = value; RaisePropertyChanged(); }
         }
 
+        public bool IsListening
+        {
+            get => _isListening;
+            set { _isListening = value; RaisePropertyChanged(); }
+        }
+
+        public bool VoiceAvailable
+        {
+            get => _voiceAvailable;
+            set { _voiceAvailable = value; RaisePropertyChanged(); }
+        }
+
+        public string VoiceStatus
+        {
+            get => _voiceStatus;
+            set { _voiceStatus = value; RaisePropertyChanged(); }
+        }
+
+        public Visibility VoiceStatusVisibility
+        {
+            get => _voiceStatusVisibility;
+            set { _voiceStatusVisibility = value; RaisePropertyChanged(); }
+        }
+
         public ICommand SendMessageCommand { get; }
         public ICommand ClearChatCommand { get; }
         public ICommand OpenSettingsCommand { get; }
+        public ICommand ToggleVoiceCommand { get; }
 
         public ChatViewModel(ChatPanelDockable panel)
         {
@@ -279,6 +382,11 @@ namespace AriA.Panels
                 var window = new SettingsWindow();
                 window.ShowDialog();
             });
+
+            ToggleVoiceCommand = new RelayCommand(_ =>
+            {
+                _panel.ToggleVoice();
+            }, _ => VoiceAvailable);
         }
 
         public event PropertyChangedEventHandler PropertyChanged;

@@ -107,17 +107,50 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <TextBox Grid.Row="0"
-                        Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
-                        Background="#3C3C3C"
-                        Foreground="White"
-                        BorderThickness="0"
-                        Padding="10"
-                        TextWrapping="Wrap"
-                        AcceptsReturn="False"
-                        VerticalContentAlignment="Center"
-                        FontSize="13"
-                        KeyDown="OnInputKeyDown"/>
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBox Grid.Column="0"
+                            Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
+                            Background="#3C3C3C"
+                            Foreground="White"
+                            BorderThickness="0"
+                            Padding="10"
+                            TextWrapping="Wrap"
+                            AcceptsReturn="False"
+                            VerticalContentAlignment="Center"
+                            FontSize="13"
+                            KeyDown="OnInputKeyDown"/>
+
+                    <!-- Voice Input Button -->
+                    <Button Grid.Column="1"
+                           x:Name="VoiceButton"
+                           Command="{Binding ToggleVoiceCommand}"
+                           Background="Transparent"
+                           BorderThickness="0"
+                           Padding="10"
+                           Margin="5,0,0,0"
+                           ToolTip="Voice Input (Click to speak)">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="🎤"
+                                      FontSize="18"
+                                      x:Name="MicIcon"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <!-- Voice Status -->
+                <TextBlock Grid.Row="0"
+                          Text="{Binding VoiceStatus}"
+                          Foreground="#569CD6"
+                          FontSize="11"
+                          Margin="10,0,50,0"
+                          VerticalAlignment="Bottom"
+                          HorizontalAlignment="Left"
+                          Visibility="{Binding VoiceStatusVisibility}"/>
 
                 <StackPanel Grid.Row="1"
                            Orientation="Horizontal"

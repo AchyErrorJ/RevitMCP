@@ -11,14 +11,14 @@
     <Description>AriA - Assistant pour Revit IA</Description>
   </PropertyGroup>
 
-  <!-- Revit API References (adjust paths for your Revit version) -->
+  <!-- Revit API References (Revit 2026) -->
   <ItemGroup>
     <Reference Include="RevitAPI">
-      <HintPath>C:\Program Files\Autodesk\Revit 2024\RevitAPI.dll</HintPath>
+      <HintPath>C:\Program Files\Autodesk\Revit 2026\RevitAPI.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="RevitAPIUI">
-      <HintPath>C:\Program Files\Autodesk\Revit 2024\RevitAPIUI.dll</HintPath>
+      <HintPath>C:\Program Files\Autodesk\Revit 2026\RevitAPIUI.dll</HintPath>
       <Private>False</Private>
     </Reference>
   </ItemGroup>
@@ -41,6 +41,11 @@
     <PackageReference Include="System.Text.Json" Version="8.0.0" />
   </ItemGroup>
 
+  <!-- Voice input requires System.Speech -->
+  <ItemGroup>
+    <Reference Include="System.Speech" />
+  </ItemGroup>
+
   <!-- Add-in manifest -->
   <ItemGroup>
     <Content Include="AriA.addin">
@@ -51,8 +56,8 @@
   <!-- Copy to Revit add-ins folder on build (optional) -->
   <Target Name="CopyToAddinsFolder" AfterTargets="Build">
     <Message Text="Copying AriA to Revit add-ins folder..." Importance="high" />
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(AppData)\Autodesk\Revit\Addins\2024\" />
-    <Copy SourceFiles="$(TargetDir)AriA.addin" DestinationFolder="$(AppData)\Autodesk\Revit\Addins\2024\" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(AppData)\Autodesk\Revit\Addins\2026\" />
+    <Copy SourceFiles="$(TargetDir)AriA.addin" DestinationFolder="$(AppData)\Autodesk\Revit\Addins\2026\" />
   </Target>
 
 </Project>
