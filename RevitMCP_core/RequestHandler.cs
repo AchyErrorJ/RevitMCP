@@ -226,6 +226,18 @@ namespace RevitMCP
                         responseJson = Routes.ModelLinesRoute.CreateSeparationLines(doc, CurrentRequest.JsonPayload);
                         break;
 
+                    // --- Stairs ---
+                    case "/revit_mcp/list_stair_types":
+                        responseJson = Routes.StairsRoute.ListStairTypes(doc);
+                        break;
+                    case "/revit_mcp/list_stairs":
+                        responseJson = Routes.StairsRoute.ListStairs(doc);
+                        break;
+                    case "/revit_mcp/create_u_shaped_stair":
+                        LogStreamer.Log("Creating U-shaped stair...", "info");
+                        responseJson = Routes.StairsRoute.CreateUShapedStair(doc, CurrentRequest.JsonPayload);
+                        break;
+
                     // =========================================================
                     // 5. COMPONENTS & FAMILIES (Doors, Windows, Furniture)
                     // =========================================================
@@ -306,6 +318,16 @@ namespace RevitMCP
                     case "/revit_mcp/place_views_batch":
                         LogStreamer.Log("Placing views on sheets...", "info");
                         responseJson = Routes.SheetsRoute.PlaceViewsBatch(doc, CurrentRequest.JsonPayload);
+                        break;
+
+                    // --- PDF Export ---
+                    case "/revit_mcp/export_pdf":
+                        LogStreamer.Log("Exporting views to PDF...", "info");
+                        responseJson = Routes.ViewExportRoute.ExportPdf(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/export_sheets_to_pdf":
+                        LogStreamer.Log("Exporting sheets to PDF...", "info");
+                        responseJson = Routes.ViewExportRoute.ExportSheetsToPdf(doc, CurrentRequest.JsonPayload);
                         break;
 
                     // =========================================================

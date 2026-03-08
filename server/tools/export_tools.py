@@ -140,7 +140,7 @@ async def export_pdf(
         "color_mode": color_mode,
         "raster_quality": raster_quality
     }
-    response = await revit_post("/export_pdf/", payload, ctx)
+    response = await revit_post("/revit_mcp/export_pdf", payload, ctx)
     return format_response(response)
 
 
@@ -171,7 +171,7 @@ async def export_sheets_to_pdf(
         "combine_into_single": combine_into_single,
         "naming_pattern": naming_pattern
     }
-    response = await revit_post("/export_sheets_to_pdf/", payload, ctx)
+    response = await revit_post("/revit_mcp/export_sheets_to_pdf", payload, ctx)
     return format_response(response)
 
 
