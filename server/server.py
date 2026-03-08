@@ -965,16 +965,39 @@ async def call_mcp_tool(request: MCPToolRequest):
         tool_func = TOOL_FUNCTIONS[tool_name]
         # Call the async tool function
         result = await tool_func(**arguments)
+        
+        # Try to parse as JSON, but don't fail if it's not valid JSON
+        if isinstance(result, str):
+            try:
+                parsed_result = json.loads(result)
+            except json.JSONDecodeError:
+                parsed_result = {"raw": result}
+        else:
+            parsed_result = result
+            
         return {
             "status": "success",
             "tool": tool_name,
-            "result": json.loads(result) if isinstance(result, str) else result
+            "result": parsed_result
+        }
+    except TypeError as e:
+        # Handle missing required arguments
+        import inspect
+        sig = inspect.signature(tool_func)
+        params = [p for p in sig.parameters.values() if p.default == inspect.Parameter.empty and p.name != 'ctx']
+        return {
+            "status": "error",
+            "tool": tool_name,
+            "message": f"Missing required arguments: {[p.name for p in params]}. {str(e)}",
+            "required_params": [p.name for p in params],
+            "provided_args": list(arguments.keys())
         }
     except Exception as e:
         return {
             "status": "error",
             "tool": tool_name,
-            "message": str(e)
+            "message": str(e),
+            "type": type(e).__name__
         }
 
 
