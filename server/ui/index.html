@@ -352,6 +352,21 @@
                 color: var(--user-bubble);
             }
 
+        /* Provider Selector */
+        #provider-select {
+            padding: 8px 12px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            background: var(--ai-bubble);
+            color: var(--text-color);
+            font-size: 13px;
+            cursor: pointer;
+            outline: none;
+        }
+        #provider-select:hover {
+            border-color: var(--user-bubble);
+        }
+
         /* Quick Actions Bar */
         #quick-actions {
             display: flex;
@@ -1236,6 +1251,10 @@
     </div>
 
     <div id="input-area">
+        <select id="provider-select" onchange="switchProvider()" title="Select AI Provider">
+            <option value="mcp">MCP Server</option>
+            <option value="openclaw">OpenClaw (AriA)</option>
+        </select>
         <button class="icon-btn" onclick="document.getElementById('file-input').click()" title="Attach Image">📎</button>
         <button class="icon-btn" onclick="toggleSketch()" title="Draw Sketch">✏️</button>
         <input type="text" id="user-input" placeholder="Type a command..." onkeypress="handleEnter(event)">
@@ -1245,6 +1264,7 @@
     <script>
         const API_URL = "http://localhost:8001/chat";
         const LOG_STREAM_URL = "http://localhost:8001/log-stream";
+        const OPENCLAW_WS_URL = "ws://100.77.212.101:18789"; // Tailnet IP
 
         let currentImageBase64 = null;
         let isDrawing = false;
@@ -1261,10 +1281,148 @@
         let totalOutputTokens = 0;
         let totalToolCalls = 0;
 
+        // Provider management
+        let currentProvider = "mcp";
+        let openclawSocket = null;
+        let openclawConnected = false;
+        let openclawMessageBuffer = "";
+        let openclawSessionId = "web-aria-" + Math.random().toString(36).substr(2, 9);
+
         // Initialize log streaming on page load
         window.addEventListener('load', () => {
             initLogStream();
         });
+
+        // --- PROVIDER SWITCHING ---
+        function switchProvider() {
+            const select = document.getElementById('provider-select');
+            currentProvider = select.value;
+            appendToLog(`Switched to ${currentProvider === 'mcp' ? 'MCP Server' : 'OpenClaw (AriA)'}`, 'info');
+
+            if (currentProvider === 'openclaw') {
+                connectOpenClaw();
+            } else {
+                disconnectOpenClaw();
+            }
+        }
+
+        function connectOpenClaw() {
+            if (openclawSocket && openclawSocket.readyState === WebSocket.OPEN) {
+                return;
+            }
+
+            appendToLog('Connecting to OpenClaw Gateway...', 'info');
+
+            try {
+                openclawSocket = new WebSocket(OPENCLAW_WS_URL);
+
+                openclawSocket.onopen = () => {
+                    openclawConnected = true;
+                    appendToLog('Connected to OpenClaw Gateway', 'success');
+                    document.getElementById('status-text').innerText = "OpenClaw Ready";
+                };
+
+                openclawSocket.onmessage = (event) => {
+                    handleOpenClawMessage(event.data);
+                };
+
+                openclawSocket.onclose = () => {
+                    openclawConnected = false;
+                    appendToLog('OpenClaw Gateway disconnected', 'warning');
+                    document.getElementById('status-text').innerText = "Disconnected";
+                };
+
+                openclawSocket.onerror = (error) => {
+                    appendToLog('OpenClaw connection error', 'error');
+                    console.error('WebSocket error:', error);
+                };
+            } catch (err) {
+                appendToLog(`Failed to connect to OpenClaw: ${err.message}`, 'error');
+            }
+        }
+
+        function disconnectOpenClaw() {
+            if (openclawSocket) {
+                openclawSocket.close();
+                openclawSocket = null;
+            }
+            openclawConnected = false;
+            openclawMessageBuffer = "";
+            document.getElementById('status-text').innerText = "Ready";
+        }
+
+        function handleOpenClawMessage(data) {
+            try {
+                const msg = JSON.parse(data);
+
+                // Handle OpenClaw connect.challenge
+                if (msg.event === 'connect.challenge') {
+                    const authResponse = {
+                        type: "auth",
+                        session_id: openclawSessionId,
+                        client: "aria-revit-web"
+                    };
+                    openclawSocket.send(JSON.stringify(authResponse));
+                    appendToLog('OpenClaw auth challenge responded', 'info');
+                    return;
+                }
+
+                switch (msg.type) {
+                    case 'message':
+                    case 'response':
+                        if (msg.content) {
+                            addMessage(msg.content, 'ai', true);
+                            chatHistory.push({ role: "assistant", content: msg.content });
+                            openclawMessageBuffer = "";
+                        }
+                        break;
+
+                    case 'stream_chunk':
+                        openclawMessageBuffer += msg.content || '';
+                        // For streaming, you could show real-time updates
+                        break;
+
+                    case 'stream_end':
+                        if (openclawMessageBuffer) {
+                            addMessage(openclawMessageBuffer, 'ai', true);
+                            chatHistory.push({ role: "assistant", content: openclawMessageBuffer });
+                            openclawMessageBuffer = "";
+                        }
+                        break;
+
+                    case 'error':
+                        addMessage(`OpenClaw Error: ${msg.message || 'Unknown error'}`, 'ai');
+                        appendToLog(`OpenClaw error: ${msg.message}`, 'error');
+                        break;
+
+                    default:
+                        console.log('Unhandled OpenClaw message:', msg);
+                }
+            } catch (err) {
+                // Not JSON, treat as plain text
+                if (data) {
+                    addMessage(data, 'ai', true);
+                    chatHistory.push({ role: "assistant", content: data });
+                }
+            }
+        }
+
+        function sendOpenClawMessage(text) {
+            if (!openclawSocket || openclawSocket.readyState !== WebSocket.OPEN) {
+                addMessage("Not connected to OpenClaw. Reconnecting...", 'ai');
+                connectOpenClaw();
+                return false;
+            }
+
+            const message = {
+                type: "chat",
+                content: text,
+                session_id: openclawSessionId
+            };
+
+            openclawSocket.send(JSON.stringify(message));
+            return true;
+        }
 
         // --- VISION FUNCTIONS ---
         function handleFileSelect(input) {
@@ -1503,9 +1661,30 @@
             input.value = '';
             input.disabled = true;
             btn.disabled = true;
-            status.innerText = "Thinking...";
 
             const startTime = performance.now();
+
+            // Route to appropriate provider
+            if (currentProvider === 'openclaw') {
+                // OpenClaw/AriA via WebSocket
+                status.innerText = "Sending to AriA...";
+                chatHistory.push({ role: "user", content: text });
+
+                const sent = sendOpenClawMessage(text);
+                if (sent) {
+                    appendToLog(`Sent to OpenClaw: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`, 'info');
+                }
+
+                // Re-enable input immediately for WebSocket (async response)
+                input.disabled = false;
+                btn.disabled = false;
+                status.innerText = openclawConnected ? "OpenClaw Ready" : "Ready";
+                input.focus();
+                return;
+            }
+
+            // MCP Server via HTTP
+            status.innerText = "Thinking...";
 
             try {
                 appendToLog(`Sending request: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`, 'info');

@@ -1,11 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace AriA.WebSocket
 {
@@ -106,7 +105,7 @@ namespace AriA.WebSocket
                     session_id = _sessionId
                 };
 
-                string json = JsonSerializer.Serialize(message);
+                string json = JsonConvert.SerializeObject(message);
                 byte[] bytes = Encoding.UTF8.GetBytes(json);
 
                 await _webSocket.SendAsync(
@@ -167,15 +166,29 @@ namespace AriA.WebSocket
         {
             try
             {
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
-                string type = root.GetProperty("type").GetString();
+                var root = JObject.Parse(json);
+                string type = root["type"]?.ToString();
+                string evt = root["event"]?.ToString();
+
+                // Handle OpenClaw connect.challenge
+                if (evt == "connect.challenge")
+                {
+                    // Respond to the challenge with session info
+                    var response = new
+                    {
+                        type = "auth",
+                        session_id = _sessionId,
+                        client = "aria-revit"
+                    };
+                    _ = SendRawAsync(JsonConvert.SerializeObject(response));
+                    return;
+                }
 
                 switch (type)
                 {
                     case "message":
                     case "response":
-                        string content = root.GetProperty("content").GetString();
+                        string content = root["content"]?.ToString();
                         OnMessageReceived?.Invoke(content);
                         break;
 
@@ -184,7 +197,7 @@ namespace AriA.WebSocket
                         break;
 
                     case "stream_chunk":
-                        string chunk = root.GetProperty("content").GetString();
+                        string chunk = root["content"]?.ToString();
                         OnStreamChunk?.Invoke(chunk);
                         break;
 
@@ -193,25 +206,19 @@ namespace AriA.WebSocket
                         break;
 
                     case "tool_call":
-                        string toolName = root.GetProperty("tool").GetString();
-                        string status = root.TryGetProperty("status", out var statusEl)
-                            ? statusEl.GetString()
-                            : "running";
+                        string toolName = root["tool"]?.ToString();
+                        string status = root["status"]?.ToString() ?? "running";
                         OnToolCall?.Invoke(toolName, status);
                         break;
 
                     case "tool_result":
-                        string tool = root.GetProperty("tool").GetString();
-                        string resultStatus = root.TryGetProperty("status", out var resStatusEl)
-                            ? resStatusEl.GetString()
-                            : "complete";
+                        string tool = root["tool"]?.ToString();
+                        string resultStatus = root["status"]?.ToString() ?? "complete";
                         OnToolCall?.Invoke(tool, resultStatus);
                         break;
 
                     case "error":
-                        string error = root.TryGetProperty("message", out var errorEl)
-                            ? errorEl.GetString()
-                            : "Unknown error";
+                        string error = root["message"]?.ToString() ?? "Unknown error";
                         OnError?.Invoke(error);
                         break;
 
@@ -225,6 +232,19 @@ namespace AriA.WebSocket
             {
                 // Not valid JSON, treat as plain text
                 OnMessageReceived?.Invoke(json);
+            }
+        }
+
+        private async Task SendRawAsync(string json)
+        {
+            if (_webSocket?.State == WebSocketState.Open)
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(json);
+                await _webSocket.SendAsync(
+                    new ArraySegment<byte>(bytes),
+                    WebSocketMessageType.Text,
+                    true,
+                    _cancellationToken.Token);
             }
         }
 

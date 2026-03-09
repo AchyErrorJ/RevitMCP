@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using System.Text.Json;
+using Newtonsoft.Json;
 
 namespace AriA
 {
@@ -31,7 +31,7 @@ namespace AriA
                 if (File.Exists(ConfigPath))
                 {
                     string json = File.ReadAllText(ConfigPath);
-                    return JsonSerializer.Deserialize<Settings>(json) ?? new Settings();
+                    return JsonConvert.DeserializeObject<Settings>(json) ?? new Settings();
                 }
             }
             catch { }
@@ -44,7 +44,7 @@ namespace AriA
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));
-                string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+                string json = JsonConvert.SerializeObject(this, Formatting.Indented);
                 File.WriteAllText(ConfigPath, json);
             }
             catch { }

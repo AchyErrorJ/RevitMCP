@@ -1,9 +1,10 @@
-<ad:DockablePane x:Class="AriA.Panels.ChatPanelDockable"
+<UserControl x:Class="AriA.Panels.ChatPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:ad="clr-namespace:Autodesk.Revit.UI;assembly=RevitAPIUI"
-             Title="AriA - Assistant IA"
-             Height="600" Width="400">
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d"
+             d:DesignHeight="600" d:DesignWidth="400">
 
     <Grid Background="#1E1E1E">
         <Grid.RowDefinitions>
@@ -176,4 +177,4 @@
             </Grid>
         </Border>
     </Grid>
-</ad:DockablePane>
+</UserControl>
