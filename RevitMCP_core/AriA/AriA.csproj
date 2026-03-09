@@ -57,6 +57,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AriAApp.cs" />
+    <Compile Include="Panels\ChatWindow.cs" />
     <Compile Include="Settings\Settings.cs" />
     <Compile Include="WebSocket\GatewayClient.cs" />
   </ItemGroup>

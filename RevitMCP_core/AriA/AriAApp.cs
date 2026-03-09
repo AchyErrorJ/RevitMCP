@@ -106,7 +106,8 @@ namespace AriA
         {
             try
             {
-                TaskDialog.Show("AriA", "Chat panel - Coming soon! The dockable pane UI is being fixed for Revit 2026 compatibility.");
+                var chatWindow = new AriA.Panels.ChatWindow();
+                chatWindow.Show();
                 return Result.Succeeded;
             }
             catch (Exception ex)
