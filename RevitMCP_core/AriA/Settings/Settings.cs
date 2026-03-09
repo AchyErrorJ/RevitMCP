@@ -10,6 +10,7 @@ namespace AriA
     public class Settings
     {
         public string GatewayUrl { get; set; } = "ws://localhost:18789";
+        public string GatewayToken { get; set; } = "";  // Auth token for gateway
         public string RevitMcpUrl { get; set; } = "http://localhost:8001";
         public string SessionId { get; set; } = "aria-revit";
         public string Model { get; set; } = "default";

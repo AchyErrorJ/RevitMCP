@@ -39,6 +39,21 @@
                         FontSize="13"/>
             </StackPanel>
 
+            <!-- Gateway Token -->
+            <StackPanel>
+                <TextBlock Text="Gateway Token (optional)"
+                          Foreground="#808080"
+                          FontSize="12"
+                          Margin="0,0,0,5"/>
+                <PasswordBox PasswordChar="●"
+                            Background="#3C3C3C"
+                            Foreground="White"
+                            BorderThickness="1"
+                            BorderBrush="#555555"
+                            Padding="8"
+                            FontSize="13"/>
+            </StackPanel>
+
             <!-- RevitMCP URL -->
             <StackPanel>
                 <TextBlock Text="RevitMCP URL"

@@ -18,6 +18,7 @@ namespace AriA.WebSocket
         private CancellationTokenSource _cancellationToken;
         private bool _isConnected;
         private string _serverUrl;
+        private string _authToken;
 
         public event Action<string> OnMessageReceived;
         public event Action<string> OnStreamChunk;
@@ -28,11 +29,17 @@ namespace AriA.WebSocket
 
         private string _sessionId;
 
-        public GatewayClient(string serverUrl = "ws://localhost:18789", string sessionId = "aria-revit")
+        public GatewayClient(string serverUrl = "ws://localhost:18789", string sessionId = "aria-revit", string authToken = "")
         {
             _serverUrl = serverUrl;
             _sessionId = sessionId;
+            _authToken = authToken;
             _webSocket = new ClientWebSocket();
+        }
+
+        public void SetAuthToken(string token)
+        {
+            _authToken = token;
         }
 
         public async Task ConnectAsync()
@@ -40,6 +47,12 @@ namespace AriA.WebSocket
             try
             {
                 _cancellationToken = new CancellationTokenSource();
+
+                // Add auth token to headers if provided
+                if (!string.IsNullOrEmpty(_authToken))
+                {
+                    _webSocket.Options.SetRequestHeader("Authorization", $"Bearer {_authToken}");
+                }
 
                 // Connect to gateway
                 await _webSocket.ConnectAsync(new Uri(_serverUrl), _cancellationToken.Token);

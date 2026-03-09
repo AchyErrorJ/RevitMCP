@@ -43,7 +43,7 @@ namespace AriA.Panels
         {
             // Load settings
             var settings = Settings.Load();
-            _client = new GatewayClient(settings.GatewayUrl, settings.SessionId);
+            _client = new GatewayClient(settings.GatewayUrl, settings.SessionId, settings.GatewayToken);
 
             // Wire up events
             _client.OnConnected += () => _dispatcher.Invoke(() =>
