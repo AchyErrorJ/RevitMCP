@@ -1264,7 +1264,7 @@
     <script>
         const API_URL = "http://localhost:8001/chat";
         const LOG_STREAM_URL = "http://localhost:8001/log-stream";
-        const OPENCLAW_WS_URL = "ws://100.77.212.101:18789"; // Tailnet IP
+        const OPENCLAW_WS_URL = "ws://100.77.212.101:18789/ws"; // Tailnet IP with /ws path
 
         let currentImageBase64 = null;
         let isDrawing = false;
@@ -1287,6 +1287,7 @@
         let openclawConnected = false;
         let openclawMessageBuffer = "";
         let openclawSessionId = "web-aria-" + Math.random().toString(36).substr(2, 9);
+        let openclawToken = "dea055d28b8a5dfb84505ec0e2e2957668f52a274a401ca8";  // Gateway token
 
         // Initialize log streaming on page load
         window.addEventListener('load', () => {
@@ -1314,7 +1315,13 @@
             appendToLog('Connecting to OpenClaw Gateway...', 'info');
 
             try {
-                openclawSocket = new WebSocket(OPENCLAW_WS_URL);
+                // Add token as query parameter if available
+                let wsUrl = OPENCLAW_WS_URL;
+                if (openclawToken) {
+                    wsUrl += `?token=${encodeURIComponent(openclawToken)}`;
+                }
+
+                openclawSocket = new WebSocket(wsUrl);
 
                 openclawSocket.onopen = () => {
                     openclawConnected = true;
@@ -1355,15 +1362,42 @@
             try {
                 const msg = JSON.parse(data);
 
-                // Handle OpenClaw connect.challenge
+                // Handle OpenClaw connect.challenge - respond with handshake
                 if (msg.event === 'connect.challenge') {
-                    const authResponse = {
-                        type: "auth",
-                        session_id: openclawSessionId,
-                        client: "aria-revit-web"
+                    const nonce = msg.payload?.nonce || '';
+                    const requestId = `revit-connect-${Date.now()}-${Math.random().toString(36).substr(2, 8)}`;
+
+                    const handshake = {
+                        type: "req",
+                        id: requestId,
+                        method: "connect",
+                        params: {
+                            minProtocol: 3,
+                            maxProtocol: 3,
+                            client: {
+                                id: "revit-client",
+                                version: "1.0.0",
+                                platform: "revit",
+                                mode: "webchat"
+                            },
+                            role: "operator",
+                            scopes: ["operator.read", "operator.write"],
+                            caps: [],
+                            commands: [],
+                            nonce: nonce,
+                            auth: { token: openclawToken }
+                        }
                     };
-                    openclawSocket.send(JSON.stringify(authResponse));
-                    appendToLog('OpenClaw auth challenge responded', 'info');
+                    openclawSocket.send(JSON.stringify(handshake));
+                    appendToLog('OpenClaw handshake sent', 'info');
+                    return;
+                }
+
+                // Handle connection success
+                if (msg.event === 'connect.success' || msg.event === 'connected') {
+                    openclawConnected = true;
+                    appendToLog('OpenClaw connected successfully', 'success');
+                    document.getElementById('status-text').innerText = "OpenClaw Ready";
                     return;
                 }
 

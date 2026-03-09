@@ -170,17 +170,37 @@ namespace AriA.WebSocket
                 string type = root["type"]?.ToString();
                 string evt = root["event"]?.ToString();
 
-                // Handle OpenClaw connect.challenge
+                // Handle OpenClaw connect.challenge - respond with handshake
                 if (evt == "connect.challenge")
                 {
-                    // Respond to the challenge with session info
+                    string nonce = root["payload"]?["nonce"]?.ToString() ?? "";
+                    string requestId = $"revit-connect-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}-{Guid.NewGuid().ToString().Substring(0, 8)}";
+
                     var response = new
                     {
-                        type = "auth",
-                        session_id = _sessionId,
-                        client = "aria-revit"
+                        type = "req",
+                        id = requestId,
+                        method = "connect",
+                        @params = new
+                        {
+                            minProtocol = 3,
+                            maxProtocol = 3,
+                            client = new
+                            {
+                                id = "revit-client",
+                                version = "1.0.0",
+                                platform = "revit",
+                                mode = "webchat"
+                            },
+                            role = "operator",
+                            scopes = new[] { "operator.read", "operator.write" },
+                            caps = new string[0],
+                            commands = new string[0],
+                            nonce = nonce,
+                            auth = new { token = _authToken }
+                        }
                     };
-                    _ = SendRawAsync(JsonConvert.SerializeObject(response));
+                    _ = SendRawAsync(JsonConvert.SerializeObject(response, Formatting.None));
                     return;
                 }
 

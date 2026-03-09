@@ -247,7 +247,7 @@ namespace AriA.Panels
             _httpClient.Timeout = TimeSpan.FromSeconds(120);
 
             var settings = Settings.Load();
-            _client = new GatewayClient(settings.GatewayUrl, settings.SessionId);
+            _client = new GatewayClient(settings.GatewayUrl, settings.SessionId, settings.GatewayToken);
 
             _client.OnConnected += () => _dispatcher.Invoke(new Action(() =>
             {
