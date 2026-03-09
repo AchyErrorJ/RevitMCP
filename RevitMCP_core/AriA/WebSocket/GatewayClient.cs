@@ -155,6 +155,21 @@ namespace AriA.WebSocket
             {
                 var root = JObject.Parse(json);
                 string type = root["type"]?.ToString();
+                string evt = root["event"]?.ToString();
+
+                // Handle OpenClaw connect.challenge
+                if (evt == "connect.challenge")
+                {
+                    // Respond to the challenge with session info
+                    var response = new
+                    {
+                        type = "auth",
+                        session_id = _sessionId,
+                        client = "aria-revit"
+                    };
+                    _ = SendRawAsync(JsonConvert.SerializeObject(response));
+                    return;
+                }
 
                 switch (type)
                 {
@@ -204,6 +219,19 @@ namespace AriA.WebSocket
             {
                 // Not valid JSON, treat as plain text
                 OnMessageReceived?.Invoke(json);
+            }
+        }
+
+        private async Task SendRawAsync(string json)
+        {
+            if (_webSocket?.State == WebSocketState.Open)
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(json);
+                await _webSocket.SendAsync(
+                    new ArraySegment<byte>(bytes),
+                    WebSocketMessageType.Text,
+                    true,
+                    _cancellationToken.Token);
             }
         }
 

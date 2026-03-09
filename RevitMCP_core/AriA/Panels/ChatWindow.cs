@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Net.Http;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows;
@@ -9,22 +11,66 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AriA.WebSocket;
+using Newtonsoft.Json;
 
 namespace AriA.Panels
 {
     /// <summary>
     /// Chat window for AriA - created entirely in code
     /// </summary>
+    public enum ChatProvider
+    {
+        OpenClaw,
+        McpServer
+    }
+
     public class ChatWindow : Window, INotifyPropertyChanged
     {
         private GatewayClient _client;
+        private HttpClient _httpClient;
         private Dispatcher _dispatcher;
         private StringBuilder _streamBuilder;
         private TextBox _inputTextBox;
         private ItemsControl _messagesControl;
         private ScrollViewer _scrollViewer;
+        private ComboBox _providerCombo;
+        private TextBlock _statusBlock;
+
+        private ChatProvider _currentProvider = ChatProvider.OpenClaw;
+        private List<Dictionary<string, string>> _chatHistory = new List<Dictionary<string, string>>();
 
         public ObservableCollection<ChatMessage> Messages { get; set; }
+
+        // Provider options for combo box
+        public List<ProviderOption> Providers { get; set; } = new List<ProviderOption>
+        {
+            new ProviderOption { Name = "OpenClaw (AriA)", Value = ChatProvider.OpenClaw },
+            new ProviderOption { Name = "MCP Server", Value = ChatProvider.McpServer }
+        };
+
+        public ChatProvider CurrentProvider
+        {
+            get { return _currentProvider; }
+            set
+            {
+                _currentProvider = value;
+                RaisePropertyChanged();
+                SwitchProvider(value);
+            }
+        }
+
+        public string ConnectionStatus
+        {
+            get { return _statusBlock != null ? _statusBlock.Text : "Unknown"; }
+            set
+            {
+                if (_statusBlock != null)
+                {
+                    _statusBlock.Text = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
 
         public ChatWindow()
         {
@@ -53,20 +99,64 @@ namespace AriA.Panels
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // Header
+            // Header with provider selector
             Border headerBorder = new Border
             {
                 Background = new SolidColorBrush(Color.FromRgb(45, 45, 48)),
-                Padding = new Thickness(10, 5, 0, 0)
+                Padding = new Thickness(10, 8, 10, 8)
             };
+
+            Grid headerGrid = new Grid();
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             TextBlock headerText = new TextBlock
             {
-                Text = "AriA - AI Assistant for Revit",
+                Text = "AriA - AI Assistant",
                 Foreground = Brushes.White,
                 FontWeight = FontWeights.SemiBold,
-                FontSize = 16
+                FontSize = 14,
+                VerticalAlignment = VerticalAlignment.Center
             };
-            headerBorder.Child = headerText;
+            headerGrid.Children.Add(headerText);
+            Grid.SetColumn(headerText, 0);
+
+            // Provider selector
+            _providerCombo = new ComboBox
+            {
+                Width = 140,
+                Height = 26,
+                FontSize = 11,
+                Background = new SolidColorBrush(Color.FromRgb(60, 60, 60)),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(100, 100, 100)),
+                Padding = new Thickness(5, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                DisplayMemberPath = "Name",
+                SelectedValuePath = "Value"
+            };
+            _providerCombo.ItemsSource = Providers;
+            _providerCombo.SelectedIndex = 0;
+            _providerCombo.SelectionChanged += OnProviderChanged;
+            headerGrid.Children.Add(_providerCombo);
+            Grid.SetColumn(_providerCombo, 1);
+
+            // Status block
+            _statusBlock = new TextBlock
+            {
+                Text = "Disconnected",
+                Foreground = new SolidColorBrush(Color.FromRgb(200, 100, 100)),
+                FontSize = 10,
+                Margin = new Thickness(0, 4, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+
+            StackPanel headerStack = new StackPanel();
+            headerStack.Children.Add(headerGrid);
+            headerStack.Children.Add(_statusBlock);
+
+            headerBorder.Child = headerStack;
             mainGrid.Children.Add(headerBorder);
             Grid.SetRow(headerBorder, 0);
 
@@ -153,12 +243,20 @@ namespace AriA.Panels
 
         private void InitializeClient()
         {
+            _httpClient = new HttpClient();
+            _httpClient.Timeout = TimeSpan.FromSeconds(120);
+
             var settings = Settings.Load();
             _client = new GatewayClient(settings.GatewayUrl, settings.SessionId);
 
             _client.OnConnected += () => _dispatcher.Invoke(new Action(() =>
             {
-                this.Title = "AriA - Connected";
+                UpdateConnectionStatus(true);
+            }));
+
+            _client.OnDisconnected += (reason) => _dispatcher.Invoke(new Action(() =>
+            {
+                UpdateConnectionStatus(false);
             }));
 
             _client.OnMessageReceived += (msg) => _dispatcher.Invoke(new Action(() =>
@@ -205,6 +303,115 @@ namespace AriA.Panels
             }
         }
 
+        private void UpdateConnectionStatus(bool connected)
+        {
+            if (_statusBlock != null)
+            {
+                if (_currentProvider == ChatProvider.OpenClaw)
+                {
+                    _statusBlock.Text = connected ? "OpenClaw: Connected" : "OpenClaw: Disconnected";
+                    _statusBlock.Foreground = new SolidColorBrush(connected ?
+                        Color.FromRgb(100, 200, 100) : Color.FromRgb(200, 100, 100));
+                }
+                else
+                {
+                    _statusBlock.Text = "MCP Server: Ready";
+                    _statusBlock.Foreground = new SolidColorBrush(Color.FromRgb(100, 200, 100));
+                }
+            }
+        }
+
+        private void OnProviderChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_providerCombo?.SelectedItem is ProviderOption selected)
+            {
+                CurrentProvider = selected.Value;
+            }
+        }
+
+        private void SwitchProvider(ChatProvider provider)
+        {
+            if (provider == ChatProvider.OpenClaw)
+            {
+                // Disconnect HTTP, connect WebSocket
+                UpdateConnectionStatus(_client != null && _client.IsConnected);
+                if (_client != null && !_client.IsConnected)
+                {
+                    _client.ConnectAsync();
+                }
+            }
+            else
+            {
+                // Disconnect WebSocket, use HTTP
+                _client?.DisconnectAsync();
+                UpdateConnectionStatus(true);
+            }
+        }
+
+        private async void SendToMcpServer(string message)
+        {
+            try
+            {
+                var settings = Settings.Load();
+                var payload = new
+                {
+                    message = message,
+                    history = _chatHistory
+                };
+
+                var content = new StringContent(
+                    JsonConvert.SerializeObject(payload),
+                    Encoding.UTF8,
+                    "application/json");
+
+                _statusBlock.Text = "MCP: Sending...";
+                _statusBlock.Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 100));
+
+                var response = await _httpClient.PostAsync(settings.RevitMcpUrl, content);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    var responseJson = await response.Content.ReadAsStringAsync();
+                    var result = JsonConvert.DeserializeObject<dynamic>(responseJson);
+
+                    string reply = result["reply"] ?? "No response";
+                    Messages.Add(new ChatMessage
+                    {
+                        Role = "assistant",
+                        Content = reply,
+                        Timestamp = DateTime.Now.ToString("HH:mm:ss")
+                    });
+
+                    _chatHistory.Add(new Dictionary<string, string> { { "role", "user" }, { "content", message } });
+                    _chatHistory.Add(new Dictionary<string, string> { { "role", "assistant" }, { "content", reply } });
+
+                    UpdateConnectionStatus(true);
+                }
+                else
+                {
+                    Messages.Add(new ChatMessage
+                    {
+                        Role = "system",
+                        Content = "HTTP Error: " + response.StatusCode,
+                        Timestamp = DateTime.Now.ToString("HH:mm:ss")
+                    });
+                    UpdateConnectionStatus(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                Messages.Add(new ChatMessage
+                {
+                    Role = "system",
+                    Content = "MCP Error: " + ex.Message,
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss")
+                });
+                UpdateConnectionStatus(false);
+            }
+
+            ScrollToBottom();
+        }
+
         private void OnInputKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
@@ -241,18 +448,27 @@ namespace AriA.Panels
             _inputTextBox.Text = "";
             ScrollToBottom();
 
-            if (_client != null && _client.IsConnected)
+            if (_currentProvider == ChatProvider.OpenClaw)
             {
-                _client.SendMessageAsync(message);
+                if (_client != null && _client.IsConnected)
+                {
+                    _client.SendMessageAsync(message);
+                }
+                else
+                {
+                    Messages.Add(new ChatMessage
+                    {
+                        Role = "system",
+                        Content = "Not connected to OpenClaw. Reconnecting...",
+                        Timestamp = DateTime.Now.ToString("HH:mm:ss")
+                    });
+                    _client?.ConnectAsync();
+                }
             }
             else
             {
-                Messages.Add(new ChatMessage
-                {
-                    Role = "system",
-                    Content = "Not connected to gateway",
-                    Timestamp = DateTime.Now.ToString("HH:mm:ss")
-                });
+                // MCP Server via HTTP
+                SendToMcpServer(message);
             }
         }
 
@@ -342,5 +558,14 @@ namespace AriA.Panels
             if (handler != null)
                 handler(this, new PropertyChangedEventArgs(propertyName));
         }
+    }
+
+    /// <summary>
+    /// Provider option for combo box
+    /// </summary>
+    public class ProviderOption
+    {
+        public string Name { get; set; }
+        public ChatProvider Value { get; set; }
     }
 }

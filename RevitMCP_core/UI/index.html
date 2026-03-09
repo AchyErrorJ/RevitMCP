@@ -40,24 +40,26 @@
         }
 
         /* --- BASE STYLES --- */
-        body { 
-            font-family: 'Segoe UI', sans-serif; 
-            background-color: var(--bg-color); 
-            margin: 0; 
-            display: flex; 
-            flex-direction: column; 
-            height: 100vh; 
-            color: var(--text-color); 
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background-color: var(--bg-color);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            color: var(--text-color);
+            overflow: hidden;
         }
-        
-        #chat-container { 
-            flex: 1; 
-            padding: 20px; 
-            overflow-y: auto; 
-            display: flex; 
-            flex-direction: column; 
-            gap: 16px; 
-            scroll-behavior: smooth; 
+
+        #chat-container {
+            flex: 1;
+            min-height: 0;
+            padding: 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            scroll-behavior: smooth;
         }
         
         /* Message Bubbles */
@@ -85,26 +87,41 @@
         }
         
         /* Input Area */
-        #input-area { 
-            padding: 15px; 
-            background: var(--container-bg); 
-            border-top: 1px solid var(--border-color); 
-            display: flex; 
-            gap: 10px; 
-            align-items: center; 
+        #input-area {
+            padding: 15px;
+            background: var(--container-bg);
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            flex-shrink: 0;
         }
-        #user-input { 
-            flex: 1; 
-            padding: 12px; 
-            border: 1px solid var(--border-color); 
-            border-radius: 6px; 
-            outline: none; 
-            font-size: 14px; 
-            transition: border-color 0.2s; 
-            background: var(--ai-bubble); 
-            color: var(--text-color); 
+
+        #input-toolbar {
+            display: flex;
+            gap: 10px;
+            align-items: center;
         }
-        #user-input:focus { border-color: var(--user-bubble); }
+
+        #input-row {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        #user-input {
+            flex: 1;
+            padding: 12px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            outline: none;
+            font-size: 14px;
+            transition: border-color 0.2s;
+            background: var(--ai-bubble);
+            color: var(--text-color);
+        }
+        #user-input:focus {
+            border-color: var(--user-bubble);
+        }
         
         /* Send Button */
         #send-btn { 
@@ -122,15 +139,16 @@
         #send-btn:disabled { background-color: #ccc; cursor: not-allowed; }
 
         /* Status Bar with Metrics */
-        #status-bar { 
-            font-size: 11px; 
-            color: var(--text-color); 
-            padding: 6px 10px; 
-            background: var(--container-bg); 
+        #status-bar {
+            font-size: 11px;
+            color: var(--text-color);
+            padding: 6px 10px;
+            background: var(--container-bg);
             border-bottom: 1px solid var(--border-color);
             display: flex;
             justify-content: space-between;
             align-items: center;
+            flex-shrink: 0;
         }
         #metrics {
             display: flex;
@@ -191,6 +209,7 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            flex-shrink: 0;
         }
         #log-header:hover {
             background: #333;
@@ -227,6 +246,7 @@
         
         #log-container {
             height: 0;
+            min-height: 0;
             max-height: 200px;
             padding: 0 10px;
             font-size: 11px;
@@ -236,12 +256,13 @@
             font-family: 'Consolas', 'Monaco', monospace;
             transition: height 0.3s ease-in-out, padding 0.3s ease-in-out;
             border-bottom: 1px solid #4a4a4a;
+            flex-shrink: 0;
         }
         #log-container.expanded {
             height: 150px;
             padding: 10px;
         }
-        
+
         /* Log Entry Styles - All Yellow */
         .log-entry {
             margin: 3px 0;
@@ -352,6 +373,21 @@
                 color: var(--user-bubble);
             }
 
+        /* Provider Selector */
+        #provider-select {
+            padding: 8px 12px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            background: var(--ai-bubble);
+            color: var(--text-color);
+            font-size: 13px;
+            cursor: pointer;
+            outline: none;
+        }
+        #provider-select:hover {
+            border-color: var(--user-bubble);
+        }
+
 
         /* Attachment Preview */
         #attachment-preview {
@@ -455,15 +491,24 @@
     </div>
 
     <div id="input-area">
-        <button class="icon-btn" onclick="document.getElementById('file-input').click()" title="Attach Image">📎</button>
-        <button class="icon-btn" onclick="toggleSketch()" title="Draw Sketch">✏️</button>
-        <input type="text" id="user-input" placeholder="Type a command..." onkeypress="handleEnter(event)">
-        <button id="send-btn" onclick="sendMessage()">Send</button>
+        <div id="input-toolbar">
+            <select id="provider-select" onchange="switchProvider()" title="Select AI Provider">
+                <option value="mcp">MCP Server</option>
+                <option value="openclaw">OpenClaw (AriA)</option>
+            </select>
+            <button class="icon-btn" onclick="document.getElementById('file-input').click()" title="Attach Image">📎</button>
+            <button class="icon-btn" onclick="toggleSketch()" title="Draw Sketch">✏️</button>
+        </div>
+        <div id="input-row">
+            <input type="text" id="user-input" placeholder="Type a command..." onkeypress="handleEnter(event)">
+            <button id="send-btn" onclick="sendMessage()">Send</button>
+        </div>
     </div>
 
     <script>
         const API_URL = "http://localhost:8001/chat";
         const LOG_STREAM_URL = "http://localhost:8001/log-stream";
+        const OPENCLAW_WS_URL = "ws://100.77.212.101:18789"; // Tailnet IP
 
         let currentImageBase64 = null;
         let isDrawing = false;
@@ -480,10 +525,146 @@
         let totalOutputTokens = 0;
         let totalToolCalls = 0;
 
+        // Provider management
+        let currentProvider = "mcp";
+        let openclawSocket = null;
+        let openclawConnected = false;
+        let openclawMessageBuffer = "";
+        let openclawSessionId = "web-aria-" + Math.random().toString(36).substr(2, 9);
+
         // Initialize log streaming on page load
         window.addEventListener('load', () => {
             initLogStream();
         });
+
+        // --- PROVIDER SWITCHING ---
+        function switchProvider() {
+            const select = document.getElementById('provider-select');
+            currentProvider = select.value;
+            appendToLog(`Switched to ${currentProvider === 'mcp' ? 'MCP Server' : 'OpenClaw (AriA)'}`, 'info');
+
+            if (currentProvider === 'openclaw') {
+                connectOpenClaw();
+            } else {
+                disconnectOpenClaw();
+            }
+        }
+
+        function connectOpenClaw() {
+            if (openclawSocket && openclawSocket.readyState === WebSocket.OPEN) {
+                return;
+            }
+
+            appendToLog('Connecting to OpenClaw Gateway...', 'info');
+
+            try {
+                openclawSocket = new WebSocket(OPENCLAW_WS_URL);
+
+                openclawSocket.onopen = () => {
+                    openclawConnected = true;
+                    appendToLog('Connected to OpenClaw Gateway', 'success');
+                    document.getElementById('status-text').innerText = "OpenClaw Ready";
+                };
+
+                openclawSocket.onmessage = (event) => {
+                    handleOpenClawMessage(event.data);
+                };
+
+                openclawSocket.onclose = () => {
+                    openclawConnected = false;
+                    appendToLog('OpenClaw Gateway disconnected', 'warning');
+                    document.getElementById('status-text').innerText = "Disconnected";
+                };
+
+                openclawSocket.onerror = (error) => {
+                    appendToLog('OpenClaw connection error', 'error');
+                    console.error('WebSocket error:', error);
+                };
+            } catch (err) {
+                appendToLog(`Failed to connect to OpenClaw: ${err.message}`, 'error');
+            }
+        }
+
+        function disconnectOpenClaw() {
+            if (openclawSocket) {
+                openclawSocket.close();
+                openclawSocket = null;
+            }
+            openclawConnected = false;
+            openclawMessageBuffer = "";
+            document.getElementById('status-text').innerText = "Ready";
+        }
+
+        function handleOpenClawMessage(data) {
+            try {
+                const msg = JSON.parse(data);
+
+                // Handle OpenClaw connect.challenge
+                if (msg.event === 'connect.challenge') {
+                    const authResponse = {
+                        type: "auth",
+                        session_id: openclawSessionId,
+                        client: "aria-revit-web"
+                    };
+                    openclawSocket.send(JSON.stringify(authResponse));
+                    appendToLog('OpenClaw auth challenge responded', 'info');
+                    return;
+                }
+
+                switch (msg.type) {
+                    case 'message':
+                    case 'response':
+                        if (msg.content) {
+                            addMessage(msg.content, 'ai', true);
+                            chatHistory.push({ role: "assistant", content: msg.content });
+                            openclawMessageBuffer = "";
+                        }
+                        break;
+
+                    case 'stream_chunk':
+                        openclawMessageBuffer += msg.content || '';
+                        break;
+
+                    case 'stream_end':
+                        if (openclawMessageBuffer) {
+                            addMessage(openclawMessageBuffer, 'ai', true);
+                            chatHistory.push({ role: "assistant", content: openclawMessageBuffer });
+                            openclawMessageBuffer = "";
+                        }
+                        break;
+
+                    case 'error':
+                        addMessage(`OpenClaw Error: ${msg.message || 'Unknown error'}`, 'ai');
+                        appendToLog(`OpenClaw error: ${msg.message}`, 'error');
+                        break;
+
+                    default:
+                        console.log('Unhandled OpenClaw message:', msg);
+                }
+            } catch (err) {
+                if (data) {
+                    addMessage(data, 'ai', true);
+                    chatHistory.push({ role: "assistant", content: data });
+                }
+            }
+        }
+
+        function sendOpenClawMessage(text) {
+            if (!openclawSocket || openclawSocket.readyState !== WebSocket.OPEN) {
+                addMessage("Not connected to OpenClaw. Reconnecting...", 'ai');
+                connectOpenClaw();
+                return false;
+            }
+
+            const message = {
+                type: "chat",
+                content: text,
+                session_id: openclawSessionId
+            };
+
+            openclawSocket.send(JSON.stringify(message));
+            return true;
+        }
 
         // --- VISION FUNCTIONS ---
         function handleFileSelect(input) {
@@ -722,9 +903,30 @@
             input.value = '';
             input.disabled = true;
             btn.disabled = true;
-            status.innerText = "Thinking...";
 
             const startTime = performance.now();
+
+            // Route to appropriate provider
+            if (currentProvider === 'openclaw') {
+                // OpenClaw/AriA via WebSocket
+                status.innerText = "Sending to AriA...";
+                chatHistory.push({ role: "user", content: text });
+
+                const sent = sendOpenClawMessage(text);
+                if (sent) {
+                    appendToLog(`Sent to OpenClaw: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`, 'info');
+                }
+
+                // Re-enable input immediately for WebSocket (async response)
+                input.disabled = false;
+                btn.disabled = false;
+                status.innerText = openclawConnected ? "OpenClaw Ready" : "Ready";
+                input.focus();
+                return;
+            }
+
+            // MCP Server via HTTP
+            status.innerText = "Thinking...";
 
             try {
                 appendToLog(`Sending request: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`, 'info');
