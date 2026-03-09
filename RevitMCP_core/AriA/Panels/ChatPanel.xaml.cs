@@ -1,31 +1,30 @@
-using Autodesk.Revit.UI;
 using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AriA.WebSocket;
-using AriA.Voice;
 
 namespace AriA.Panels
 {
     /// <summary>
-    /// Dockable chat panel for AriA
+    /// Chat panel UserControl for AriA
     /// </summary>
-    public partial class ChatPanelDockable : DockablePane, INotifyPropertyChanged
+    public partial class ChatPanel : UserControl, INotifyPropertyChanged
     {
         private GatewayClient _client;
-        private VoiceInputService _voiceService;
         private Dispatcher _dispatcher;
         private StringBuilder _streamBuilder;
 
         public ObservableCollection<ChatMessage> Messages { get; set; }
         public ChatViewModel ViewModel { get; set; }
 
-        public ChatPanelDockable()
+        public ChatPanel()
         {
             InitializeComponent();
             _dispatcher = Dispatcher.CurrentDispatcher;
@@ -36,254 +35,217 @@ namespace AriA.Panels
             DataContext = ViewModel;
 
             InitializeClient();
-            InitializeVoice();
         }
 
         private void InitializeClient()
         {
-            // Load settings
             var settings = Settings.Load();
             _client = new GatewayClient(settings.GatewayUrl, settings.SessionId);
 
-            // Wire up events
-            _client.OnConnected += () => _dispatcher.Invoke(() =>
+            _client.OnConnected += () => _dispatcher.Invoke(new Action(() =>
             {
                 ViewModel.ConnectionStatus = "Connected";
-                ViewModel.ConnectionStatusColor = Brushes.LimeGreen;
-                AddSystemMessage("Connected to AriA AI");
-            });
+                ViewModel.ConnectionStatusColor = new SolidColorBrush(Colors.Green);
+            }));
 
-            _client.OnDisconnected += (reason) => _dispatcher.Invoke(() =>
+            _client.OnDisconnected += (reason) => _dispatcher.Invoke(new Action(() =>
             {
                 ViewModel.ConnectionStatus = "Disconnected";
-                ViewModel.ConnectionStatusColor = Brushes.Red;
-                AddSystemMessage($"Disconnected: {reason}");
-            });
+                ViewModel.ConnectionStatusColor = new SolidColorBrush(Colors.Red);
+            }));
 
-            _client.OnError += (error) => _dispatcher.Invoke(() =>
+            _client.OnMessageReceived += (msg) => _dispatcher.Invoke(new Action(() =>
             {
-                AddSystemMessage($"Error: {error}");
-            });
-
-            _client.OnMessageReceived += (message) => _dispatcher.Invoke(() =>
-            {
-                AddAiMessage(message);
-            });
-
-            _client.OnStreamChunk += (chunk) => _dispatcher.Invoke(() =>
-            {
-                _streamBuilder.Append(chunk);
-                UpdateLastMessage(_streamBuilder.ToString());
-            });
-
-            _client.OnToolCall += (tool, status) => _dispatcher.Invoke(() =>
-            {
-                AddToolMessage(tool, status);
-            });
-
-            // Auto-connect
-            _ = _client.ConnectAsync();
-        }
-
-        private void InitializeVoice()
-        {
-            _voiceService = new VoiceInputService();
-
-            _voiceService.OnSpeechRecognized += (text) => _dispatcher.Invoke(() =>
-            {
-                ViewModel.InputText = text;
-                // Auto-send after a brief delay
-                _ = AutoSendAfterDelay(text);
-            });
-
-            _voiceService.OnSpeechHypothesized += (text) => _dispatcher.Invoke(() =>
-            {
-                ViewModel.VoiceStatus = $"Hearing: {text}";
-            });
-
-            _voiceService.OnListeningStarted += () => _dispatcher.Invoke(() =>
-            {
-                ViewModel.IsListening = true;
-                ViewModel.VoiceStatus = "Listening...";
-                ViewModel.VoiceStatusVisibility = Visibility.Visible;
-                ViewModel.MicIconColor = Brushes.LimeGreen;
-            });
-
-            _voiceService.OnListeningStopped += () => _dispatcher.Invoke(() =>
-            {
-                ViewModel.IsListening = false;
-                ViewModel.VoiceStatus = "";
-                ViewModel.VoiceStatusVisibility = Visibility.Collapsed;
-                ViewModel.MicIconColor = Brushes.White;
-            });
-
-            _voiceService.OnError += (error) => _dispatcher.Invoke(() =>
-            {
-                AddSystemMessage($"Voice error: {error}");
-                ViewModel.IsListening = false;
-            });
-
-            // Update ViewModel with voice availability
-            ViewModel.VoiceAvailable = _voiceService.IsAvailable;
-        }
-
-        private async Task AutoSendAfterDelay(string text)
-        {
-            await Task.Delay(800); // Brief pause to let user see what was recognized
-            if (!string.IsNullOrWhiteSpace(text) && ViewModel.InputText == text)
-            {
-                SendMessage(text);
-                ViewModel.InputText = "";
-            }
-        }
-
-        public void ToggleVoice()
-        {
-            if (_voiceService?.IsAvailable == true)
-            {
-                _voiceService.ToggleListening();
-            }
-            else
-            {
-                AddSystemMessage("Voice input not available. Please install Windows Speech Recognition.");
-            }
-        }
-
-        public void SendMessage(string text)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return;
-
-            // Add user message
-            AddUserMessage(text);
-
-            // Clear stream builder for new response
-            _streamBuilder.Clear();
-
-            // Send to AI
-            _ = _client.SendMessageAsync(text);
-        }
-
-        public void AddUserMessage(string content)
-        {
-            Messages.Add(new ChatMessage
-            {
-                Role = "user",
-                Content = content,
-                Timestamp = DateTime.Now.ToString("HH:mm"),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                BackgroundColor = "#0078D4"
-            });
-            ScrollToBottom();
-        }
-
-        public void AddAiMessage(string content)
-        {
-            Messages.Add(new ChatMessage
-            {
-                Role = "assistant",
-                Content = content,
-                Timestamp = DateTime.Now.ToString("HH:mm"),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                BackgroundColor = "#3C3C3C"
-            });
-            ScrollToBottom();
-        }
-
-        public void UpdateLastMessage(string content)
-        {
-            if (Messages.Count > 0)
-            {
-                var last = Messages[Messages.Count - 1];
-                if (last.Role == "assistant")
+                Messages.Add(new ChatMessage
                 {
-                    last.Content = content;
-                    RaisePropertyChanged(nameof(Messages));
+                    Role = "assistant",
+                    Content = msg,
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss")
+                });
+                ScrollToBottom();
+            }));
+
+            _client.OnStreamChunk += (chunk) => _dispatcher.Invoke(new Action(() =>
+            {
+                if (_streamBuilder.Length == 0)
+                {
+                    Messages.Add(new ChatMessage
+                    {
+                        Role = "assistant",
+                        Content = "",
+                        Timestamp = DateTime.Now.ToString("HH:mm:ss")
+                    });
                 }
+                _streamBuilder.Append(chunk);
+                Messages[Messages.Count - 1].Content = _streamBuilder.ToString();
+                ScrollToBottom();
+            }));
+
+            _client.OnError += (err) => _dispatcher.Invoke(new Action(() =>
+            {
+                Messages.Add(new ChatMessage
+                {
+                    Role = "system",
+                    Content = "Error: " + err,
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss")
+                });
+                ScrollToBottom();
+            }));
+
+            if (settings.AutoConnect)
+            {
+                _client.ConnectAsync();
             }
-            ScrollToBottom();
-        }
-
-        public void AddSystemMessage(string content)
-        {
-            Messages.Add(new ChatMessage
-            {
-                Role = "system",
-                Content = content,
-                Timestamp = DateTime.Now.ToString("HH:mm"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                BackgroundColor = "#2D2D30"
-            });
-            ScrollToBottom();
-        }
-
-        public void AddToolMessage(string tool, string status)
-        {
-            Messages.Add(new ChatMessage
-            {
-                Role = "tool",
-                Content = $"{tool}",
-                ToolName = tool,
-                ToolStatus = status,
-                Timestamp = DateTime.Now.ToString("HH:mm"),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                BackgroundColor = "#2D4A5E",
-                ToolCallVisibility = Visibility.Visible
-            });
-            ScrollToBottom();
-        }
-
-        public void ClearChat()
-        {
-            Messages.Clear();
-            AddSystemMessage("Chat cleared");
-        }
-
-        public void Disconnect()
-        {
-            _ = _client.DisconnectAsync();
-        }
-
-        public void UpdateSelectionContext(ICollection<Autodesk.Revit.DB.ElementId> selectedIds)
-        {
-            // Update context with current selection
-            // AI can use this to understand what user is working on
-            ViewModel.SelectionCount = selectedIds.Count;
-        }
-
-        private void ScrollToBottom()
-        {
-            _dispatcher.Invoke(() =>
-            {
-                MessagesScroller.ScrollToEnd();
-            }, DispatcherPriority.Background);
         }
 
         private void OnInputKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
             {
-                ViewModel.SendMessageCommand.Execute(null);
                 e.Handled = true;
+                SendMessage();
             }
         }
 
-        public static void Register(UIControlledApplication application, DockablePaneId paneId)
+        public void SendMessage(string message = null)
         {
-            var data = new DockablePaneProviderData(
-                new Guid("A1B2C3D4-E5F6-7890-ABCD-EF1234567890"),
-                "AriA Chat",
-                typeof(ChatPanelDockable),
-                DockablePaneState.DockRight,
-                DockablePreset.Bottom);
+            if (message == null)
+                message = ViewModel.InputText;
 
-            application.RegisterDockablePane(paneId, "AriA Chat", data);
+            if (string.IsNullOrWhiteSpace(message))
+                return;
+
+            Messages.Add(new ChatMessage
+            {
+                Role = "user",
+                Content = message,
+                Timestamp = DateTime.Now.ToString("HH:mm:ss")
+            });
+
+            ViewModel.InputText = "";
+            ScrollToBottom();
+
+            if (_client != null && _client.IsConnected)
+            {
+                _client.SendMessageAsync(message);
+            }
+            else
+            {
+                Messages.Add(new ChatMessage
+                {
+                    Role = "system",
+                    Content = "Not connected to gateway",
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss")
+                });
+            }
+        }
+
+        public void ClearChat()
+        {
+            Messages.Clear();
+        }
+
+        private void ScrollToBottom()
+        {
+            ScrollViewer scroller = FindName("MessagesScroller") as ScrollViewer;
+            if (scroller != null)
+            {
+                scroller.ScrollToEnd();
+            }
         }
 
         public event PropertyChangedEventHandler PropertyChanged;
 
         protected virtual void RaisePropertyChanged([CallerMemberName] string propertyName = null)
         {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+            PropertyChangedEventHandler handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    /// <summary>
+    /// Chat message model
+    /// </summary>
+    public class ChatMessage : INotifyPropertyChanged
+    {
+        private string _role;
+        private string _content;
+        private string _timestamp;
+
+        public string Role
+        {
+            get { return _role; }
+            set { _role = value; RaisePropertyChanged(); }
+        }
+
+        public string Content
+        {
+            get { return _content; }
+            set { _content = value; RaisePropertyChanged(); }
+        }
+
+        public string Timestamp
+        {
+            get { return _timestamp; }
+            set { _timestamp = value; RaisePropertyChanged(); }
+        }
+
+        public string RoleDisplay
+        {
+            get
+            {
+                switch (_role)
+                {
+                    case "user": return "You";
+                    case "assistant": return "AriA";
+                    case "system": return "System";
+                    default: return _role;
+                }
+            }
+        }
+
+        public string BackgroundColor
+        {
+            get
+            {
+                switch (_role)
+                {
+                    case "user": return "#007ACC";
+                    case "assistant": return "#3C3C3C";
+                    case "system": return "#8B0000";
+                    default: return "#3C3C3C";
+                }
+            }
+        }
+
+        public HorizontalAlignment HorizontalAlignment
+        {
+            get { return _role == "user" ? HorizontalAlignment.Right : HorizontalAlignment.Left; }
+        }
+
+        public Visibility ToolCallVisibility
+        {
+            get { return Visibility.Collapsed; }
+        }
+
+        public string ToolName
+        {
+            get { return ""; }
+        }
+
+        public string ToolStatus
+        {
+            get { return ""; }
+        }
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        protected void RaisePropertyChanged([CallerMemberName] string propertyName = null)
+        {
+            PropertyChangedEventHandler handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new PropertyChangedEventArgs(propertyName));
         }
     }
 
@@ -292,81 +254,17 @@ namespace AriA.Panels
     /// </summary>
     public class ChatViewModel : INotifyPropertyChanged
     {
-        private ChatPanelDockable _panel;
+        private ChatPanel _panel;
         private string _inputText;
         private string _connectionStatus = "Disconnected";
-        private Brush _connectionStatusColor = Brushes.Red;
-        private Brush _micIconColor = Brushes.White;
-        private int _selectionCount;
-        private bool _isListening;
-        private bool _voiceAvailable;
-        private string _voiceStatus;
-        private Visibility _voiceStatusVisibility = Visibility.Collapsed;
+        private Brush _connectionStatusColor;
 
-        public string InputText
-        {
-            get => _inputText;
-            set { _inputText = value; RaisePropertyChanged(); }
-        }
-
-        public string ConnectionStatus
-        {
-            get => _connectionStatus;
-            set { _connectionStatus = value; RaisePropertyChanged(); }
-        }
-
-        public Brush ConnectionStatusColor
-        {
-            get => _connectionStatusColor;
-            set { _connectionStatusColor = value; RaisePropertyChanged(); }
-        }
-
-        public Brush MicIconColor
-        {
-            get => _micIconColor;
-            set { _micIconColor = value; RaisePropertyChanged(); }
-        }
-
-        public int SelectionCount
-        {
-            get => _selectionCount;
-            set { _selectionCount = value; RaisePropertyChanged(); }
-        }
-
-        public bool IsListening
-        {
-            get => _isListening;
-            set { _isListening = value; RaisePropertyChanged(); }
-        }
-
-        public bool VoiceAvailable
-        {
-            get => _voiceAvailable;
-            set { _voiceAvailable = value; RaisePropertyChanged(); }
-        }
-
-        public string VoiceStatus
-        {
-            get => _voiceStatus;
-            set { _voiceStatus = value; RaisePropertyChanged(); }
-        }
-
-        public Visibility VoiceStatusVisibility
-        {
-            get => _voiceStatusVisibility;
-            set { _voiceStatusVisibility = value; RaisePropertyChanged(); }
-        }
-
-        public ICommand SendMessageCommand { get; }
-        public ICommand ClearChatCommand { get; }
-        public ICommand OpenSettingsCommand { get; }
-        public ICommand ToggleVoiceCommand { get; }
-
-        public ChatViewModel(ChatPanelDockable panel)
+        public ChatViewModel(ChatPanel panel)
         {
             _panel = panel;
+            _connectionStatusColor = new SolidColorBrush(Colors.Red);
 
-            SendMessageCommand = new RelayCommand(_ =>
+            SendMessageCommand = new RelayCommand(delegate(object obj)
             {
                 if (!string.IsNullOrWhiteSpace(InputText))
                 {
@@ -375,80 +273,110 @@ namespace AriA.Panels
                 }
             });
 
-            ClearChatCommand = new RelayCommand(_ => _panel.ClearChat());
-
-            OpenSettingsCommand = new RelayCommand(_ =>
+            ClearChatCommand = new RelayCommand(delegate(object obj)
             {
-                var window = new SettingsWindow();
+                _panel.ClearChat();
+            });
+
+            OpenSettingsCommand = new RelayCommand(delegate(object obj)
+            {
+                SettingsWindow window = new SettingsWindow();
                 window.ShowDialog();
             });
 
-            ToggleVoiceCommand = new RelayCommand(_ =>
+            ToggleVoiceCommand = new RelayCommand(delegate(object obj)
             {
-                _panel.ToggleVoice();
-            }, _ => VoiceAvailable);
+                // Voice not available in this version
+            });
         }
+
+        public string InputText
+        {
+            get { return _inputText; }
+            set { _inputText = value; RaisePropertyChanged(); }
+        }
+
+        public string ConnectionStatus
+        {
+            get { return _connectionStatus; }
+            set { _connectionStatus = value; RaisePropertyChanged(); }
+        }
+
+        public Brush ConnectionStatusColor
+        {
+            get { return _connectionStatusColor; }
+            set { _connectionStatusColor = value; RaisePropertyChanged(); }
+        }
+
+        public int SelectionCount { get; set; }
+        public bool IsListening { get; set; }
+        public bool VoiceAvailable
+        {
+            get { return false; }
+        }
+        public string VoiceStatus
+        {
+            get { return ""; }
+        }
+        public Visibility VoiceStatusVisibility
+        {
+            get { return Visibility.Collapsed; }
+        }
+
+        public ICommand SendMessageCommand { get; set; }
+        public ICommand ClearChatCommand { get; set; }
+        public ICommand OpenSettingsCommand { get; set; }
+        public ICommand ToggleVoiceCommand { get; set; }
 
         public event PropertyChangedEventHandler PropertyChanged;
 
-        protected virtual void RaisePropertyChanged([CallerMemberName] string propertyName = null)
+        protected void RaisePropertyChanged([CallerMemberName] string propertyName = null)
         {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+            PropertyChangedEventHandler handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new PropertyChangedEventArgs(propertyName));
         }
     }
 
     /// <summary>
-    /// Message model
-    /// </summary>
-    public class ChatMessage : INotifyPropertyChanged
-    {
-        private string _content;
-        public string Role { get; set; }
-        public string RoleDisplay => Role switch
-        {
-            "user" => "You",
-            "assistant" => "AriA",
-            "system" => "System",
-            "tool" => "Tool",
-            _ => Role
-        };
-
-        public string Content
-        {
-            get => _content;
-            set { _content = value; RaisePropertyChanged(); }
-        }
-
-        public string Timestamp { get; set; }
-        public string BackgroundColor { get; set; }
-        public HorizontalAlignment HorizontalAlignment { get; set; }
-        public string ToolName { get; set; }
-        public string ToolStatus { get; set; }
-        public Visibility ToolCallVisibility { get; set; } = Visibility.Collapsed;
-
-        public event PropertyChangedEventHandler PropertyChanged;
-        protected virtual void RaisePropertyChanged([CallerMemberName] string propertyName = null)
-        {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-        }
-    }
-
-    /// <summary>
-    /// Simple relay command
+    /// Simple ICommand implementation
     /// </summary>
     public class RelayCommand : ICommand
     {
         private readonly Action<object> _execute;
         private readonly Func<object, bool> _canExecute;
 
-        public RelayCommand(Action<object> execute, Func<object, bool> canExecute = null)
+        public RelayCommand(Action<object> execute)
+            : this(execute, null)
+        {
+        }
+
+        public RelayCommand(Action<object> execute, Func<object, bool> canExecute)
         {
             _execute = execute;
             _canExecute = canExecute;
         }
 
-        public bool CanExecute(object parameter) => _canExecute?.Invoke(parameter) ?? true;
-        public void Execute(object parameter) => _execute(parameter);
+        public bool CanExecute(object parameter)
+        {
+            if (_canExecute != null)
+                return _canExecute(parameter);
+            return true;
+        }
+
+        public void Execute(object parameter)
+        {
+            if (_execute != null)
+                _execute(parameter);
+        }
+
         public event EventHandler CanExecuteChanged;
+
+        public void RaiseCanExecuteChanged()
+        {
+            EventHandler handler = CanExecuteChanged;
+            if (handler != null)
+                handler(this, EventArgs.Empty);
+        }
     }
 }

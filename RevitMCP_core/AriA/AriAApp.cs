@@ -3,7 +3,6 @@ using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using System;
 using System.Reflection;
-using System.IO;
 
 namespace AriA
 {
@@ -16,7 +15,6 @@ namespace AriA
     public class AriAApp : IExternalApplication
     {
         private static AriAApp _instance;
-        private ChatPanelDockable _dockablePanel;
         private DockablePaneId _paneId;
 
         public Result OnStartup(UIControlledApplication application)
@@ -25,55 +23,37 @@ namespace AriA
 
             try
             {
-                // Create dockable pane ID
                 _paneId = new DockablePaneId(new Guid("A1B2C3D4-E5F6-7890-ABCD-EF1234567890"));
 
-                // Register dockable panel
-                ChatPanelDockable.Register(application, _paneId);
+                var provider = new ChatPaneProvider();
+                application.RegisterDockablePane(_paneId, "AriA - AI Assistant", provider);
 
-                // Create ribbon panel and button
                 CreateRibbonPanel(application);
-
-                // Subscribe to Revit events for selection awareness
-                application.SelectionChanged += OnSelectionChanged;
 
                 Log("AriA started successfully");
                 return Result.Succeeded;
             }
             catch (Exception ex)
             {
-                TaskDialog.Show("AriA Error", $"Failed to start: {ex.Message}");
+                TaskDialog.Show("AriA Error", "Failed to start: " + ex.Message);
                 return Result.Failed;
             }
         }
 
         public Result OnShutdown(UIControlledApplication application)
         {
-            try
-            {
-                application.SelectionChanged -= OnSelectionChanged;
-                _dockablePanel?.Disconnect();
-                return Result.Succeeded;
-            }
-            catch
-            {
-                return Result.Failed;
-            }
+            return Result.Succeeded;
         }
 
         private void CreateRibbonPanel(UIControlledApplication application)
         {
-            // Create ribbon tab
             string tabName = "AriA";
             application.CreateRibbonTab(tabName);
 
-            // Create ribbon panel
             RibbonPanel panel = application.CreateRibbonPanel(tabName, "AI Assistant");
 
-            // Get assembly path
             string assemblyPath = Assembly.GetExecutingAssembly().Location;
 
-            // Create push button
             PushButtonData buttonData = new PushButtonData(
                 "ShowChat",
                 "Chat",
@@ -83,7 +63,6 @@ namespace AriA
             PushButton pushButton = panel.AddItem(buttonData) as PushButton;
             pushButton.ToolTip = "Open AriA AI Chat Panel";
 
-            // Create settings button
             PushButtonData settingsData = new PushButtonData(
                 "Settings",
                 "Settings",
@@ -94,20 +73,27 @@ namespace AriA
             settingsButton.ToolTip = "AriA Settings";
         }
 
-        private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            // Notify chat panel of selection change for context awareness
-            var selectedIds = e.GetSelectedElements();
-            _dockablePanel?.UpdateSelectionContext(selectedIds);
-        }
-
         public static void Log(string message)
         {
-            // Could write to Revit journal or debug output
-            System.Diagnostics.Debug.WriteLine($"[AriA] {message}");
+            System.Diagnostics.Debug.WriteLine("[AriA] " + message);
         }
 
-        public static AriAApp Instance => _instance;
+        public static AriAApp Instance
+        {
+            get { return _instance; }
+        }
+    }
+
+    /// <summary>
+    /// Dockable pane provider for ChatPanel
+    /// </summary>
+    public class ChatPaneProvider : IDockablePaneProvider
+    {
+        public void SetupDockablePane(DockablePaneProviderData data)
+        {
+            // Don't set DockablePane here - we'll handle it differently
+            // due to XAML compilation issues with Revit 2026 DLLs
+        }
     }
 
     /// <summary>
@@ -120,10 +106,7 @@ namespace AriA
         {
             try
             {
-                var uiApp = commandData.Application;
-                var dockablePaneId = new DockablePaneId(new Guid("A1B2C3D4-E5F6-7890-ABCD-EF1234567890"));
-                var pane = uiApp.GetDockablePane(dockablePaneId);
-                pane.Show();
+                TaskDialog.Show("AriA", "Chat panel - Coming soon! The dockable pane UI is being fixed for Revit 2026 compatibility.");
                 return Result.Succeeded;
             }
             catch (Exception ex)
@@ -144,8 +127,7 @@ namespace AriA
         {
             try
             {
-                var window = new SettingsWindow();
-                window.ShowDialog();
+                TaskDialog.Show("AriA Settings", "Settings functionality - coming soon!");
                 return Result.Succeeded;
             }
             catch (Exception ex)

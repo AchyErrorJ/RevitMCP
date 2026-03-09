@@ -1,11 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace AriA.WebSocket
 {
@@ -93,7 +92,7 @@ namespace AriA.WebSocket
                     session_id = _sessionId
                 };
 
-                string json = JsonSerializer.Serialize(message);
+                string json = JsonConvert.SerializeObject(message);
                 byte[] bytes = Encoding.UTF8.GetBytes(json);
 
                 await _webSocket.SendAsync(
@@ -154,15 +153,14 @@ namespace AriA.WebSocket
         {
             try
             {
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
-                string type = root.GetProperty("type").GetString();
+                var root = JObject.Parse(json);
+                string type = root["type"]?.ToString();
 
                 switch (type)
                 {
                     case "message":
                     case "response":
-                        string content = root.GetProperty("content").GetString();
+                        string content = root["content"]?.ToString();
                         OnMessageReceived?.Invoke(content);
                         break;
 
@@ -171,7 +169,7 @@ namespace AriA.WebSocket
                         break;
 
                     case "stream_chunk":
-                        string chunk = root.GetProperty("content").GetString();
+                        string chunk = root["content"]?.ToString();
                         OnStreamChunk?.Invoke(chunk);
                         break;
 
@@ -180,25 +178,19 @@ namespace AriA.WebSocket
                         break;
 
                     case "tool_call":
-                        string toolName = root.GetProperty("tool").GetString();
-                        string status = root.TryGetProperty("status", out var statusEl)
-                            ? statusEl.GetString()
-                            : "running";
+                        string toolName = root["tool"]?.ToString();
+                        string status = root["status"]?.ToString() ?? "running";
                         OnToolCall?.Invoke(toolName, status);
                         break;
 
                     case "tool_result":
-                        string tool = root.GetProperty("tool").GetString();
-                        string resultStatus = root.TryGetProperty("status", out var resStatusEl)
-                            ? resStatusEl.GetString()
-                            : "complete";
+                        string tool = root["tool"]?.ToString();
+                        string resultStatus = root["status"]?.ToString() ?? "complete";
                         OnToolCall?.Invoke(tool, resultStatus);
                         break;
 
                     case "error":
-                        string error = root.TryGetProperty("message", out var errorEl)
-                            ? errorEl.GetString()
-                            : "Unknown error";
+                        string error = root["message"]?.ToString() ?? "Unknown error";
                         OnError?.Invoke(error);
                         break;
 

@@ -23,9 +23,9 @@
                   Margin="0,0,0,20"/>
 
         <!-- Settings -->
-        <StackPanel Grid.Row="1" Spacing="15">
+        <StackPanel Grid.Row="1">
             <!-- Gateway URL -->
-            <StackPanel>
+            <StackPanel Margin="0,0,0,15">
                 <TextBlock Text="Gateway URL"
                           Foreground="#808080"
                           FontSize="12"
@@ -40,7 +40,7 @@
             </StackPanel>
 
             <!-- RevitMCP URL -->
-            <StackPanel>
+            <StackPanel Margin="0,0,0,15">
                 <TextBlock Text="RevitMCP URL"
                           Foreground="#808080"
                           FontSize="12"
@@ -55,7 +55,7 @@
             </StackPanel>
 
             <!-- Session ID -->
-            <StackPanel>
+            <StackPanel Margin="0,0,0,15">
                 <TextBlock Text="Session ID"
                           Foreground="#808080"
                           FontSize="12"
@@ -70,7 +70,7 @@
             </StackPanel>
 
             <!-- Language -->
-            <StackPanel>
+            <StackPanel Margin="0,0,0,15">
                 <TextBlock Text="Language"
                           Foreground="#808080"
                           FontSize="12"
