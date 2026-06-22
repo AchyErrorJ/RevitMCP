@@ -29,19 +29,32 @@ This document tracks what needs to be done on the C# (Revit add-in) side.
 - PDF export uses Revit's built-in PDF exporter (Revit 2022+)
 - For older Revit versions, may need to use `Print` method instead
 
-### ✅ Stairs
+### ✅ Stairs & Railings
 **File:** `Routes/StairsRoute.cs`
 
 | Route | Method | Status |
 |-------|--------|--------|
-| `/revit_mcp/list_stair_types` | `ListStairTypes()` | Added - needs testing |
-| `/revit_mcp/list_stairs` | `ListStairs()` | Added - needs testing |
-| `/revit_mcp/create_u_shaped_stair` | `CreateUShapedStair()` | Added - needs testing |
+| `/revit_mcp/list_stair_types` | `ListStairTypes()` | ✅ Implemented |
+| `/revit_mcp/list_stairs` | `ListStairs()` | ✅ Implemented |
+| `/revit_mcp/list_railing_types` | `ListRailingTypes()` | ✅ Implemented |
+| `/revit_mcp/list_railings` | `ListRailings()` | ✅ Implemented |
+| `/revit_mcp/create_stair_by_run` | `CreateStairByRun()` | ✅ Implemented |
+| `/revit_mcp/create_u_shaped_stair` | `CreateUShapedStair()` | ✅ Implemented |
+| `/revit_mcp/create_l_shaped_stair` | `CreateLShapedStair()` | ✅ Implemented |
+| `/revit_mcp/create_spiral_stair` | `CreateSpiralStair()` | ✅ Implemented |
+| `/revit_mcp/create_stair_by_sketch` | `CreateStairBySketch()` | ✅ Implemented |
+| `/revit_mcp/get_stair_info` | `GetStairInfo()` | ✅ Implemented |
+| `/revit_mcp/modify_stair_properties` | `ModifyStairProperties()` | ✅ Implemented |
+| `/revit_mcp/add_stair_landing` | `AddStairLanding()` | ✅ Implemented |
+| `/revit_mcp/check_stair_code` | `CheckStairCodeCompliance()` | ✅ Implemented |
+| `/revit_mcp/create_railing` | `CreateRailing()` | ✅ Implemented |
+| `/revit_mcp/create_railing_on_floor` | `CreateRailingOnFloorEdge()` | ✅ Implemented |
+| `/revit_mcp/modify_railing` | `ModifyRailing()` | ✅ Implemented |
 
 **Known Issues:**
-- Stair creation in Revit API is complex - may fail for some configurations
-- The U-shaped stair implementation may need adjustment based on project defaults
-- Stair type family must be loaded in project
+- Spiral stairs require specific family types and may need manual adjustment
+- Landing addition works best with simple stair configurations
+- Code compliance checks support IBC (2018, 2021) and IRC
 
 ---
 

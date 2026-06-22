@@ -231,11 +231,61 @@ namespace RevitMCP
                         responseJson = Routes.StairsRoute.ListStairTypes(doc);
                         break;
                     case "/revit_mcp/list_stairs":
-                        responseJson = Routes.StairsRoute.ListStairs(doc);
+                        responseJson = Routes.StairsRoute.ListStairs(doc, CurrentRequest.JsonPayload);
                         break;
                     case "/revit_mcp/create_u_shaped_stair":
                         LogStreamer.Log("Creating U-shaped stair...", "info");
                         responseJson = Routes.StairsRoute.CreateUShapedStair(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/create_stair_by_run":
+                        LogStreamer.Log("Creating straight stair...", "info");
+                        responseJson = Routes.StairsRoute.CreateStairByRun(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/create_l_shaped_stair":
+                        LogStreamer.Log("Creating L-shaped stair...", "info");
+                        responseJson = Routes.StairsRoute.CreateLShapedStair(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/create_spiral_stair":
+                        LogStreamer.Log("Creating spiral stair...", "info");
+                        responseJson = Routes.StairsRoute.CreateSpiralStair(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/create_stair_by_sketch":
+                        LogStreamer.Log("Creating stair from sketch...", "info");
+                        responseJson = Routes.StairsRoute.CreateStairBySketch(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/get_stair_info":
+                        responseJson = Routes.StairsRoute.GetStairInfo(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/modify_stair_properties":
+                        LogStreamer.Log("Modifying stair properties...", "info");
+                        responseJson = Routes.StairsRoute.ModifyStairProperties(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/add_stair_landing":
+                        LogStreamer.Log("Adding stair landing...", "info");
+                        responseJson = Routes.StairsRoute.AddStairLanding(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/check_stair_code":
+                        responseJson = Routes.StairsRoute.CheckStairCodeCompliance(doc, CurrentRequest.JsonPayload);
+                        break;
+
+                    // --- Railings ---
+                    case "/revit_mcp/list_railing_types":
+                        responseJson = Routes.StairsRoute.ListRailingTypes(doc);
+                        break;
+                    case "/revit_mcp/list_railings":
+                        responseJson = Routes.StairsRoute.ListRailings(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/create_railing":
+                        LogStreamer.Log("Creating railing...", "info");
+                        responseJson = Routes.StairsRoute.CreateRailing(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/create_railing_on_floor":
+                        LogStreamer.Log("Creating railing on floor edge...", "info");
+                        responseJson = Routes.StairsRoute.CreateRailingOnFloorEdge(doc, CurrentRequest.JsonPayload);
+                        break;
+                    case "/revit_mcp/modify_railing":
+                        LogStreamer.Log("Modifying railing...", "info");
+                        responseJson = Routes.StairsRoute.ModifyRailing(doc, CurrentRequest.JsonPayload);
                         break;
 
                     // =========================================================

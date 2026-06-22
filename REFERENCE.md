@@ -86,6 +86,19 @@ Templates are pre-built workflows that execute multiple tools in sequence. Use n
 |----------|----------|-------------|
 | **Room Creation** | `create rooms`, `add rooms`, `place rooms`, `room boundaries` | Create room elements with separation lines |
 
+### Stairs & Railings
+
+| Template | Triggers | Description |
+|----------|----------|-------------|
+| **Straight Stair** | `straight stair`, `create stair`, `add stair`, `stair run` | Create a straight-run stair between levels |
+| **U-Shaped Stair** | `u-shaped stair`, `u stair`, `switchback stair` | Create a U-shaped stair with landing |
+| **L-Shaped Stair** | `l-shaped stair`, `l stair`, `corner stair`, `90 degree stair` | Create an L-shaped stair with corner landing |
+| **Spiral Stair** | `spiral stair`, `curved stair`, `circular stair`, `winding stair` | Create a spiral/curved stair |
+| **Stair Info** | `stair info`, `stair details`, `stair properties` | Get detailed stair information |
+| **Code Check** | `code check`, `stair code`, `ibc stair`, `check compliance` | Check stair against building code |
+| **Railing** | `railing`, `guardrail`, `handrail`, `add railing` | Create railings along path or stair |
+| **Railing on Floor** | `railing on floor`, `floor railing`, `edge railing` | Create railing on floor edge |
+
 ### System & Configuration
 
 | Template | Triggers | Description |

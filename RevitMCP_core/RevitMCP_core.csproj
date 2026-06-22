@@ -34,4 +34,13 @@
 		</Reference>
 	</ItemGroup>
 
+	<!-- Exclude AriA folder (separate add-in project) -->
+	<ItemGroup>
+		<Compile Remove="AriA\**\*.cs" />
+		<Content Remove="AriA\**\*" />
+		<None Remove="AriA\**\*" />
+		<Page Remove="AriA\**\*.xaml" />
+		<EmbeddedResource Remove="AriA\**\*" />
+	</ItemGroup>
+
 </Project>
