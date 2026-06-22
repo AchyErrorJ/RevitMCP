@@ -4505,6 +4505,18 @@ def save_edited_mask():
         mask_data = base64.b64decode(mask_b64)
         mask_img = Image.open(io.BytesIO(mask_data)).convert('L')
 
+        # Apply feathering to smooth brush stroke edges
+        # This helps blend painted areas with AI-generated mask areas
+        from scipy.ndimage import gaussian_filter
+        mask_arr = np.array(mask_img).astype(np.float32)
+
+        # Light blur to soften hard brush edges (sigma=2-3 pixels)
+        mask_arr = gaussian_filter(mask_arr, sigma=2.5)
+
+        # Clamp values and convert back
+        mask_arr = np.clip(mask_arr, 0, 255).astype(np.uint8)
+        mask_img = Image.fromarray(mask_arr)
+
         # Save as both ai_mask and element_mask for compatibility
         mask_img.save(state.out_dir / "ai_mask.png")
         mask_img.save(state.out_dir / "element_mask.png")
