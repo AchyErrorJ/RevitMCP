@@ -1,0 +1,170 @@
+{
+  "lmstudio_analysis": {
+    "object_type": "table",
+    "category": "Furniture",
+    "shape_type": "box",
+    "proportions": {
+      "width": 1.0,
+      "height": 0.75,
+      "depth": 0.6
+    },
+    "solids": [
+      {
+        "name": "top",
+        "type": "extrusion",
+        "profile": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            0.6
+          ],
+          [
+            0,
+            0.6
+          ]
+        ],
+        "depth": 0.02,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legs",
+        "type": "extrusion",
+        "profile": [
+          [
+            0,
+            0
+          ],
+          [
+            0.1,
+            0
+          ],
+          [
+            0.1,
+            0.75
+          ],
+          [
+            0,
+            0.75
+          ]
+        ],
+        "depth": 0.3,
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legs",
+        "type": "extrusion",
+        "profile": [
+          [
+            0,
+            0
+          ],
+          [
+            0.1,
+            0
+          ],
+          [
+            0.1,
+            0.75
+          ],
+          [
+            0,
+            0.75
+          ]
+        ],
+        "depth": 0.3,
+        "offset": [
+          0.9,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legs",
+        "type": "extrusion",
+        "profile": [
+          [
+            0,
+            0
+          ],
+          [
+            0.1,
+            0
+          ],
+          [
+            0.1,
+            0.75
+          ],
+          [
+            0,
+            0.75
+          ]
+        ],
+        "depth": 0.3,
+        "offset": [
+          0,
+          0.6,
+          0
+        ]
+      },
+      {
+        "name": "legs",
+        "type": "extrusion",
+        "profile": [
+          [
+            0,
+            0
+          ],
+          [
+            0.1,
+            0
+          ],
+          [
+            0.1,
+            0.75
+          ],
+          [
+            0,
+            0.75
+          ]
+        ],
+        "depth": 0.3,
+        "offset": [
+          0.9,
+          0.6,
+          0
+        ]
+      }
+    ],
+    "voids": [],
+    "features": [
+      "flat_top",
+      "four_legs"
+    ],
+    "symmetry": {
+      "x_symmetric": true,
+      "y_symmetric": false,
+      "z_symmetric": false
+    }
+  },
+  "dimensions": {
+    "Width": 4.0,
+    "Height": 3.0,
+    "Depth": 2.4
+  },
+  "mesh_file": "lmstudio_real_analysis.obj"
+}

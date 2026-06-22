@@ -1,0 +1,4 @@
+# Alternative mesh generation requirements (Python 3.13 compatible)
+trimesh>=4.0.0
+numpy>=1.21.0
+Pillow>=9.0.0

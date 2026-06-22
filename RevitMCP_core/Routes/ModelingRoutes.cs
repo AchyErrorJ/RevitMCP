@@ -241,10 +241,10 @@ namespace RevitMCP.Routes
                             throw new Exception("Loop is open. Check connectivity.");
                         }
                     }
-                    catch (Exception txError)
+                    catch (Exception)
                     {
                         t.RollBack();
-                        throw txError;
+                        throw;
                     }
                 }
             }

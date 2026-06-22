@@ -71,7 +71,7 @@ namespace RevitMCP
                 EnhancerPanel enhancerPanel = new EnhancerPanel();
                 application.RegisterDockablePane(EnhancerPaneId, "AI Render Enhancer", enhancerPanel);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 // Silently fail - pane may already be registered from previous session
             }
