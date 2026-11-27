@@ -5,7 +5,7 @@ Natural language control of Autodesk Revit through an AI-powered MCP (Model Cont
 ## Architecture
 
 ```
- Revit 2024/2025/2026
+ Revit 2024 → 2027
        |
  C# Add-in (RevitMCP_core)     <-- Revit API bridge on port 48884
        |
@@ -31,7 +31,7 @@ The new **Adaptive Orchestrator** supports multiple LLM providers with automatic
 ## Prerequisites
 
 - **Windows 10/11**
-- **Autodesk Revit 2024, 2025, or 2026**
+- **Autodesk Revit 2024, 2025, 2026, or 2027**
 - **Python 3.10 - 3.12** (PyTorch compatibility)
 - **.NET SDK 8.0+** (to build the C# add-in)
 - **One of:** Hugging Face token (recommended), Claude API key, Google Gemini API key, or LM Studio running locally
@@ -53,12 +53,12 @@ Flags:
 
 ### Option B: Manual
 
-1. **Build the C# add-in:**
+1. **Build the C# add-in** (defaults to Revit 2027; override with `-p:RevitVersion=XXXX` for 2024–2026):
    ```
    dotnet build RevitMCP_core\RevitMCP_core.csproj -c Release
    ```
 
-2. **Create the Revit manifest** at `%APPDATA%\Autodesk\Revit\Addins\2026\RevitMCP.addin`:
+2. **Create the Revit manifest** at `%APPDATA%\Autodesk\Revit\Addins\2027\RevitMCP.addin` (use the folder matching your Revit version):
    ```xml
    <?xml version="1.0" encoding="utf-8"?>
    <RevitAddIns>

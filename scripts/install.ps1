@@ -164,7 +164,7 @@ $addinContent = @"
 </RevitAddIns>
 "@
 
-$revitVersions = @("2024", "2025", "2026")
+$revitVersions = @("2024", "2025", "2026", "2027")
 foreach ($ver in $revitVersions) {
     $addinDir = "$env:APPDATA\Autodesk\Revit\Addins\$ver"
     if (-not (Test-Path $addinDir)) {

@@ -37,7 +37,7 @@ python run_all_tests.py --quick
 1. Open Revit
 2. Go to Add-Ins tab
 3. Look for "RevitMCP" or "AriA" panel
-4. If missing, manually load from: `%APPDATA%\Autodesk\Revit\Addins\2026\RevitMCP.addin`
+4. If missing, manually load from: `%APPDATA%\Autodesk\Revit\Addins\2027\RevitMCP.addin` (or the folder matching your Revit version: 2024–2027)
 
 ---
 

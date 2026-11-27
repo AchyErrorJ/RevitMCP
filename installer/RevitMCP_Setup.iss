@@ -72,10 +72,11 @@ Source: "..\server\dist\enhancer\*"; DestDir: "{app}\Enhancer"; Flags: ignorever
 
 ; === Revit Addin Manifest ===
 ; This tells Revit to load our plugin
-; Supports Revit 2024-2026
+; Supports Revit 2024-2027
 Source: "RevitMCP.addin"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2024"; Flags: ignoreversion; Components: core
 Source: "RevitMCP.addin"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2025"; Flags: ignoreversion; Components: core
 Source: "RevitMCP.addin"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2026"; Flags: ignoreversion; Components: core
+Source: "RevitMCP.addin"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2027"; Flags: ignoreversion; Components: core
 [Icons]
 ; Start menu shortcuts
 Name: "{group}\RevitMCP Enhancer"; Filename: "{app}\Enhancer\enhancer.exe"; Components: enhancer
@@ -104,8 +105,9 @@ WelcomeLabel2=This will install [name/ver] on your computer.%n%nRevitMCP provide
 // Check if Revit is installed by looking for registry keys
 function IsRevitInstalled(): Boolean;
 begin
-  // Check if any Revit 2024-2026 registry key exists
-  Result := RegKeyExists(HKLM, 'SOFTWARE\Autodesk\Revit\2026')
+  // Check if any Revit 2024-2027 registry key exists
+  Result := RegKeyExists(HKLM, 'SOFTWARE\Autodesk\Revit\2027')
+         or RegKeyExists(HKLM, 'SOFTWARE\Autodesk\Revit\2026')
          or RegKeyExists(HKLM, 'SOFTWARE\Autodesk\Revit\2025')
          or RegKeyExists(HKLM, 'SOFTWARE\Autodesk\Revit\2024');
 end;
@@ -115,7 +117,7 @@ begin
   Result := True;
   if not IsRevitInstalled() then
   begin
-    if MsgBox('Autodesk Revit was not detected on this system. RevitMCP requires Revit 2024-2026.' + #13#10 + #13#10 + 'Continue installation anyway?', mbConfirmation, MB_YESNO) = IDNO then
+    if MsgBox('Autodesk Revit was not detected on this system. RevitMCP requires Revit 2024-2027.' + #13#10 + #13#10 + 'Continue installation anyway?', mbConfirmation, MB_YESNO) = IDNO then
     begin
       Result := False;
     end;

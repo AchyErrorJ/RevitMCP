@@ -13,6 +13,26 @@
 		<OutputPath>..\bin\</OutputPath>
 		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
 		<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+
+		<!-- Revit version selection: build with -p:RevitVersion=2024|2025|2026|2027 (default: 2027) -->
+		<RevitVersion Condition="'$(RevitVersion)' == ''">2027</RevitVersion>
+	</PropertyGroup>
+
+	<!-- Cumulative API-version defines.
+	     Latent bug fixed on this branch: R2024_OR_GREATER was never defined anywhere,
+	     so all 14 #if blocks compiled OUT and the obsolete int-based ElementId paths
+	     compiled in. Defines are now wired to $(RevitVersion). -->
+	<PropertyGroup>
+		<DefineConstants>$(DefineConstants);R2024_OR_GREATER</DefineConstants>
+	</PropertyGroup>
+	<PropertyGroup Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(RevitVersion)', '2025'))">
+		<DefineConstants>$(DefineConstants);R2025_OR_GREATER</DefineConstants>
+	</PropertyGroup>
+	<PropertyGroup Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(RevitVersion)', '2026'))">
+		<DefineConstants>$(DefineConstants);R2026_OR_GREATER</DefineConstants>
+	</PropertyGroup>
+	<PropertyGroup Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(RevitVersion)', '2027'))">
+		<DefineConstants>$(DefineConstants);R2027_OR_GREATER</DefineConstants>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -25,11 +45,11 @@
 
 	<ItemGroup>
 		<Reference Include="RevitAPI">
-			<HintPath>C:\Program Files\Autodesk\Revit 2026\RevitAPI.dll</HintPath>
+			<HintPath>C:\Program Files\Autodesk\Revit $(RevitVersion)\RevitAPI.dll</HintPath>
 			<Private>False</Private>
 		</Reference>
 		<Reference Include="RevitAPIUI">
-			<HintPath>C:\Program Files\Autodesk\Revit 2026\RevitAPIUI.dll</HintPath>
+			<HintPath>C:\Program Files\Autodesk\Revit $(RevitVersion)\RevitAPIUI.dll</HintPath>
 			<Private>False</Private>
 		</Reference>
 	</ItemGroup>
