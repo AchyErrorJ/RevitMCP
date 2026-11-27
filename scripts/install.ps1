@@ -241,13 +241,17 @@ if (-not (Test-Path $venvPath)) {
 $pip = "$venvPath\Scripts\pip.exe"
 $pythonVenv = "$venvPath\Scripts\python.exe"
 
-# Upgrade pip
+# Upgrade pip (via python -m pip: upgrading the pip.exe wrapper errors on Windows)
 Write-Host "  Upgrading pip..." -ForegroundColor Gray
-& $pip install --upgrade pip --quiet
+& $Python -m pip install --upgrade pip --quiet
 
 # Install base requirements
 Write-Host "  Installing base requirements..." -ForegroundColor Gray
 & $pip install -r "$serverDest\requirements.txt" --quiet
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "  [ERROR] Base requirements failed (pip exit $LASTEXITCODE). Fix requirements.txt and rerun." -ForegroundColor Red
+    exit 1
+}
 Write-Host "  [OK] Base requirements installed" -ForegroundColor Green
 
 # Install enhancer requirements if not skipped
