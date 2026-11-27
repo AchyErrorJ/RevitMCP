@@ -33,7 +33,7 @@ The new **Adaptive Orchestrator** supports multiple LLM providers with automatic
 - **Windows 10/11**
 - **Autodesk Revit 2024, 2025, 2026, or 2027**
 - **Python 3.10 - 3.12** (PyTorch compatibility)
-- **.NET SDK 8.0+** (to build the C# add-in)
+- **.NET SDK 8.0+** (Revit 2024–2026) **or 10.0+** (Revit 2027 — its API is built on .NET 10)
 - **One of:** Hugging Face token (recommended), Claude API key, Google Gemini API key, or LM Studio running locally
 
 ## Quick Install

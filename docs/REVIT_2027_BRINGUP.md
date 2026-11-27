@@ -8,6 +8,9 @@ Machine: ThinkPad P15 Gen 2 (Revit 2027 installed)
 1. **`RevitMCP_core.csproj`**
    - Revit version is now a build property: `-p:RevitVersion=2024|2025|2026|2027`, **default 2027**.
    - `RevitAPI` / `RevitAPIUI` HintPaths follow `C:\Program Files\Autodesk\Revit $(RevitVersion)\`.
+   - **TargetFramework is conditional:** `net8.0-windows` for Revit 2024–2026, `net10.0-windows` for 2027+.
+     Found on first P15 build: RevitAPI 27.2.0.0 is built on **.NET 10** (`CS1705 ... System.Runtime 10.0.0.0`)
+     — .NET 10 SDK required for 2027 builds (`winget install Microsoft.DotNet.SDK.10`).
    - **Latent bug fixed:** `R2024_OR_GREATER` was used in 14 `#if` blocks but was **never defined anywhere** — the
      obsolete int-based `ElementId` paths compiled in instead. Defines are now wired cumulatively to
      `$(RevitVersion)` (`R2024_OR_GREATER` … `R2027_OR_GREATER`).

@@ -1,7 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net8.0-windows</TargetFramework>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>disable</Nullable>
 		<UseWindowsForms>true</UseWindowsForms>
@@ -16,6 +15,15 @@
 
 		<!-- Revit version selection: build with -p:RevitVersion=2024|2025|2026|2027 (default: 2027) -->
 		<RevitVersion Condition="'$(RevitVersion)' == ''">2027</RevitVersion>
+	</PropertyGroup>
+
+	<!-- Target framework follows Revit: 2024-2026 = .NET 8, 2027+ = .NET 10.
+	     RevitAPI 27.x is built on System.Runtime 10.0.0.0 (CS1705 if targeted as net8). -->
+	<PropertyGroup Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(RevitVersion)', '2027'))">
+		<TargetFramework>net10.0-windows</TargetFramework>
+	</PropertyGroup>
+	<PropertyGroup Condition="$([MSBuild]::VersionLessThan('$(RevitVersion)', '2027'))">
+		<TargetFramework>net8.0-windows</TargetFramework>
 	</PropertyGroup>
 
 	<!-- Cumulative API-version defines.
