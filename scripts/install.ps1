@@ -246,8 +246,11 @@ Write-Host "  Upgrading pip..." -ForegroundColor Gray
 & $Python -m pip install --upgrade pip --quiet
 
 # Install base requirements
-Write-Host "  Installing base requirements..." -ForegroundColor Gray
-& $pip install -r "$serverDest\requirements.txt" --quiet --timeout 100 --retries 10
+# sentence-transformers pulls CUDA torch (~2.6 GB) by default; the base brain only
+# needs CPU torch for embeddings — install the small wheel first so pip skips the whale.
+Write-Host "  Installing CPU torch (prevents multi-GB CUDA download)..." -ForegroundColor Gray
+& $pip install torch --index-url https://download.pytorch.org/whl/cpu --quiet --timeout 300 --retries 10
+& $pip install -r "$serverDest\requirements.txt" --quiet --timeout 300 --retries 10
 if ($LASTEXITCODE -ne 0) {
     Write-Host "  [ERROR] Base requirements failed (pip exit $LASTEXITCODE). Fix requirements.txt and rerun." -ForegroundColor Red
     exit 1
