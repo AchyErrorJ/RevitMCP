@@ -38,6 +38,19 @@ The new **Adaptive Orchestrator** supports multiple LLM providers with automatic
 
 ## Quick Install
 
+The whole thing, from a fresh clone (PowerShell):
+
+```powershell
+git clone https://github.com/AchyErrorJ/RevitMCP.git
+cd RevitMCP
+git checkout v2.0.0-rc1        # latest build — Revit 2024-2027 support
+dotnet build RevitMCP_core\RevitMCP_core.csproj -c Release
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -SkipEnhancer
+```
+
+Then launch Revit 2027 — the add-in loads, `C:\RevitMCP` holds the server. Start the Python server when you need MCP.
+The steps below are the detailed versions of the same flow.
+
 ### Option A: Automated (Recommended)
 
 Run PowerShell as Administrator:
