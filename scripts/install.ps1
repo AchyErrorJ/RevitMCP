@@ -247,7 +247,7 @@ Write-Host "  Upgrading pip..." -ForegroundColor Gray
 
 # Install base requirements
 Write-Host "  Installing base requirements..." -ForegroundColor Gray
-& $pip install -r "$serverDest\requirements.txt" --quiet
+& $pip install -r "$serverDest\requirements.txt" --quiet --timeout 100 --retries 10
 if ($LASTEXITCODE -ne 0) {
     Write-Host "  [ERROR] Base requirements failed (pip exit $LASTEXITCODE). Fix requirements.txt and rerun." -ForegroundColor Red
     exit 1
