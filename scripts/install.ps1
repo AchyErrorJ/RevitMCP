@@ -28,33 +28,37 @@ Write-Host ""
 
 # Check for Python 3.11
 Write-Host "Checking Python..." -ForegroundColor Yellow
-$Python311 = "C:\Users\Administrator\AppData\Local\Programs\Python\Python311\python.exe"
-if (Test-Path $Python311) {
-    $pythonVersion = & $Python311 --version 2>&1
-    Write-Host "  [OK] Found $pythonVersion" -ForegroundColor Green
-    $Python = $Python311
-} else {
-    # Try to find any Python 3.10-3.12 (compatible with PyTorch)
-    $pythonPaths = @(
-        "C:\Python311\python.exe",
-        "C:\Python310\python.exe",
-        "C:\Python312\python.exe"
-    )
-    $Python = $null
-    foreach ($p in $pythonPaths) {
-        if (Test-Path $p) {
-            $Python = $p
-            break
+# Resolve Python 3.10-3.12 (PyTorch compatibility):
+# 1. `python` on PATH (covers per-user installs, winget, py launcher)
+# 2. Standard per-machine and per-user install directories
+$Python = $null
+try {
+    $cmd = Get-Command python -ErrorAction Stop
+    $ver = & $cmd.Source --version 2>&1
+    if ("$ver" -match "Python 3\.(10|11|12)\.\d+") {
+        $Python = $cmd.Source
+    }
+} catch {}
+if (-not $Python) {
+    foreach ($v in 312, 311, 310) {
+        $candidates = @(
+            "$env:LOCALAPPDATA\Programs\Python\Python$v\python.exe",
+            "C:\Python$v\python.exe",
+            "C:\Program Files\Python$v\python.exe"
+        )
+        foreach ($p in $candidates) {
+            if (Test-Path $p) { $Python = $p; break }
         }
+        if ($Python) { break }
     }
-    if (-not $Python) {
-        Write-Host "  [ERROR] Python 3.10-3.12 not found. Required for AI libraries." -ForegroundColor Red
-        Write-Host "         Download from: https://www.python.org/downloads/" -ForegroundColor Yellow
-        exit 1
-    }
-    $pythonVersion = & $Python --version 2>&1
-    Write-Host "  [OK] Found $pythonVersion at $Python" -ForegroundColor Green
 }
+if (-not $Python) {
+    Write-Host "  [ERROR] Python 3.10-3.12 not found. Required for AI libraries." -ForegroundColor Red
+    Write-Host "         Download from: https://www.python.org/downloads/" -ForegroundColor Yellow
+    exit 1
+}
+$pythonVersion = & $Python --version 2>&1
+Write-Host "  [OK] Found $pythonVersion at $Python" -ForegroundColor Green
 
 # Check for GPU
 Write-Host ""
